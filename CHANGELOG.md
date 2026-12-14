@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-14
+
+### Added
+- **Aniimo (Global) support:** Added Aniimo as a built-in catalog game with official icon, hero artwork, language metadata, official links, direct launch via Dolphin Proton, and Wine prefix AppData cleanup paths.
+- **Native Aniimo download, update, and repair:** Added FunPlus CDN support with live version checks, primary/backup mirror failover, resumable HTTP Range downloads, MD5 verification, and built-in pure-Rust `.7z` extraction (no external `7z` CLI required) that preserves in-game downloaded assets during updates and repairs.
+- **Existing Aniimo install import:** Added automatic executable discovery, version/marker detection, and helper-executable filtering when importing an existing Aniimo installation.
+
+### Fixed
+- **Free disk space detection on secondary drives:** Mapped each game's Wine overlay prefix `G:` drive directly to its install directory so games installed on secondary HDD/SSD partitions report the target partition's available space instead of the Linux root (`/`) filesystem.
+
 ## [0.9.0] - 2026-12-14
 
 ### Added
@@ -249,7 +259,8 @@ First public beta release of Dolphin Launcher, a native Linux desktop and gamepa
 - Vulkan-capable GPU
 - Wayland or X11 desktop session
 
-[Unreleased]: https://github.com/budicuy/dolphin-launcher/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/budicuy/dolphin-launcher/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/budicuy/dolphin-launcher/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/budicuy/dolphin-launcher/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/budicuy/dolphin-launcher/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/budicuy/dolphin-launcher/compare/v0.6.0...v0.7.0
