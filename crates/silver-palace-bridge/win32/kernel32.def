@@ -1,0 +1,20 @@
+LIBRARY kernel32.dll
+EXPORTS
+    CloseHandle
+    ConnectNamedPipe
+    CreateFileMappingW
+    CreateNamedPipeW
+    CreateProcessW
+    CreateThread
+    DisconnectNamedPipe
+    ExitProcess
+    FlushFileBuffers
+    GetCommandLineW
+    GetExitCodeProcess
+    GetLastError
+    MapViewOfFile
+    ReadFile
+    UnmapViewOfFile
+    WaitForSingleObject
+    WriteFile
+    lstrlenW
