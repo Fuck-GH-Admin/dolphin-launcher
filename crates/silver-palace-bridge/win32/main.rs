@@ -8,7 +8,9 @@ use core::panic::PanicInfo;
 use core::ptr;
 use core::slice;
 
-use cmdline::{ERR_BAD_ARGS, WideBuf, Win32CmdParser, parent_dir_slice, wide_eq_ascii};
+use cmdline::{
+    ERR_BAD_ARGS, ERR_BUFFER_OVERFLOW, WideBuf, Win32CmdParser, parent_dir_slice, wide_eq_ascii,
+};
 
 type Handle = *mut c_void;
 
@@ -117,13 +119,13 @@ unsafe extern "system" {
 static mut ARG_MEM: WideBuf<1024> = WideBuf::new();
 static mut ARG_PIPE: WideBuf<1024> = WideBuf::new();
 static mut ARG_KEY: WideBuf<1024> = WideBuf::new();
-static mut ARG_PAYLOAD: WideBuf<1024> = WideBuf::new();
+static mut ARG_PAYLOAD: WideBuf<SHM_SIZE> = WideBuf::new();
 static mut ARG_GAME: WideBuf<1024> = WideBuf::new();
 static mut WORK_DIR: WideBuf<1024> = WideBuf::new();
 static mut SCRATCH: WideBuf<1024> = WideBuf::new();
 static mut CHILD_CMD: WideBuf<4096> = WideBuf::new();
 static mut PAYLOAD_ASCII: [u8; SHM_SIZE] = [0u8; SHM_SIZE];
-static mut PIPE_BUF: [u8; 512] = [0u8; 512];
+static mut PIPE_BUF: [u8; 4096] = [0u8; 4096];
 
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
@@ -197,7 +199,7 @@ extern "system" fn pipe_thread(param: *mut c_void) -> u32 {
 
             loop {
                 let mut n = 0u32;
-                if ReadFile(h_pipe, buf_ptr, 512, &mut n, ptr::null_mut()) == 0 {
+                if ReadFile(h_pipe, buf_ptr, 4096, &mut n, ptr::null_mut()) == 0 {
                     break;
                 }
                 if n < 48 {
@@ -263,8 +265,14 @@ extern "system" fn pipe_thread(param: *mut c_void) -> u32 {
 pub extern "system" fn mainCRTStartup() -> ! {
     unsafe {
         let raw_ptr = GetCommandLineW();
-        let raw_len = lstrlenW(raw_ptr) as usize;
-        let raw_slice = slice::from_raw_parts(raw_ptr, raw_len);
+        if raw_ptr.is_null() {
+            ExitProcess(ERR_BAD_ARGS);
+        }
+        let raw_len_i32 = lstrlenW(raw_ptr);
+        if raw_len_i32 <= 0 {
+            ExitProcess(ERR_BAD_ARGS);
+        }
+        let raw_slice = slice::from_raw_parts(raw_ptr, raw_len_i32 as usize);
         let mut parser = Win32CmdParser::new(raw_slice);
 
         let arg_mem = &mut *ptr::addr_of_mut!(ARG_MEM);
@@ -282,38 +290,45 @@ pub extern "system" fn mainCRTStartup() -> ! {
         }
 
         let mut after_sep = false;
-        while let Ok(true) = parser.next_arg(scratch) {
-            if after_sep {
-                if child_cmd.push(u16::from(b' ')).is_err()
-                    || child_cmd.push_quoted_arg(scratch.as_slice()).is_err()
-                {
-                    ExitProcess(ERR_BAD_ARGS);
-                }
-                continue;
+        loop {
+            match parser.next_arg(scratch) {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(code) => ExitProcess(code),
             }
             if wide_eq_ascii(scratch.as_slice(), "--") {
                 after_sep = true;
                 // Child command prefix will be built before user args; collect user args in a second pass.
                 break;
             } else if wide_eq_ascii(scratch.as_slice(), "--mem") {
-                if !matches!(parser.next_arg(arg_mem), Ok(true)) {
-                    ExitProcess(ERR_BAD_ARGS);
+                match parser.next_arg(arg_mem) {
+                    Ok(true) => {}
+                    Ok(false) => ExitProcess(ERR_BAD_ARGS),
+                    Err(code) => ExitProcess(code),
                 }
             } else if wide_eq_ascii(scratch.as_slice(), "--pipe") {
-                if !matches!(parser.next_arg(arg_pipe), Ok(true)) {
-                    ExitProcess(ERR_BAD_ARGS);
+                match parser.next_arg(arg_pipe) {
+                    Ok(true) => {}
+                    Ok(false) => ExitProcess(ERR_BAD_ARGS),
+                    Err(code) => ExitProcess(code),
                 }
             } else if wide_eq_ascii(scratch.as_slice(), "--key") {
-                if !matches!(parser.next_arg(arg_key), Ok(true)) {
-                    ExitProcess(ERR_BAD_ARGS);
+                match parser.next_arg(arg_key) {
+                    Ok(true) => {}
+                    Ok(false) => ExitProcess(ERR_BAD_ARGS),
+                    Err(code) => ExitProcess(code),
                 }
             } else if wide_eq_ascii(scratch.as_slice(), "--payload") {
-                if !matches!(parser.next_arg(arg_payload), Ok(true)) {
-                    ExitProcess(ERR_BAD_ARGS);
+                match parser.next_arg(arg_payload) {
+                    Ok(true) => {}
+                    Ok(false) => ExitProcess(ERR_BAD_ARGS),
+                    Err(code) => ExitProcess(code),
                 }
             } else if wide_eq_ascii(scratch.as_slice(), "--game") {
-                if !matches!(parser.next_arg(arg_game), Ok(true)) {
-                    ExitProcess(ERR_BAD_ARGS);
+                match parser.next_arg(arg_game) {
+                    Ok(true) => {}
+                    Ok(false) => ExitProcess(ERR_BAD_ARGS),
+                    Err(code) => ExitProcess(code),
                 }
             } else {
                 ExitProcess(ERR_BAD_ARGS);
@@ -339,11 +354,17 @@ pub extern "system" fn mainCRTStartup() -> ! {
             ExitProcess(ERR_BAD_ARGS);
         }
         if after_sep {
-            while let Ok(true) = parser.next_arg(scratch) {
-                if child_cmd.push(u16::from(b' ')).is_err()
-                    || child_cmd.push_quoted_arg(scratch.as_slice()).is_err()
-                {
-                    ExitProcess(ERR_BAD_ARGS);
+            loop {
+                match parser.next_arg(scratch) {
+                    Ok(true) => {
+                        if child_cmd.push(u16::from(b' ')).is_err()
+                            || child_cmd.push_quoted_arg(scratch.as_slice()).is_err()
+                        {
+                            ExitProcess(ERR_BUFFER_OVERFLOW);
+                        }
+                    }
+                    Ok(false) => break,
+                    Err(code) => ExitProcess(code),
                 }
             }
         }
@@ -378,6 +399,10 @@ pub extern "system" fn mainCRTStartup() -> ! {
         }
         let mut tid = 0u32;
         let h_pipe_thread = CreateThread(ptr::null_mut(), 0, pipe_thread, h_pipe, 0, &mut tid);
+        if h_pipe_thread.is_null() {
+            CloseHandle(h_pipe);
+            ExitProcess(ERR_PIPE_CREATE);
+        }
 
         // 2. Create SharedMemory mapping and write encrypted payload.
         let h_map = CreateFileMappingW(

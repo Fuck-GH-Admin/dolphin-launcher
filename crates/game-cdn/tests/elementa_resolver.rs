@@ -371,6 +371,42 @@ fn detect_and_write_elementa_local_version_handles_bom_and_crlf() {
     );
 }
 
+#[tokio::test]
+async fn resolve_elementa_rejects_empty_file_list() {
+    let server_secret = SecretKey::random(&mut OsRng);
+    let server_pub_b64 =
+        B64.encode(server_secret.public_key().to_public_key_der().unwrap().as_bytes());
+
+    let (mf_raw, mf_md5) = encrypt_manifest_envelope(r#"{"version":"1.0.1.0","files":[]}"#);
+    let cdn_url = spawn_http_mock(move |_, _, _| (200, "OK", mf_raw.clone())).await;
+
+    let api_resp = serde_json::json!({
+        "appId": "silver",
+        "version": { "current": "1.0.1.0" },
+        "fileListManifest": {
+            "manifestFileMd5": mf_md5,
+            "manifestFileUrl": "glb_release/files/zip_manifest_61_encrypt.json"
+        },
+        "mainPackageCdnNodes": [format!("{cdn_url}/")],
+        "openCdnAuth": false,
+        "cdnAuthMap": {}
+    })
+    .to_string();
+
+    let api_url = spawn_http_mock(move |_, headers, body| {
+        let (_, env) = server_decrypt_and_encrypt(&server_secret, &headers, &body, &api_resp);
+        (200, "OK", env.into_bytes())
+    })
+    .await;
+
+    let http = reqwest::Client::new();
+    let spec = sample_elementa_spec(&api_url, None);
+    let err = resolve_elementa_release_with_pub_key(&http, &spec, &server_pub_b64)
+        .await
+        .expect_err("empty fileListManifest must fail");
+    assert!(matches!(err, BackendError::Network(_)));
+}
+
 #[test]
 fn parse_launcher_version_from_location_extracts_dotted_version() {
     assert_eq!(

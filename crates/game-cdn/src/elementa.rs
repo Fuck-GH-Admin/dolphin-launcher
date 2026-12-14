@@ -1,6 +1,6 @@
 //! Elementa Games / Happy Elements (`Silver Palace`) native CDN resolver and `LysCrypto` client.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -544,11 +544,21 @@ pub async fn resolve_elementa_release_with_pub_key(
             BackendError::Network("Elementa release returned empty version".to_string())
         })?;
 
+    if manifest.files.is_empty() {
+        return Err(BackendError::Network(
+            "Elementa fileListManifest returned empty file list".to_string(),
+        ));
+    }
+
     let mut files = Vec::with_capacity(manifest.files.len());
+    let mut seen_dests = HashSet::with_capacity(manifest.files.len());
     let mut total_size_bytes = 0u64;
     for entry in manifest.files {
         let dest = entry.file_path.replace('\\', "/");
         validate_safe_relative_path(&dest)?;
+        if !seen_dests.insert(dest.clone()) {
+            continue;
+        }
 
         let md5 = entry.full_md5.trim().to_ascii_lowercase();
         if md5.is_empty() {
@@ -622,15 +632,8 @@ pub fn detect_elementa_local_version(install_dir: &Path) -> Option<String> {
 
 pub fn write_elementa_local_version(install_dir: &Path, version: &str) -> Result<(), BackendError> {
     let path = install_dir.join(ELEMENTA_VERSION_REL_PATH);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| {
-            BackendError::Io(format!(
-                "Failed to create Elementa version directory '{}': {e}",
-                parent.display()
-            ))
-        })?;
-    }
-    std::fs::write(&path, format!("{}\n", version.trim())).map_err(|e| {
+    let content = format!("{}\n", version.trim());
+    dolphin_storage::atomic_write_bytes(&path, content.as_bytes()).map_err(|e| {
         BackendError::Io(format!(
             "Failed to write Elementa version file '{}': {e}",
             path.display()

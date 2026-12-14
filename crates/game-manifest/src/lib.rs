@@ -1,4 +1,4 @@
-//! Pure built-in game API endpoint registry for all 8 supported Global titles.
+//! Pure built-in game API endpoint registry for all 9 supported Global titles.
 //!
 //! No local `manifests/*.json` files or static version strings are stored here;
 //! live versions are always resolved directly from each official game API.
@@ -15,7 +15,7 @@ fn str_vec(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_string()).collect()
 }
 
-/// Returns the pure Rust built-in API endpoint specs for all 8 supported Global games.
+/// Returns the pure Rust built-in API endpoint specs for all 9 supported Global games.
 ///
 /// Every spec intentionally sets `latest_version: None` so update checks always
 /// query the official live API instead of falling back to stale hardcoded versions.
