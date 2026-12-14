@@ -485,6 +485,11 @@ impl LinuxBackend {
             let overlay_base = prefixes_base.clone();
             let overlay_shared = shared_prefix_dir.clone();
             let overlay_install_id = inst.id.clone();
+            let overlay_game_dir = if inst.install_path.trim().is_empty() {
+                working_dir.clone()
+            } else {
+                PathBuf::from(&inst.install_path)
+            };
             let hide_systray = tracked_child_exe.is_some();
             let overlay_wineprefix = tokio::task::spawn_blocking(move || {
                 let pfx = dolphin_wine_prefix::ensure_game_overlay_prefix(
@@ -492,6 +497,7 @@ impl LinuxBackend {
                     &overlay_shared,
                     &overlay_install_id,
                 )?;
+                let _ = dolphin_wine_prefix::ensure_game_drive_symlink(&pfx, &overlay_game_dir);
                 if hide_systray {
                     let _ = dolphin_wine_prefix::ensure_wine_systray_hidden(&pfx);
                 }

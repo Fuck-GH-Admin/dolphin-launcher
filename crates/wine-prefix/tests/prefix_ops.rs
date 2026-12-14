@@ -490,3 +490,36 @@ fn list_prefixes_for_schema_excludes_overlays_directory() {
         .iter()
         .all(|e| !e.name.eq_ignore_ascii_case(OVERLAYS_DIR_NAME)));
 }
+
+#[test]
+fn ensure_game_drive_symlink_maps_and_updates_g_drive_to_game_dir() {
+    let tmp = tempdir().expect("tempdir");
+    let prefixes_root = tmp.path().join("prefixes");
+    let shared = shared_prefix_path(&prefixes_root);
+    seed_shared_prefix(&shared, Some("10.0-1"), true);
+    let overlay_pfx =
+        ensure_game_overlay_prefix(&prefixes_root, &shared, "aniimo").expect("overlay");
+
+    let game_dir_a = tmp.path().join("hdd/Aniimo");
+    let game_dir_b = tmp.path().join("ssd/Aniimo");
+    fs::create_dir_all(&game_dir_a).unwrap();
+    fs::create_dir_all(&game_dir_b).unwrap();
+
+    let link_a = dolphin_wine_prefix::ensure_game_drive_symlink(&overlay_pfx, &game_dir_a)
+        .expect("map g:")
+        .expect("some link");
+    assert_eq!(link_a, overlay_pfx.join("dosdevices/g:"));
+    assert_eq!(
+        fs::read_link(&link_a).unwrap(),
+        fs::canonicalize(&game_dir_a).unwrap()
+    );
+
+    // Moving the game updates g: idempotently
+    let link_b = dolphin_wine_prefix::ensure_game_drive_symlink(&overlay_pfx, &game_dir_b)
+        .expect("remap g:")
+        .expect("some link");
+    assert_eq!(
+        fs::read_link(&link_b).unwrap(),
+        fs::canonicalize(&game_dir_b).unwrap()
+    );
+}

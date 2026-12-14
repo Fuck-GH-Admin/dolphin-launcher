@@ -144,6 +144,33 @@ fn ensure_symlink(link_path: &Path, target: &Path) -> Result<(), BackendError> {
     })
 }
 
+/// Maps `dosdevices/g:` inside an overlay prefix to `game_dir` so Wine resolves
+/// the game's executable and data paths as `G:\...` instead of `Z:\...`.
+///
+/// Without a dedicated drive letter, Windows/Unity games installed on secondary
+/// Linux mounts (e.g. `/mnt/HDD_Data`, `/mnt/SSD_Data`) run under `Z:\...`, whose
+/// drive root (`Z:\`) points to Linux `/`, causing `DriveInfo` / `GetDiskFreeSpaceExW`
+/// to report rootfs free space instead of the game partition's free space.
+pub fn ensure_game_drive_symlink(
+    overlay_pfx: &Path,
+    game_dir: &Path,
+) -> Result<Option<PathBuf>, BackendError> {
+    if !game_dir.is_dir() {
+        return Ok(None);
+    }
+    let dosdevices_dir = overlay_pfx.join("dosdevices");
+    fs::create_dir_all(&dosdevices_dir).map_err(|e| {
+        BackendError::Io(format!(
+            "Failed to create dosdevices directory {}: {e}",
+            dosdevices_dir.display()
+        ))
+    })?;
+    let target = fs::canonicalize(game_dir).unwrap_or_else(|_| game_dir.to_path_buf());
+    let link_path = dosdevices_dir.join("g:");
+    ensure_symlink(&link_path, &target)?;
+    Ok(Some(link_path))
+}
+
 /// Ensures `<base_dir>/overlays/<sanitized_install_id>/pfx` exists with valid symlinks pointing
 /// to normalized absolute paths under `<shared_pfx>`.
 ///
