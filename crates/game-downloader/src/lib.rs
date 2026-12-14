@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use dolphin_game_cdn::{
-    DirectFileRelease, SophonResolvedRelease, SplitZipRelease, UnifiedResolvedRelease,
+    Archive7zRelease, DirectFileRelease, SophonResolvedRelease, SplitZipRelease,
+    UnifiedResolvedRelease,
 };
 use dolphin_domain::{BackendError, BackendEvent, JobId, JobProgressSample};
 use dolphin_queue_engine::JobControl;
@@ -46,6 +47,7 @@ pub enum DownloadPlan {
     Sophon(SophonResolvedRelease),
     DirectFiles(DirectFileRelease),
     SplitZip(SplitZipRelease),
+    Archive7z(Archive7zRelease),
 }
 
 impl DownloadPlan {
@@ -54,6 +56,7 @@ impl DownloadPlan {
             UnifiedResolvedRelease::Sophon(r) => Self::Sophon(r),
             UnifiedResolvedRelease::DirectFiles(r) => Self::DirectFiles(r),
             UnifiedResolvedRelease::SplitZip(r) => Self::SplitZip(r),
+            UnifiedResolvedRelease::Archive7z(r) => Self::Archive7z(r),
         }
     }
 
@@ -62,6 +65,7 @@ impl DownloadPlan {
             Self::Sophon(r) => &r.version,
             Self::DirectFiles(r) => &r.version,
             Self::SplitZip(r) => &r.version,
+            Self::Archive7z(r) => &r.version,
         }
     }
 
@@ -70,6 +74,13 @@ impl DownloadPlan {
             Self::Sophon(r) => r.required_disk_bytes.max(r.download_size_bytes),
             Self::DirectFiles(r) => r.total_size_bytes,
             Self::SplitZip(r) => {
+                if r.download_size_bytes > 0 {
+                    r.download_size_bytes
+                } else {
+                    r.unpacked_size_bytes
+                }
+            }
+            Self::Archive7z(r) => {
                 if r.download_size_bytes > 0 {
                     r.download_size_bytes
                 } else {
@@ -109,6 +120,7 @@ pub enum DownloadJobOutcome {
     Cancelled,
 }
 
+pub mod archive_7z_worker;
 pub mod direct_file_worker;
 pub mod disk_and_hash;
 pub mod pool_and_limiter;
@@ -496,6 +508,7 @@ pub async fn run_game_download_job_with_shared(
     let target_version = plan.version().to_string();
 
     let is_split_zip = matches!(plan, DownloadPlan::SplitZip(_));
+    let is_archive_7z = matches!(plan, DownloadPlan::Archive7z(_));
     match plan {
         DownloadPlan::Sophon(rel) => {
             let mut handles = Vec::new();
@@ -599,6 +612,24 @@ pub async fn run_game_download_job_with_shared(
                 managed_file_sizes = sizes;
             }
         }
+        DownloadPlan::Archive7z(rel) => {
+            if let Some((files, sizes)) = archive_7z_worker::run_archive_7z_job(
+                &http,
+                install_dir,
+                state_dir,
+                &rel,
+                mode,
+                &ctrl,
+                rate_limiter.as_ref(),
+                &state,
+                &tracker,
+            )
+            .await?
+            {
+                managed_files = files;
+                managed_file_sizes = sizes;
+            }
+        }
     }
 
     if ctrl.is_cancelled() && !ctrl.is_shutting_down() {
@@ -613,9 +644,10 @@ pub async fn run_game_download_job_with_shared(
         return Ok(DownloadJobOutcome::Paused);
     }
 
-    // Remove obsolete managed files on Update or VerifyRepair (e.g. when user removes an optional audio/quality pack;
-    // never touches user mods outside .dolphin-manifest.json)
-    if matches!(mode, GameDownloadMode::Update | GameDownloadMode::VerifyRepair)
+    // Remove obsolete managed files on Update or VerifyRepair (and VerifyCoreOnly for Archive7z,
+    // which re-extracts the full base client archive while preserving untracked in-game assets).
+    if (matches!(mode, GameDownloadMode::Update | GameDownloadMode::VerifyRepair)
+        || (is_archive_7z && mode == GameDownloadMode::VerifyCoreOnly))
         && let Some(prev) = load_managed_manifest(install_dir)
     {
         let next_set: HashSet<&str> = managed_files.iter().map(String::as_str).collect();
@@ -630,6 +662,9 @@ pub async fn run_game_download_job_with_shared(
 
     let (manifest_version, merged_components, merged_files) = match mode {
         GameDownloadMode::FreshInstall | GameDownloadMode::Update | GameDownloadMode::VerifyRepair => {
+            (target_version.clone(), selected_components.to_vec(), managed_files.clone())
+        }
+        GameDownloadMode::VerifyCoreOnly if is_archive_7z => {
             (target_version.clone(), selected_components.to_vec(), managed_files.clone())
         }
         GameDownloadMode::VerifyCoreOnly | GameDownloadMode::PackInstall | GameDownloadMode::PackRepair => {
