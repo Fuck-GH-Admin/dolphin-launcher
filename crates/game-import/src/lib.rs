@@ -9,7 +9,12 @@ use dolphin_domain::{BackendError, GameManifestSpec};
 use dolphin_game_cdn::detect_local_version;
 use dolphin_storage::load_managed_manifest;
 
-const IGNORED_HELPER_EXACT: &[&str] = &["clearthirdparty.exe"];
+const IGNORED_HELPER_EXACT: &[&str] = &[
+    "clearthirdparty.exe",
+    "repair.exe",
+    "kerneldumpanalyzer.exe",
+    "nepcleaner.exe",
+];
 const IGNORED_HELPER_PREFIXES: &[&str] = &[
     "crashsight",
     "unitycrashhandler",
@@ -64,6 +69,7 @@ fn has_local_markers(dir: &Path, spec: Option<&GameManifestSpec>) -> bool {
         || dir.join("launcherDownloadConfig.json").is_file()
         || dir.join("config.ini").is_file()
         || dir.join("SilverPalace/Saved/Version/Version.txt").is_file()
+        || (dir.join("verlist.txt").is_file() && dir.join("md5list.txt").is_file())
     {
         return true;
     }
@@ -510,5 +516,23 @@ mod tests {
         std::fs::write(&real_exe, b"MZ-main").unwrap();
         let picked = resolve_existing_install(&helpers_dir, None, None).unwrap();
         assert_eq!(picked.executable_path, real_exe);
+    }
+
+    #[test]
+    fn resolve_existing_install_filters_aniimo_helpers_and_picks_aniimo_exe() {
+        let tmp = tempdir().unwrap();
+        let aniimo_dir = tmp.path().join("Aniimo");
+        std::fs::create_dir_all(&aniimo_dir).unwrap();
+        std::fs::write(aniimo_dir.join("repair.exe"), b"MZ").unwrap();
+        std::fs::write(aniimo_dir.join("KernelDumpAnalyzer.exe"), b"MZ").unwrap();
+        std::fs::write(aniimo_dir.join("NEPCleaner.exe"), b"MZ").unwrap();
+        std::fs::write(aniimo_dir.join("UnityCrashHandler64.exe"), b"MZ").unwrap();
+        std::fs::write(aniimo_dir.join("verlist.txt"), b"4157649,abc,10").unwrap();
+        std::fs::write(aniimo_dir.join("md5list.txt"), b"abc,10,Aniimo.exe").unwrap();
+        let aniimo_exe = aniimo_dir.join("Aniimo.exe");
+        std::fs::write(&aniimo_exe, b"MZ-aniimo").unwrap();
+
+        let resolved = resolve_existing_install(&aniimo_dir, None, None).unwrap();
+        assert_eq!(resolved.executable_path, aniimo_exe);
     }
 }

@@ -14,6 +14,7 @@ pub struct CatalogSeed {
     pub installed_size_bytes: u64,
 }
 
+const MB: u64 = 1024 * 1024;
 const GB: u64 = 1024 * 1024 * 1024;
 
 /// Default playable titles bundled with the launcher catalog.
@@ -98,6 +99,15 @@ pub const BUILTIN_CATALOG_SEEDS: &[CatalogSeed] = &[
         latest_version: "1.0.1.0",
         download_size_bytes: 45 * GB,
         installed_size_bytes: 47 * GB,
+    },
+    CatalogSeed {
+        id: "aniimo",
+        title: "Aniimo",
+        description: "Open-world creature-catching action RPG set in the vibrant world of Idyll, where you befriend, transform into, and battle alongside magical Aniimo.",
+        icon: "game_icons/aniimo.png",
+        latest_version: "1.2.0.0",
+        download_size_bytes: 511 * MB,
+        installed_size_bytes: 42 * GB,
     },
 ];
 

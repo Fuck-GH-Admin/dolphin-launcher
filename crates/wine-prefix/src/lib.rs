@@ -551,6 +551,10 @@ pub fn game_appdata_subpaths(game_id: &str) -> &'static [&'static str] {
             "AppData/Local/SilverPalace",
             "AppData/Roaming/SilverPalaceLauncherGlobal",
         ],
+        "aniimo" => &[
+            "AppData/LocalLow/Aniimo",
+            "AppData/LocalLow/Kingsgroup",
+        ],
         _ => &[],
     }
 }

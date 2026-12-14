@@ -2,9 +2,9 @@ use dolphin_domain::ManifestProviderKind;
 use dolphin_game_manifest::{builtin_game_manifests, GameManifestRegistry};
 
 #[test]
-fn test_builtin_manifests_cover_9_global_games_without_static_versions() {
+fn test_builtin_manifests_cover_10_global_games_without_static_versions() {
     let specs = builtin_game_manifests();
-    assert_eq!(specs.len(), 9);
+    assert_eq!(specs.len(), 10);
 
     for spec in &specs {
         assert!(
@@ -83,6 +83,12 @@ fn test_builtin_manifests_cover_9_global_games_without_static_versions() {
         sp.version_marker_file.as_deref(),
         Some("SilverPalace/Saved/Version/Version.txt")
     );
+
+    let aniimo = reg.get("aniimo").expect("aniimo manifest missing");
+    assert_eq!(aniimo.provider, ManifestProviderKind::FunplusCdn);
+    assert_eq!(aniimo.global_app_id, "worldx.global.prod");
+    assert_eq!(aniimo.executable_rel_path, "Aniimo.exe");
+    assert!(aniimo.version_marker_file.is_none());
 }
 
 #[test]

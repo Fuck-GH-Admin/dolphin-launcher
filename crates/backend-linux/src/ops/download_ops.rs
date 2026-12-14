@@ -221,7 +221,8 @@ impl LinuxBackend {
                             crate::game_cdn::UnifiedResolvedRelease::DirectFiles(r) => {
                                 r.files.into_iter().map(|f| f.dest).collect()
                             }
-                            crate::game_cdn::UnifiedResolvedRelease::SplitZip(_) => Vec::new(),
+                            crate::game_cdn::UnifiedResolvedRelease::SplitZip(_)
+                            | crate::game_cdn::UnifiedResolvedRelease::Archive7z(_) => Vec::new(),
                         }
                     };
                     let pack_plan =

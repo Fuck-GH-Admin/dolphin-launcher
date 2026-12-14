@@ -37,6 +37,8 @@ fn test_game_appdata_subpaths_and_detection_including_wuwa_kr_g153() {
     assert!(!game_appdata_subpaths("wuwa").is_empty());
     assert!(!game_appdata_subpaths("endfield").is_empty());
     assert!(game_appdata_subpaths("silver_palace").contains(&"AppData/Local/SilverPalace"));
+    assert!(game_appdata_subpaths("aniimo").contains(&"AppData/LocalLow/Aniimo"));
+    assert!(game_appdata_subpaths("aniimo").contains(&"AppData/LocalLow/Kingsgroup"));
     assert!(game_appdata_subpaths("unknown").is_empty());
 
     let tmp = tempdir().expect("tempdir");
