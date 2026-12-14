@@ -382,3 +382,47 @@ fn parse_launcher_version_from_location_extracts_dotted_version() {
     );
     assert_eq!(parse_launcher_version_from_location("https://example.com/nope"), None);
 }
+
+#[tokio::test]
+#[ignore = "requires live network access to Elementa CDN"]
+async fn live_elementa_cdn_api_smoke_test() {
+    let reg = dolphin_game_manifest::GameManifestRegistry::from_builtin();
+    let spec = reg.get("silver_palace").expect("silver_palace spec");
+    let http = reqwest::Client::new();
+
+    let latest = dolphin_game_cdn::resolve_latest_version(&http, spec)
+        .await
+        .expect("live resolve_latest_version");
+    println!("LIVE latest_version = {latest}");
+    assert!(!latest.is_empty());
+
+    let preflight = dolphin_game_cdn::resolve_preflight(&http, spec)
+        .await
+        .expect("live resolve_preflight");
+    println!(
+        "LIVE preflight: version={}, download={} bytes ({:.2} GiB), required_disk={} bytes",
+        preflight.latest_version,
+        preflight.download_size_bytes,
+        preflight.download_size_bytes as f64 / (1024.0 * 1024.0 * 1024.0),
+        preflight.required_disk_bytes
+    );
+    assert!(preflight.download_size_bytes > 40 * 1024 * 1024 * 1024);
+    assert!(preflight.required_disk_bytes > preflight.download_size_bytes);
+
+    let release = dolphin_game_cdn::resolve_release(&http, spec, &[])
+        .await
+        .expect("live resolve_release");
+    match release {
+        dolphin_game_cdn::UnifiedResolvedRelease::DirectFiles(df) => {
+            println!(
+                "LIVE release: version={}, files={}, cdn_nodes={:?}",
+                df.version,
+                df.files.len(),
+                df.cdn_base_urls
+            );
+            assert!(df.files.len() >= 2000);
+            assert!(!df.cdn_base_urls.is_empty());
+        }
+        other => panic!("expected DirectFiles, got {other:?}"),
+    }
+}
