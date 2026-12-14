@@ -21,6 +21,7 @@ dolphin-media-cache = { workspace = true }
 dolphin-local-game = { workspace = true }
 dolphin-wine-prefix = { workspace = true }
 dolphin-game-launcher = { workspace = true }
+dolphin-silver-palace-bridge = { workspace = true }
 dolphin-self-updater = { workspace = true }
 async-channel = { workspace = true }
 tokio = { workspace = true }

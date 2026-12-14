@@ -420,6 +420,23 @@ impl LinuxBackend {
                             .to_path_buf();
                         (raw_executable, working_dir, user_args, None)
                     }
+                } else if inst.game_id.eq_ignore_ascii_case("silver_palace")
+                    && is_silver_palace_main_exe(&raw_executable)
+                {
+                    if let Some(bridge) = prepare_silver_palace_bridge(
+                        &inner.config.dirs.silver_palace_bridge_dir(),
+                        Path::new(&inst.install_path),
+                        &raw_executable,
+                        &user_args,
+                    )? {
+                        (bridge.executable, bridge.working_dir, bridge.args, None)
+                    } else {
+                        let working_dir = raw_executable
+                            .parent()
+                            .unwrap_or_else(|| Path::new("."))
+                            .to_path_buf();
+                        (raw_executable, working_dir, user_args, None)
+                    }
                 } else {
                     let mut args = user_args;
                     apply_dynamic_game_launch_args(
@@ -1030,11 +1047,94 @@ pub(crate) async fn ensure_endfield_runtime_for_launch(
     }
 }
 
+pub(crate) fn is_silver_palace_main_exe(executable_path: &Path) -> bool {
+    executable_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            name.eq_ignore_ascii_case("SilverPalaceClient-Win64-Shipping.exe")
+                || name.eq_ignore_ascii_case("SilverPalaceClient.exe")
+        })
+}
+
+#[derive(Debug)]
+pub(crate) struct SilverPalaceBridgeLaunchTarget {
+    pub executable: PathBuf,
+    pub working_dir: PathBuf,
+    pub args: Vec<String>,
+}
+
+pub(crate) fn prepare_silver_palace_bridge(
+    bridge_dir: &Path,
+    install_root: &Path,
+    executable_path: &Path,
+    user_args: &[String],
+) -> Result<Option<SilverPalaceBridgeLaunchTarget>, BackendError> {
+    if !is_silver_palace_main_exe(executable_path) {
+        return Ok(None);
+    }
+
+    let (bridge_exe, _) = dolphin_silver_palace_bridge::materialize_bridge_exe(bridge_dir)?;
+    let device_udid = dolphin_silver_palace_bridge::ensure_device_udid(bridge_dir)?;
+    let mac_address = dolphin_silver_palace_bridge::detect_host_mac_address(&device_udid);
+
+    let shipping_candidate =
+        install_root.join("SilverPalace/Binaries/Win64/SilverPalaceClient-Win64-Shipping.exe");
+    let is_stub = executable_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("SilverPalaceClient.exe"));
+    let shipping_exe = if is_stub && shipping_candidate.is_file() {
+        shipping_candidate
+    } else {
+        executable_path.to_path_buf()
+    };
+
+    let abs_root = std::path::absolute(install_root).map_err(|e| {
+        BackendError::Io(format!(
+            "Failed resolving absolute path for {}: {e}",
+            install_root.display()
+        ))
+    })?;
+    let norm_root = dolphin_storage::normalize_path(&abs_root);
+    let wine_game_root = unix_path_to_wine_z_drive(&norm_root)?;
+
+    let abs_shipping = std::path::absolute(&shipping_exe).map_err(|e| {
+        BackendError::Io(format!(
+            "Failed resolving absolute path for {}: {e}",
+            shipping_exe.display()
+        ))
+    })?;
+    let norm_shipping = dolphin_storage::normalize_path(&abs_shipping);
+    let wine_shipping_exe = unix_path_to_wine_z_drive(&norm_shipping)?;
+
+    let args = dolphin_silver_palace_bridge::build_bridge_args(
+        &dolphin_silver_palace_bridge::SilverPalaceLaunchParams {
+            device_udid,
+            mac_address,
+            wine_game_root,
+            wine_shipping_exe,
+            user_args: user_args.to_vec(),
+        },
+    )?;
+
+    let working_dir = shipping_exe
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf();
+
+    Ok(Some(SilverPalaceBridgeLaunchTarget {
+        executable: bridge_exe,
+        working_dir,
+        args,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         apply_dynamic_game_launch_args, prepare_endfield_launcher_bridge,
-        prepare_nte_launcher_bridge, unix_path_to_wine_z_drive,
+        prepare_nte_launcher_bridge, prepare_silver_palace_bridge, unix_path_to_wine_z_drive,
     };
     use dolphin_domain::BackendError;
     use std::fs;
@@ -1394,5 +1494,57 @@ mod tests {
         let err = prepare_endfield_launcher_bridge(&endfield_dir, &main_exe, &[])
             .expect_err("missing runtime must fail");
         assert!(matches!(err, BackendError::Validation(_)));
+    }
+
+    #[test]
+    fn prepare_silver_palace_bridge_normalizes_stub_exe_and_preserves_custom_override() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let bridge_dir = tmp.path().join("runtime/silver-palace-bridge");
+        let install_root = tmp.path().join("games/Silver Palace");
+        let win64_dir = install_root.join("SilverPalace/Binaries/Win64");
+        fs::create_dir_all(&win64_dir).expect("create win64 dir");
+        let stub_exe = install_root.join("SilverPalaceClient.exe");
+        let shipping_exe = win64_dir.join("SilverPalaceClient-Win64-Shipping.exe");
+        fs::write(&stub_exe, b"MZ-stub").expect("write stub");
+        fs::write(&shipping_exe, b"MZ-shipping").expect("write shipping");
+
+        let user_args = vec!["-dx12".to_string(), "-windowed".to_string()];
+        let target = prepare_silver_palace_bridge(&bridge_dir, &install_root, &stub_exe, &user_args)
+            .expect("bridge prepare should succeed")
+            .expect("SilverPalaceClient.exe should return Some(target)");
+
+        assert_eq!(
+            target.executable,
+            bridge_dir.join(dolphin_silver_palace_bridge::BRIDGE_EXE_NAME)
+        );
+        assert!(target.executable.is_file());
+        assert_eq!(target.working_dir, win64_dir);
+
+        let get_flag = |flag: &str| -> String {
+            let pos = target.args.iter().position(|a| a == flag).expect(flag);
+            target.args[pos + 1].clone()
+        };
+        let game_arg = get_flag("--game");
+        assert!(game_arg.starts_with(r"z:\"));
+        assert!(game_arg.ends_with(r"\SilverPalace\Binaries\Win64\SilverPalaceClient-Win64-Shipping.exe"));
+
+        let payload_b64 = get_flag("--payload");
+        let payload_plain = dolphin_silver_palace_bridge::decrypt_transport_b64(&payload_b64)
+            .expect("decrypt payload");
+        let payload_json: serde_json::Value =
+            serde_json::from_slice(&payload_plain).expect("parse payload json");
+        let install_dir = payload_json["InstallDir"].as_str().expect("InstallDir");
+        assert!(install_dir.ends_with(r"\SDKGamedata\Paks"));
+        assert!(!install_dir.contains(r"\\SDKGamedata"));
+
+        let sep = target.args.iter().position(|a| a == "--").expect("-- separator");
+        assert_eq!(&target.args[sep + 1..], &["-dx12", "-windowed"]);
+
+        // Custom user executable override must return Ok(None)
+        let custom_exe = install_root.join("CustomMod.exe");
+        let custom_res =
+            prepare_silver_palace_bridge(&bridge_dir, &install_root, &custom_exe, &[])
+                .expect("custom exe should not error");
+        assert!(custom_res.is_none());
     }
 }

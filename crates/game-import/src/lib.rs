@@ -20,6 +20,8 @@ const IGNORED_HELPER_PREFIXES: &[&str] = &[
     "dxsetup",
     "unins",
     "zfgamebrowser",
+    "epicwebhelper",
+    "silverpalacemonitor",
 ];
 
 /// Output of resolving and validating an existing on-disk installation folder.
@@ -61,6 +63,7 @@ fn has_local_markers(dir: &Path, spec: Option<&GameManifestSpec>) -> bool {
     if load_managed_manifest(dir).is_some()
         || dir.join("launcherDownloadConfig.json").is_file()
         || dir.join("config.ini").is_file()
+        || dir.join("SilverPalace/Saved/Version/Version.txt").is_file()
     {
         return true;
     }
@@ -209,6 +212,12 @@ fn pick_automatic_executable(
             let nte_exe = root_dir.join("NTEGlobalGame.exe");
             if nte_exe.is_file() {
                 return Ok(nte_exe);
+            }
+        }
+        if s.game_id.eq_ignore_ascii_case("silver_palace") {
+            let sp_stub = root_dir.join("SilverPalaceClient.exe");
+            if sp_stub.is_file() {
+                return Ok(sp_stub);
             }
         }
     }
@@ -456,5 +465,50 @@ mod tests {
         );
         let picked = pick_automatic_executable(tmp.path(), Some(&spec)).unwrap();
         assert_eq!(picked, nte_exe);
+    }
+
+    #[test]
+    fn normalize_and_resolve_silver_palace_nested_and_fallback_exe() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sp_spec = sample_spec(
+            "silver_palace",
+            ManifestProviderKind::ElementaCdn,
+            "SilverPalace/Binaries/Win64/SilverPalaceClient-Win64-Shipping.exe",
+        );
+
+        // Nested Win64 selection normalizes up to game root and detects Version.txt
+        let sp_root = tmp.path().join("Silver Palace");
+        let win64_dir = sp_root.join("SilverPalace/Binaries/Win64");
+        let ver_dir = sp_root.join("SilverPalace/Saved/Version");
+        std::fs::create_dir_all(&win64_dir).unwrap();
+        std::fs::create_dir_all(&ver_dir).unwrap();
+        std::fs::write(win64_dir.join("SilverPalaceClient-Win64-Shipping.exe"), b"MZ").unwrap();
+        std::fs::write(ver_dir.join("Version.txt"), "1.0.1.0\r\n").unwrap();
+
+        let resolved = resolve_existing_install(&win64_dir, None, Some(&sp_spec)).unwrap();
+        assert_eq!(resolved.root_dir, sp_root);
+        assert_eq!(
+            resolved.executable_path,
+            win64_dir.join("SilverPalaceClient-Win64-Shipping.exe")
+        );
+        assert_eq!(resolved.detected_version.as_deref(), Some("1.0.1.0"));
+
+        // Fallback to root SilverPalaceClient.exe when Shipping exe is missing
+        let sp_stub_only = tmp.path().join("SPStubOnly");
+        std::fs::create_dir_all(&sp_stub_only).unwrap();
+        let stub_exe = sp_stub_only.join("SilverPalaceClient.exe");
+        std::fs::write(&stub_exe, b"MZ-stub").unwrap();
+        let fallback = resolve_existing_install(&sp_stub_only, None, Some(&sp_spec)).unwrap();
+        assert_eq!(fallback.executable_path, stub_exe);
+
+        // Helper exes EpicWebHelper.exe and SilverPalaceMonitorGlobal.exe are ignored
+        let helpers_dir = tmp.path().join("SPHelpers");
+        std::fs::create_dir_all(&helpers_dir).unwrap();
+        std::fs::write(helpers_dir.join("EpicWebHelper.exe"), b"MZ").unwrap();
+        std::fs::write(helpers_dir.join("SilverPalaceMonitorGlobal.exe"), b"MZ").unwrap();
+        let real_exe = helpers_dir.join("SilverPalaceClient.exe");
+        std::fs::write(&real_exe, b"MZ-main").unwrap();
+        let picked = resolve_existing_install(&helpers_dir, None, None).unwrap();
+        assert_eq!(picked.executable_path, real_exe);
     }
 }
