@@ -232,6 +232,7 @@ pub enum ManifestProviderKind {
     KuroCdn,
     GryphlineCdn,
     PerfectWorldCdn,
+    ElementaCdn,
 }
 
 /// Stable game manifest configuration (built-in or overridden via JSON repo).
