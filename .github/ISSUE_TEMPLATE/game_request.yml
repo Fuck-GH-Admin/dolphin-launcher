@@ -1,0 +1,54 @@
+name: Game Request
+description: Suggest a new Windows PC game to support in Dolphin Launcher.
+title: "[Game Request]: "
+labels: ["game-request"]
+body:
+  - type: input
+    id: game_name
+    attributes:
+      label: Game Name
+      placeholder: "e.g. Blue Protocol: Star Resonance"
+    validations:
+      required: true
+
+  - type: input
+    id: publisher
+    attributes:
+      label: Publisher / Developer
+      placeholder: "e.g. HoYoverse, Kuro Games, Pawprint Studio"
+    validations:
+      required: true
+
+  - type: input
+    id: official_url
+    attributes:
+      label: Official PC Website or Launcher URL
+      placeholder: "https://..."
+    validations:
+      required: true
+
+  - type: input
+    id: anticheat
+    attributes:
+      label: Anti-Cheat (if known)
+      placeholder: "e.g. EAC, BattlEye, ACE, NEP, or Unknown"
+    validations:
+      required: false
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Additional Notes
+      description: Mention any region/global versions, official PC launcher details, or anything else worth knowing.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Confirmation
+      options:
+        - label: I checked the Supported Games list in the README and this game is not listed yet.
+          required: true
+        - label: I searched existing issues to make sure this game has not already been requested.
+          required: true

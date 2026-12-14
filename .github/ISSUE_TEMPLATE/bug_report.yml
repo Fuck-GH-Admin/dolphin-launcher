@@ -1,0 +1,93 @@
+name: Bug Report
+description: Report a crash, download/update failure, game launch issue, or UI bug.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of Dolphin Launcher is affected?
+      options:
+        - UI (Classic Mode or Gamepad Mode)
+        - Game Download / Update / Repair
+        - Game Launch / Dolphin Proton
+        - Game Import / Add Local Game
+        - Installer / Self-Updater
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: game
+    attributes:
+      label: Game
+      description: Select the affected game, or choose "Not game-specific" for general launcher issues.
+      options:
+        - Not game-specific
+        - Genshin Impact
+        - Honkai: Star Rail
+        - Zenless Zone Zero
+        - Honkai Impact 3rd
+        - Wuthering Waves
+        - Punishing: Gray Raven
+        - Arknights: Endfield
+        - Neverness to Everness
+        - Silver Palace
+        - Aniimo
+        - Local / Custom Game (Add Local Game)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Dolphin Launcher Version
+      placeholder: "e.g. v0.10.0"
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Linux Distro & Desktop Session
+      placeholder: "e.g. Arch Linux (Wayland) or Ubuntu 24.04 (X11)"
+    validations:
+      required: true
+
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU & Driver
+      placeholder: "e.g. NVIDIA GTX 1660 SUPER (565.xx) or AMD RX 6700 XT (Mesa 24.3)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What Happened?
+      description: Describe the bug and what you expected to happen instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open Dolphin Launcher
+        2. Go to '...'
+        3. Click '...'
+        4. See error
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or Screenshots
+      description: Paste relevant logs from `~/.cache/dolphin-launcher/game-session-*.log` or attach screenshots.
+      render: text
+    validations:
+      required: false
