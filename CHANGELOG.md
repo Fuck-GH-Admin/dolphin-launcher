@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-14
+
+### Added
+- **Silver Palace (Global) support:** Added Silver Palace as a built-in catalog game with official icon, hero artwork, language metadata, official links, and Wine prefix AppData cleanup paths.
+- **Native Silver Palace download, update, and repair:** Added Elementa CDN support with live version checks, multi-mirror failover, integrity verification, and local `Version.txt` tracking.
+- **Direct launch without the official launcher:** Added a lightweight embedded Win32 launch bridge that starts Silver Palace directly via Dolphin Proton without downloading or running the official Qt launcher.
+- **Existing Silver Palace install import:** Added automatic game-root detection, version detection, and helper-executable filtering when importing an existing installation.
+
 ## [0.8.0] - 2026-12-07
 
 ### Added
@@ -241,7 +249,16 @@ First public beta release of Dolphin Launcher, a native Linux desktop and gamepa
 - Vulkan-capable GPU
 - Wayland or X11 desktop session
 
-[Unreleased]: https://github.com/budicuy/dolphin-launcher/compare/v0.1.6...HEAD
+[Unreleased]: https://github.com/budicuy/dolphin-launcher/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/budicuy/dolphin-launcher/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/budicuy/dolphin-launcher/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/budicuy/dolphin-launcher/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/budicuy/dolphin-launcher/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/budicuy/dolphin-launcher/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/budicuy/dolphin-launcher/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/budicuy/dolphin-launcher/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/budicuy/dolphin-launcher/compare/v0.1.7...v0.2.0
+[0.1.7]: https://github.com/budicuy/dolphin-launcher/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/budicuy/dolphin-launcher/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/budicuy/dolphin-launcher/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/budicuy/dolphin-launcher/compare/v0.1.3...v0.1.4
