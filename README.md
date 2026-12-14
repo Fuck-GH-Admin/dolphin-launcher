@@ -1,84 +1,80 @@
+<p align="center">
+  <img src="assets/logo/logo-horizontal.png" alt="Dolphin Launcher" height="56" />
+</p>
+
+<p align="center">
+  <strong>English</strong> · <a href="README.id.md">Bahasa Indonesia</a>
+</p>
+
 # Dolphin Launcher
 
-Launcher game desktop native untuk Linux yang dibangun dengan Rust dan [GPUI](https://www.gpui.rs/). Aplikasi ini mengelola instalasi game, pengunduhan dan pembaruan file, kompatibilitas Wine/Proton, Steam Linux Runtime, serta pengaturan peluncuran per game dalam satu antarmuka terakselerasi GPU.
+Dolphin Launcher is a native desktop game launcher for Linux written in Rust and [GPUI](https://www.gpui.rs/). It lets you download, update, repair, and run Windows PC games directly through Dolphin Proton without installing each game's official launcher.
 
-## Fitur Utama
+## Installation
 
-- **Manajemen Pustaka & Katalog Game:** Mendukung instalasi langsung maupun impor folder game yang sudah ada untuk *Genshin Impact*, *Honkai: Star Rail*, *Zenless Zone Zero*, dan *Wuthering Waves*, lengkap dengan *Available Games Drawer*, urutan kartu sidebar yang bisa diatur ulang, serta pelacakan ukuran instalasi dan versi terbaru.
-- **Streaming Game Downloader & Delta Update:** Mendukung protokol HoYoverse Sophon (chunking + verifikasi MD5 streaming) dan Kuro CDN (HTTP Range resume). Pengunduhan menggunakan file staging `.hxpart` atomik, penjadwal worker adil (`FairWorkerPool`), pembatas kecepatan global (`SharedRateLimiter`), pause/resume persisten meski aplikasi ditutup, serta pengelolaan paket audio/kualitas opsional per game.
-- **Manajemen Runner, Steam Runtime & Wine Prefix:** Mengunduh dan memverifikasi runner Proton (`Proton-GE`, `Proton-CachyOS`, `DW-Proton`, `UMU-Proton`) beserta `Steam Linux Runtime 3.0 / 4.0`, mendukung prefix terisolasi per game maupun *shared prefix*, dan meluncurkan game langsung melalui Steam Linux Runtime (`_v2-entry-point`) dan Proton dengan pelacakan proses anak.
-- **Pengaturan Game 4 Tab:** Popup pengaturan per instalasi mencakup tab `Launch` (argumen, environment variables, preset), `Compatibility` (MangoHud, GameMode, Gamescope), `Manage` (verifikasi file, paket opsional, buka folder), dan `Uninstall` (hapus terkonfirmasi dengan opsi hapus file game/prefix).
-- **Dynamic Island HUD:** Pill interaktif di bagian atas untuk foto profil (preset atau impor gambar), jam 12-jam & tanggal, indikator progres download game/runner, notifikasi toast + riwayat log yang dapat disalin, serta panel terpadu untuk Downloads, Runners, dan Settings.
-- **Fast Startup & Cache TTL:** `StartupSyncCache` menyimpan timestamp sinkronisasi (`startup-cache-state.json`) dengan TTL 6 jam untuk manifest, katalog runner, dan versi game, serta 24 jam untuk video yang sudah ada di disk. Ukuran folder instalasi yang sudah tercatat tidak di-scan ulang saat startup berikutnya, dan sinkronisasi latar belakang ditunda sesaat agar jendela utama tampil seketika.
+### System Requirements
 
-## Tech Stack
+- 64-bit Linux distribution with `glibc >= 2.35` (Ubuntu 22.04+, Debian 12+, Fedora 39+, Arch Linux, openSUSE Tumbleweed, SteamOS 3.6+)
+- Wayland or X11 desktop session
 
-- **Bahasa & Toolchain:** Rust (Edition 2024)
-- **UI & Rendering:** `gpui-ce` & `gpui_ce_platform` (Wayland / X11, wgpu)
-- **Async Runtime & Concurrency:** `tokio` (multi-threaded runtime), `async-channel`
-- **Networking & TLS:** `reqwest` dengan `rustls-tls`, `gzip`, `stream`, `json`
-- **Media & Video:** `ffmpeg` minimal tertanam (*embedded* terkompresi `zstd` untuk video background), `image` (PNG, JPEG, WebP)
-- **Serialisasi & Arsip:** `serde`, `serde_json`, `tar`, `flate2`, `xz2`, `zstd`
-- **Integritas & Utilitas Sistem:** `sha2`, `md-5`, `hex`, `libc` (`statvfs`), `walkdir`, `shell-words`, `chrono`, `rust-embed`
+### Quick Install
 
-## Prasyarat Sistem
+Run the command below to install the latest release (currently only the `beta` channel is available; `stable` is coming soon):
 
-- Rust toolchain dengan dukungan Edition 2024 (`rustc` & `cargo` terbaru)
-- Library development Wayland / X11 serta Vulkan/OpenGL yang dibutuhkan oleh GPUI di Linux
+```sh
+curl -fsSL https://dolphinlauncher.vercel.app/install.sh | sh -s -- --channel beta
+```
 
-## Development
+If you prefer a manual install, grab the `Dolphin-Launcher-x86_64-*.tar.gz` archive from [GitHub Releases](https://github.com/budicuy/dolphin-launcher/releases).
 
-Bagian ini ditujukan untuk pengembangan lokal, debugging UI, dan kontribusi kode.
+### Uninstall
 
-### Prasyarat Wajib
+```sh
+dolphin-launcher --uninstall
+```
 
-Untuk mode *watching* (`make dev` dan `make fresh`), Anda **wajib** menginstal `watchexec` terlebih dahulu secara terpisah (tidak termasuk di `Cargo.toml`):
+## Supported Games
 
-```bash
-# Install melalui Cargo (disarankan)
+Dolphin Launcher includes 10 built-in games with native download, update, repair, and existing-install import support:
+
+- Genshin Impact
+- Honkai: Star Rail
+- Zenless Zone Zero
+- Honkai Impact 3rd
+- Wuthering Waves
+- Punishing: Gray Raven
+- Arknights: Endfield
+- Neverness to Everness
+- Silver Palace
+- Aniimo
+
+You can also add other Windows games manually via **Add Local Game** (experimental: some games may not run because Dolphin Proton trims many components outside the supported titles).
+
+## Build from Source & Development
+
+You need a current Rust toolchain (Edition 2024) along with the Wayland/X11 and Vulkan development libraries required by GPUI on Linux.
+
+For hot-reload development (`make dev` and `make fresh`), install `watchexec` first:
+
+```sh
 cargo install watchexec-cli
-
-# Atau melalui package manager distro Linux (contoh Arch Linux)
+# or on Arch Linux:
 sudo pacman -S watchexec
 ```
 
-Pastikan `~/.cargo/bin` berada di `PATH` Anda sehingga perintah `watchexec` dapat dipanggil dari terminal.
+Available `Makefile` targets from the repository root:
 
-### Perintah `Makefile`
-
-Gunakan perintah `make` berikut dari root workspace:
-
-```bash
-# Jalankan mode development dengan hot-reload (watchexec memantau frontend, backend, shared, assets, Cargo.toml)
-make dev
-
-# Reset state XDG & UMU launcher sekali (config, runner, prefix, runtime, downloads, cache, state)
-# tanpa menghapus folder game, lalu langsung lanjut ke mode watching
-make fresh
-
-# Jalankan seluruh unit & integration test workspace
-make test
-
-# Jalankan linter Clippy untuk seluruh target workspace (strict -D warnings)
-make clippy
-
-# Build binary profil development
-make build
-
-# Build binary profil production (--release)
-make build-production
+```sh
+make dev               # Run with auto-restart when files change
+make fresh             # Reset launcher XDG/runtime state (game folders stay untouched), then run dev
+make test              # Run all workspace tests
+make clippy            # Run Clippy with -D warnings
+make build             # Build debug binaries
+make build-production  # Build release binaries (--release)
 ```
 
-## Credits & Open Source Libraries
+## Credits & License
 
-Dolphin Launcher dibangun di atas berbagai pustaka dan aset open source berikut:
+Dolphin Launcher is built with [gpui-ce](https://crates.io/crates/gpui-ce), [tokio](https://tokio.rs/), [reqwest](https://github.com/seanmonstar/reqwest), [sevenz-rust2](https://crates.io/crates/sevenz-rust2), [Lucide Icons](https://github.com/lucide-icons/lucide) (ISC), [Inter](https://github.com/rsms/inter) (SIL OFL 1.1), and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (SIL OFL 1.1).
 
-- **UI & Grafis:** [gpui-ce / gpui_ce_platform](https://crates.io/crates/gpui-ce), [rust-embed](https://github.com/pyros2097/rust-embed), [image](https://github.com/image-rs/image)
-- **Async & Jaringan:** [tokio](https://tokio.rs/), [async-channel](https://github.com/smol-rs/async-channel), [reqwest](https://github.com/seanmonstar/reqwest), [rustls](https://github.com/rustls/rustls)
-- **Data, Arsip & Kriptografi:** [serde & serde_json](https://serde.rs/), [tar](https://github.com/alexcrichton/tar-rs), [flate2](https://github.com/rust-lang/flate2-rs), [xz2](https://github.com/alexcrichton/xz2-rs), [zstd](https://github.com/gyscos/zstd-rs), [sha2](https://github.com/RustCrypto/hashes), [md-5](https://github.com/RustCrypto/hashes), [hex](https://github.com/KokaKiwi/rust-hex)
-- **Utilitas Sistem & Waktu:** [libc](https://github.com/rust-lang/libc), [walkdir](https://github.com/BurntSushi/walkdir), [shell-words](https://github.com/tmiasko/shell-words), [chrono](https://github.com/chronotope/chrono), [rand](https://github.com/rust-random/rand), [tempfile](https://github.com/Stebalien/tempfile)
-- **Ikon & Tipografi:** [Lucide Icons](https://github.com/lucide-icons/lucide) (ISC License), [Inter](https://github.com/rsms/inter) (SIL OFL 1.1), [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (SIL OFL 1.1)
-
-## Lisensi
-
-Proyek ini dilisensikan di bawah [MIT License](LICENSE).
+Released under the [MIT License](LICENSE).
