@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo/logo-horizontal.png" alt="Dolphin Launcher" height="56" />
+  <img src="assets/logo/logo-horizontal.png" alt="Dolphin Launcher" width="340" />
 </p>
 
 <p align="center">
