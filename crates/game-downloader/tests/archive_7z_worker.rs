@@ -439,3 +439,87 @@ async fn archive_7z_update_and_verify_core_only_preserve_untracked_ingame_assets
     assert_eq!(mf2.version, "1.3.0.0");
     assert_eq!(mf2.managed_files, vec!["Aniimo.exe".to_string()]);
 }
+
+#[tokio::test]
+#[ignore = "requires local real 510MB Aniimo .7z archive"]
+async fn live_extract_real_aniimo_7z_smoke_test() {
+    let archive_path = std::env::var("ANIIMO_REAL_7Z_PATH").unwrap_or_else(|_| {
+        "/mnt/HDD_Data/games/Aniimo/Aniimo/game/Aniimo-1.2.0.0-f65a824189d76f08bd3f6e076e5dd99d.7z"
+            .to_string()
+    });
+    let archive_path = std::path::PathBuf::from(archive_path);
+    assert!(
+        archive_path.is_file(),
+        "real Aniimo 7z archive not found at {}",
+        archive_path.display()
+    );
+    let archive_size = std::fs::metadata(&archive_path).unwrap().len();
+    assert_eq!(archive_size, 510_681_128);
+
+    let tmp = tempfile::tempdir().unwrap();
+    let state_dir = tmp.path().join("state");
+    let install_dir = tmp.path().join("game");
+    let staging_dir = install_dir.join(".dolphin-7z-staging");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    std::fs::create_dir_all(&staging_dir).unwrap();
+
+    let filename = "f65a824189d76f08bd3f6e076e5dd99d.7z";
+    std::fs::copy(&archive_path, staging_dir.join(filename))
+        .expect("copy real 7z into staging");
+
+    let rel = Archive7zRelease {
+        version: "1.2.0.0".to_string(),
+        filename: filename.to_string(),
+        urls: vec!["http://127.0.0.1:1/unused.7z".to_string()],
+        md5: "f65a824189d76f08bd3f6e076e5dd99d".to_string(),
+        download_size_bytes: archive_size,
+        unpacked_size_bytes: 1_500_000_000,
+        required_disk_bytes: 2_000_000_000,
+    };
+
+    let outcome = run_game_download_job(
+        reqwest::Client::new(),
+        &state_dir,
+        DownloadPlan::Archive7z(rel),
+        GameDownloadMode::FreshInstall,
+        "inst-aniimo-real",
+        "aniimo",
+        &[],
+        &install_dir,
+        "job-real-7z",
+        2,
+        0,
+        Arc::new(JobControl::default()),
+        |_| {},
+    )
+    .await
+    .expect("real 510MB Aniimo 7z extraction must succeed");
+
+    match outcome {
+        DownloadJobOutcome::Completed {
+            version,
+            managed_files,
+        } => {
+            eprintln!(
+                "Real Aniimo 7z extracted: version={} files={}",
+                version,
+                managed_files.len()
+            );
+            assert_eq!(version, "1.2.0.0");
+            assert!(managed_files.len() >= 100);
+        }
+        other => panic!("expected Completed, got {other:?}"),
+    }
+
+    for required in ["Aniimo.exe", "UnityPlayer.dll", "GameAssembly.dll", "NEP2.dll"] {
+        let p = install_dir.join(required);
+        assert!(
+            p.is_file() && std::fs::metadata(&p).unwrap().len() > 0,
+            "missing or empty extracted core file: {required}"
+        );
+    }
+    assert!(
+        !staging_dir.exists(),
+        "staging directory must be cleaned up after extraction"
+    );
+}

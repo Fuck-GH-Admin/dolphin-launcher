@@ -19,6 +19,8 @@ use super::{GameDownloadMode, PersistedDownloadState, ProgressTracker};
 const STAGING_DIR_NAME: &str = ".dolphin-7z-staging";
 const INTERRUPTED_SENTINEL: &str = "__dolphin_7z_interrupted__";
 
+pub(crate) type Archive7zExtractionOutput = (Vec<String>, HashMap<String, u64>);
+
 #[allow(clippy::too_many_arguments)]
 async fn download_single_url(
     http: &reqwest::Client,
@@ -223,7 +225,7 @@ fn extract_7z_blocking(
     install_dir: &Path,
     ctrl: &JobControl,
     tracker: &Arc<ProgressTracker>,
-) -> Result<Option<(Vec<String>, HashMap<String, u64>)>, BackendError> {
+) -> Result<Option<Archive7zExtractionOutput>, BackendError> {
     let mut archive = ArchiveReader::open(archive_path, Password::empty()).map_err(|e| {
         BackendError::Runtime(format!(
             "Failed to open 7z archive '{}': {e}",
@@ -410,7 +412,7 @@ pub(super) async fn run_archive_7z_job(
     rate_limiter: Option<&Arc<SharedRateLimiter>>,
     state: &Arc<Mutex<PersistedDownloadState>>,
     tracker: &Arc<ProgressTracker>,
-) -> Result<Option<(Vec<String>, HashMap<String, u64>)>, BackendError> {
+) -> Result<Option<Archive7zExtractionOutput>, BackendError> {
     let staging_dir = install_dir.join(STAGING_DIR_NAME);
     tokio::fs::create_dir_all(&staging_dir)
         .await

@@ -188,3 +188,49 @@ async fn resolve_funplus_pack_only_and_local_version_contract() {
     assert_eq!(detect_local_version(Some(&spec), tmp.path()), None);
     assert!(write_local_version(&spec, tmp.path(), "1.2.0.0").is_ok());
 }
+
+#[tokio::test]
+#[ignore = "requires live network access to FunPlus CDN"]
+async fn live_funplus_cdn_api_smoke_test() {
+    let spec = dolphin_game_manifest::builtin_game_manifests()
+        .into_iter()
+        .find(|m| m.game_id == "aniimo")
+        .expect("aniimo built-in manifest must exist");
+    let http = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .expect("http client");
+
+    let preflight = resolve_preflight(&http, &spec)
+        .await
+        .expect("live FunPlus preflight must succeed");
+    assert!(!preflight.latest_version.is_empty());
+    assert!(preflight.download_size_bytes > 100_000_000);
+    assert!(preflight.required_disk_bytes > 40 * 1024 * 1024 * 1024);
+
+    let rel = resolve_release(&http, &spec, &[])
+        .await
+        .expect("live FunPlus release must succeed");
+    match rel {
+        UnifiedResolvedRelease::Archive7z(a) => {
+            eprintln!(
+                "Live FunPlus Aniimo: version={} size={} md5={} mirrors={}",
+                a.version,
+                a.download_size_bytes,
+                a.md5,
+                a.urls.len()
+            );
+            assert_eq!(a.version, preflight.latest_version);
+            assert_eq!(a.md5.len(), 32);
+            assert!(a.urls.len() >= 2, "expected primary + backup mirrors");
+            assert!(a.filename.ends_with(".7z"));
+            for u in &a.urls {
+                assert!(
+                    !u.contains('|'),
+                    "CDN URL must not contain unencoded '|': {u}"
+                );
+            }
+        }
+        other => panic!("expected Archive7z, got {other:?}"),
+    }
+}
