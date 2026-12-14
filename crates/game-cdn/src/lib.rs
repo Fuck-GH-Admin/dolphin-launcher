@@ -2,6 +2,7 @@
 
 pub mod elementa;
 pub mod endfield_launcher;
+pub mod funplus;
 pub mod gryphline;
 pub mod http;
 pub mod kuro;
@@ -76,10 +77,22 @@ pub struct SplitZipRelease {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Archive7zRelease {
+    pub version: String,
+    pub filename: String,
+    pub urls: Vec<String>,
+    pub md5: String,
+    pub download_size_bytes: u64,
+    pub unpacked_size_bytes: u64,
+    pub required_disk_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnifiedResolvedRelease {
     Sophon(SophonResolvedRelease),
     DirectFiles(DirectFileRelease),
     SplitZip(SplitZipRelease),
+    Archive7z(Archive7zRelease),
 }
 
 pub async fn resolve_preflight(
@@ -112,6 +125,9 @@ pub async fn resolve_preflight(
         ManifestProviderKind::ElementaCdn => {
             elementa::resolve_elementa_preflight(http, spec).await
         }
+        ManifestProviderKind::FunplusCdn => {
+            funplus::resolve_funplus_preflight(http, spec).await
+        }
     }
 }
 
@@ -140,6 +156,10 @@ pub async fn resolve_release(
         ManifestProviderKind::ElementaCdn => {
             let rel = elementa::resolve_elementa_release(http, spec).await?;
             Ok(UnifiedResolvedRelease::DirectFiles(rel))
+        }
+        ManifestProviderKind::FunplusCdn => {
+            let rel = funplus::resolve_funplus_release(http, spec).await?;
+            Ok(UnifiedResolvedRelease::Archive7z(rel))
         }
     }
 }
@@ -193,6 +213,9 @@ pub async fn resolve_pack_only(
         ManifestProviderKind::ElementaCdn => Err(BackendError::Validation(
             "ElementaCdn does not support resolve_pack_only".to_string(),
         )),
+        ManifestProviderKind::FunplusCdn => Err(BackendError::Validation(
+            "FunplusCdn does not support resolve_pack_only".to_string(),
+        )),
     }
 }
 
@@ -214,6 +237,9 @@ pub async fn resolve_latest_version(
         ManifestProviderKind::ElementaCdn => {
             elementa::resolve_elementa_latest_version(http, spec).await
         }
+        ManifestProviderKind::FunplusCdn => {
+            funplus::resolve_funplus_latest_version(http, spec).await
+        }
     }
 }
 
@@ -228,7 +254,8 @@ pub async fn fetch_latest_patch_date(
         ManifestProviderKind::KuroCdn => Ok(kuro::fetch_kuro_latest_patch_date(http, spec).await),
         ManifestProviderKind::GryphlineCdn
         | ManifestProviderKind::PerfectWorldCdn
-        | ManifestProviderKind::ElementaCdn => Ok(None),
+        | ManifestProviderKind::ElementaCdn
+        | ManifestProviderKind::FunplusCdn => Ok(None),
     }
 }
 
@@ -244,6 +271,7 @@ pub async fn resolve_media(
             perfectworld::fetch_perfectworld_media(http, spec).await
         }
         ManifestProviderKind::ElementaCdn => elementa::fetch_elementa_media(spec).await,
+        ManifestProviderKind::FunplusCdn => funplus::fetch_funplus_media(spec).await,
     }
 }
 
@@ -257,7 +285,9 @@ pub fn detect_local_version(spec: Option<&GameManifestSpec>, install_dir: &Path)
             ManifestProviderKind::ElementaCdn => {
                 elementa::detect_elementa_local_version(install_dir)
             }
-            ManifestProviderKind::GryphlineCdn | ManifestProviderKind::PerfectWorldCdn => None,
+            ManifestProviderKind::GryphlineCdn
+            | ManifestProviderKind::PerfectWorldCdn
+            | ManifestProviderKind::FunplusCdn => None,
         };
     }
     sophon::read_hoyo_config_ini_version(install_dir)
@@ -279,6 +309,7 @@ pub fn write_local_version(
         }
         ManifestProviderKind::KuroCdn
         | ManifestProviderKind::GryphlineCdn
-        | ManifestProviderKind::PerfectWorldCdn => Ok(()),
+        | ManifestProviderKind::PerfectWorldCdn
+        | ManifestProviderKind::FunplusCdn => Ok(()),
     }
 }
