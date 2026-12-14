@@ -452,6 +452,62 @@ pub fn builtin_game_manifests() -> Vec<GameManifestSpec> {
                 },
             },
         },
+        GameManifestSpec {
+            game_id: "silver_palace".to_string(),
+            title: "Silver Palace".to_string(),
+            description: Some(
+                "Victorian fantasy open-world detective action RPG set in the metropolis of Silvernia, blending mystery investigations with stylish squad combat."
+                    .to_string(),
+            ),
+            icon_url: None,
+            provider: ManifestProviderKind::ElementaCdn,
+            global_app_id: "silver".to_string(),
+            launcher_id: None,
+            endpoint_url: "https://launch-server-ob.silverpalacegame.com".to_string(),
+            secondary_endpoint_url: Some(
+                "https://launch-server-ob.elementagames.com".to_string(),
+            ),
+            media_endpoint_url: None,
+            extra_id: Some("Release:glb_release:official".to_string()),
+            executable_rel_path:
+                "SilverPalace/Binaries/Win64/SilverPalaceClient-Win64-Shipping.exe".to_string(),
+            default_preset_id: "silver_palace".to_string(),
+            minimal_components: Vec::new(),
+            exclude_prefixes: Vec::new(),
+            version_marker_file: Some("SilverPalace/Saved/Version/Version.txt".to_string()),
+            latest_version: None,
+            pack_index_urls: Vec::new(),
+            media_image_url: Some(
+                "https://p7m2vn8h.elementagames.com/lch/0b50/2a6064bc998af504/mUw9ENnh/OB%E5%90%AF%E5%8A%A8%E5%99%A8%E5%BA%95%E5%9B%BE-2560X1440_EN.jpg"
+                    .to_string(),
+            ),
+            overview: GameOverviewMetadata {
+                publisher: Some("Elementa Games".to_string()),
+                release_date: Some("2026-12-14".to_string()),
+                latest_update: Some("2026-12-14".to_string()),
+                text_languages: str_vec(&[
+                    "English",
+                    "Japanese",
+                    "Korean",
+                    "Chinese (Simplified)",
+                    "Chinese (Traditional)",
+                    "Spanish",
+                    "French",
+                    "German",
+                    "Portuguese",
+                    "Russian",
+                    "Indonesian",
+                    "Thai",
+                ]),
+                audio_languages: str_vec(&["English", "Japanese", "Korean", "Chinese"]),
+                links: GameOfficialLinks {
+                    website: Some("https://silverpalace.elementagames.com/en-us".to_string()),
+                    youtube: Some("https://www.youtube.com/@SilverPalace-Official".to_string()),
+                    discord: Some("https://discord.gg/silverpalace".to_string()),
+                    instagram: Some("https://www.instagram.com/silverpalace_official/".to_string()),
+                },
+            },
+        },
     ]
 }
 
@@ -505,7 +561,7 @@ mod tests {
     #[test]
     fn test_builtin_manifests_include_overview_metadata_and_no_static_versions() {
         let manifests = builtin_game_manifests();
-        assert_eq!(manifests.len(), 8);
+        assert_eq!(manifests.len(), 9);
         for spec in &manifests {
             assert!(
                 spec.latest_version.is_none(),

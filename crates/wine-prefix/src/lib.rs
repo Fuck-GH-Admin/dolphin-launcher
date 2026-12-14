@@ -547,6 +547,10 @@ pub fn game_appdata_subpaths(game_id: &str) -> &'static [&'static str] {
             "AppData/Local/Temp/HT",
             "AppData/Local/NTEGlobalGame",
         ],
+        "silver_palace" => &[
+            "AppData/Local/SilverPalace",
+            "AppData/Roaming/SilverPalaceLauncherGlobal",
+        ],
         _ => &[],
     }
 }

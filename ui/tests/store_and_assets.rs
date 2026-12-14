@@ -43,6 +43,7 @@ fn asset_source_lists_and_loads_embedded_assets() {
         "game_icons/pgr.png",
         "game_icons/endfield.png",
         "game_icons/nte.png",
+        "game_icons/silver_palace.png",
     ] {
         assert!(
             all_assets.iter().any(|p| p == game_icon),

@@ -2,9 +2,9 @@ use dolphin_domain::ManifestProviderKind;
 use dolphin_game_manifest::{builtin_game_manifests, GameManifestRegistry};
 
 #[test]
-fn test_builtin_manifests_cover_8_global_games_without_static_versions() {
+fn test_builtin_manifests_cover_9_global_games_without_static_versions() {
     let specs = builtin_game_manifests();
-    assert_eq!(specs.len(), 8);
+    assert_eq!(specs.len(), 9);
 
     for spec in &specs {
         assert!(
@@ -70,6 +70,18 @@ fn test_builtin_manifests_cover_8_global_games_without_static_versions() {
     assert_eq!(
         nte.executable_rel_path,
         "Client/WindowsNoEditor/HT/Binaries/Win64/HTGame.exe"
+    );
+
+    let sp = reg.get("silver_palace").expect("silver_palace manifest missing");
+    assert_eq!(sp.provider, ManifestProviderKind::ElementaCdn);
+    assert_eq!(sp.global_app_id, "silver");
+    assert_eq!(
+        sp.executable_rel_path,
+        "SilverPalace/Binaries/Win64/SilverPalaceClient-Win64-Shipping.exe"
+    );
+    assert_eq!(
+        sp.version_marker_file.as_deref(),
+        Some("SilverPalace/Saved/Version/Version.txt")
     );
 }
 

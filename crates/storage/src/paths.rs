@@ -91,6 +91,10 @@ impl LinuxDirs {
         self.runtime_dir().join("endfield-launcher")
     }
 
+    pub fn silver_palace_bridge_dir(&self) -> PathBuf {
+        self.runtime_dir().join("silver-palace-bridge")
+    }
+
     pub fn prefixes_dir(&self) -> PathBuf {
         self.data_dir.join("prefixes")
     }
@@ -202,6 +206,20 @@ mod tests {
         assert_eq!(
             dirs.endfield_launcher_dir(),
             tmp.path().join("data/runtime/endfield-launcher")
+        );
+    }
+
+    #[test]
+    fn silver_palace_bridge_dir_resolves_under_runtime_dir() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = LinuxDirs {
+            config_dir: tmp.path().join("config"),
+            data_dir: tmp.path().join("data"),
+            cache_dir: tmp.path().join("cache"),
+        };
+        assert_eq!(
+            dirs.silver_palace_bridge_dir(),
+            tmp.path().join("data/runtime/silver-palace-bridge")
         );
     }
 

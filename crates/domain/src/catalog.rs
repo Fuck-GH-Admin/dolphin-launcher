@@ -90,6 +90,15 @@ pub const BUILTIN_CATALOG_SEEDS: &[CatalogSeed] = &[
         download_size_bytes: 94 * GB,
         installed_size_bytes: 94 * GB,
     },
+    CatalogSeed {
+        id: "silver_palace",
+        title: "Silver Palace",
+        description: "Victorian fantasy open-world detective action RPG set in the metropolis of Silvernia, blending mystery investigations with stylish squad combat.",
+        icon: "game_icons/silver_palace.png",
+        latest_version: "1.0.1.0",
+        download_size_bytes: 45 * GB,
+        installed_size_bytes: 47 * GB,
+    },
 ];
 
 /// Generates baseline [`GameEntry`] models from [`BUILTIN_CATALOG_SEEDS`] with `installed: false`.
