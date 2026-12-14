@@ -150,7 +150,12 @@ pub(crate) fn cleanup_on_cancel(
         }
     }
     for dir in &state.temp_dirs {
-        let _ = std::fs::remove_dir_all(dir);
+        let target = if dir.is_absolute() {
+            dir.clone()
+        } else {
+            install_dir.join(dir)
+        };
+        let _ = std::fs::remove_dir_all(target);
     }
     let _ = std::fs::remove_file(state_file_path(state_dir, &state.install_id));
 }

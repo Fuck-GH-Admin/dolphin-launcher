@@ -441,6 +441,149 @@ async fn archive_7z_update_and_verify_core_only_preserve_untracked_ingame_assets
 }
 
 #[tokio::test]
+async fn archive_7z_prevalidates_prefix_then_traversal_symlink_and_empty_archive_without_clobbering()
+{
+    // 1. Archive with a valid file followed by ../escape.txt must NOT overwrite prior Aniimo.exe
+    let (mixed_bytes, mixed_md5) = build_7z_bytes(&[
+        ("Aniimo.exe", b"SHOULD-NOT-WRITE"),
+        ("../escape.txt", b"pwned"),
+    ]);
+
+    // 2. Archive containing a Unix symlink entry (S_IFLNK = 0o120000 << 16)
+    let mut sym_out = Cursor::new(Vec::new());
+    {
+        let mut w = ArchiveWriter::new(&mut sym_out).unwrap();
+        let mut sym_entry = ArchiveEntry::new_file("link_to_etc");
+        sym_entry.has_windows_attributes = true;
+        sym_entry.windows_attributes = 0o120777u32 << 16;
+        w.push_archive_entry(sym_entry, Some(Cursor::new(b"/etc/passwd".as_slice())))
+            .unwrap();
+        w.finish().unwrap();
+    }
+    let sym_bytes = sym_out.into_inner();
+    let sym_md5 = hex::encode(Md5::digest(&sym_bytes));
+
+    // 3. Empty (directory-only) archive must fail without wiping prior install or manifest
+    let mut empty_out = Cursor::new(Vec::new());
+    {
+        let mut w = ArchiveWriter::new(&mut empty_out).unwrap();
+        let dir_entry = ArchiveEntry::new_directory("Aniimo_Data");
+        w.push_archive_entry::<Cursor<&[u8]>>(dir_entry, None)
+            .unwrap();
+        w.finish().unwrap();
+    }
+    let empty_bytes = empty_out.into_inner();
+    let empty_md5 = hex::encode(Md5::digest(&empty_bytes));
+
+    let mut files = HashMap::new();
+    files.insert("/mixed.7z".to_string(), mixed_bytes.clone());
+    files.insert("/sym.7z".to_string(), sym_bytes.clone());
+    files.insert("/empty.7z".to_string(), empty_bytes.clone());
+    let (base, _) = spawn_range_server(files, false, None).await;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let state_dir = tmp.path().join("state");
+    let install_dir = tmp.path().join("game");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    std::fs::create_dir_all(&install_dir).unwrap();
+    std::fs::write(install_dir.join("Aniimo.exe"), b"ORIGINAL-INTACT").unwrap();
+
+    for (name, bytes, md5) in [
+        ("mixed.7z", &mixed_bytes, mixed_md5),
+        ("sym.7z", &sym_bytes, sym_md5),
+        ("empty.7z", &empty_bytes, empty_md5),
+    ] {
+        let rel = Archive7zRelease {
+            version: "1.2.0.0".to_string(),
+            filename: name.to_string(),
+            urls: vec![format!("{base}/{name}")],
+            md5,
+            download_size_bytes: bytes.len() as u64,
+            unpacked_size_bytes: 128,
+            required_disk_bytes: 1024,
+        };
+        let err = run_game_download_job(
+            reqwest::Client::new(),
+            &state_dir,
+            DownloadPlan::Archive7z(rel),
+            GameDownloadMode::Update,
+            "inst-safe",
+            "aniimo",
+            &[],
+            &install_dir,
+            "job-safe",
+            2,
+            0,
+            Arc::new(JobControl::default()),
+            |_| {},
+        )
+        .await
+        .expect_err("malicious or empty 7z must be rejected");
+        assert!(
+            matches!(err, BackendError::Validation(_)),
+            "expected Validation error for {name}, got {err:?}"
+        );
+    }
+
+    assert_eq!(
+        std::fs::read(install_dir.join("Aniimo.exe")).unwrap(),
+        b"ORIGINAL-INTACT"
+    );
+    assert!(!tmp.path().join("escape.txt").exists());
+    assert!(!install_dir.join("link_to_etc").exists());
+}
+
+#[tokio::test]
+async fn archive_7z_cancel_cleans_up_staging_directory() {
+    let (bytes, md5) = build_7z_bytes(&[("Aniimo.exe", b"MZ")]);
+    let mut files = HashMap::new();
+    files.insert("/cancel.7z".to_string(), bytes.clone());
+    let (base, _) = spawn_range_server(files, false, None).await;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let state_dir = tmp.path().join("state");
+    let install_dir = tmp.path().join("game");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    std::fs::create_dir_all(&install_dir).unwrap();
+
+    let ctrl = Arc::new(JobControl::default());
+    ctrl.cancel();
+
+    let rel = Archive7zRelease {
+        version: "1.2.0.0".to_string(),
+        filename: "cancel.7z".to_string(),
+        urls: vec![format!("{base}/cancel.7z")],
+        md5,
+        download_size_bytes: bytes.len() as u64,
+        unpacked_size_bytes: 64,
+        required_disk_bytes: 1024,
+    };
+    let outcome = run_game_download_job(
+        reqwest::Client::new(),
+        &state_dir,
+        DownloadPlan::Archive7z(rel),
+        GameDownloadMode::FreshInstall,
+        "inst-cancel",
+        "aniimo",
+        &[],
+        &install_dir,
+        "job-cancel",
+        2,
+        0,
+        ctrl,
+        |_| {},
+    )
+    .await
+    .expect("cancelled job returns Cancelled outcome");
+
+    assert!(matches!(outcome, DownloadJobOutcome::Cancelled));
+    assert!(
+        !install_dir.join(".dolphin-7z-staging").exists(),
+        ".dolphin-7z-staging must be deleted on cancel"
+    );
+}
+
+#[tokio::test]
 #[ignore = "requires local real 510MB Aniimo .7z archive"]
 async fn live_extract_real_aniimo_7z_smoke_test() {
     let archive_path = std::env::var("ANIIMO_REAL_7Z_PATH").unwrap_or_else(|_| {

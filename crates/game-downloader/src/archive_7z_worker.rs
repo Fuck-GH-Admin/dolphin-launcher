@@ -101,9 +101,18 @@ async fn download_single_url(
             let _ = f.flush().await;
             return Ok(None);
         }
-        let chunk_opt = tokio::select! {
-            _ = ctrl.cancelled() => return Ok(None),
-            c = resp.chunk() => c.map_err(|e| BackendError::Network(e.to_string()))?,
+        let chunk_opt = match tokio::select! {
+            _ = ctrl.cancelled() => {
+                let _ = f.flush().await;
+                return Ok(None);
+            }
+            c = resp.chunk() => c,
+        } {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = f.flush().await;
+                return Err(BackendError::Network(e.to_string()));
+            }
         };
         let Some(chunk) = chunk_opt else {
             break;
@@ -215,14 +224,71 @@ async fn download_archive_with_failover(
     }))
 }
 
-fn is_unix_symlink_entry(entry: &sevenz_rust2::ArchiveEntry) -> bool {
+fn is_symlink_or_reparse_entry(entry: &sevenz_rust2::ArchiveEntry) -> bool {
     let unix_mode = (entry.windows_attributes >> 16) & 0o170000;
-    unix_mode == 0o120000
+    let is_unix_symlink = unix_mode == 0o120000;
+    let is_win_reparse =
+        (entry.windows_attributes & 0x0400) != 0 && (entry.windows_attributes & 0x8000) == 0;
+    is_unix_symlink || is_win_reparse
+}
+
+fn ensure_no_symlink_components(install_dir: &Path, safe_rel: &Path) -> Result<(), BackendError> {
+    let mut cur = install_dir.to_path_buf();
+    for comp in safe_rel.components() {
+        cur.push(comp);
+        if let Ok(meta) = std::fs::symlink_metadata(&cur)
+            && meta.file_type().is_symlink()
+        {
+            return Err(BackendError::Validation(format!(
+                "Refusing to extract through symlink '{}'",
+                cur.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn prevalidate_7z_entries(
+    entries: &[sevenz_rust2::ArchiveEntry],
+) -> Result<(usize, u64), BackendError> {
+    let mut file_count = 0usize;
+    let mut total_unpacked = 0u64;
+    for entry in entries {
+        if entry.is_anti_item() {
+            return Err(BackendError::Validation(format!(
+                "Refusing 7z anti-item entry '{}'",
+                entry.name()
+            )));
+        }
+        if is_symlink_or_reparse_entry(entry) {
+            return Err(BackendError::Validation(format!(
+                "Refusing 7z symlink entry '{}'",
+                entry.name()
+            )));
+        }
+        let normalized = entry.name().replace('\\', "/");
+        let trimmed = normalized.trim_end_matches('/');
+        if trimmed.is_empty() {
+            continue;
+        }
+        validate_safe_relative_path(trimmed)?;
+        if !entry.is_directory() {
+            file_count += 1;
+            total_unpacked = total_unpacked.saturating_add(entry.size());
+        }
+    }
+    if file_count == 0 {
+        return Err(BackendError::Validation(
+            "7z archive contained no extractable files".to_string(),
+        ));
+    }
+    Ok((file_count, total_unpacked))
 }
 
 fn extract_7z_blocking(
     archive_path: &Path,
     install_dir: &Path,
+    unpacked_size_hint: u64,
     ctrl: &JobControl,
     tracker: &Arc<ProgressTracker>,
 ) -> Result<Option<Archive7zExtractionOutput>, BackendError> {
@@ -232,6 +298,17 @@ fn extract_7z_blocking(
             archive_path.display()
         ))
     })?;
+
+    let (_, header_unpacked) = prevalidate_7z_entries(&archive.archive().files)?;
+    let extract_total = if header_unpacked > 0 {
+        header_unpacked
+    } else {
+        unpacked_size_hint
+    };
+    if extract_total > 0 {
+        tracker.reset_phase(extract_total);
+        tracker.maybe_emit(true);
+    }
 
     let mut managed_files: Vec<String> = Vec::new();
     let mut managed_sizes: HashMap<String, u64> = HashMap::new();
@@ -251,7 +328,7 @@ fn extract_7z_blocking(
             return Err(sevenz_rust2::Error::Other("validation".into()));
         }
 
-        if is_unix_symlink_entry(entry) {
+        if is_symlink_or_reparse_entry(entry) {
             validation_error = Some(BackendError::Validation(format!(
                 "Refusing 7z symlink entry '{}'",
                 entry.name()
@@ -272,6 +349,11 @@ fn extract_7z_blocking(
                 return Err(sevenz_rust2::Error::Other("validation".into()));
             }
         };
+
+        if let Err(err) = ensure_no_symlink_components(install_dir, &safe_rel) {
+            validation_error = Some(err);
+            return Err(sevenz_rust2::Error::Other("validation".into()));
+        }
 
         let dest_path = install_dir.join(&safe_rel);
         if entry.is_directory() {
@@ -343,7 +425,7 @@ fn extract_7z_blocking(
                 return Err(sevenz_rust2::Error::Other("io".into()));
             }
             written = written.saturating_add(n as u64);
-            tracker.add_net_and_disk(0, 0, n as u64);
+            tracker.add_net_and_disk(0, n as u64, n as u64);
             tracker.maybe_emit(false);
         }
 
@@ -420,9 +502,8 @@ pub(super) async fn run_archive_7z_job(
 
     {
         let mut st = state.lock().unwrap_or_else(|p| p.into_inner());
-        let rel_staging = PathBuf::from(STAGING_DIR_NAME);
-        if !st.temp_dirs.contains(&rel_staging) {
-            st.temp_dirs.push(rel_staging);
+        if !st.temp_dirs.contains(&staging_dir) {
+            st.temp_dirs.push(staging_dir.clone());
         }
         save_state(state_dir, &st)?;
     }
@@ -445,10 +526,17 @@ pub(super) async fn run_archive_7z_job(
     }
 
     let install_dir_owned = install_dir.to_path_buf();
+    let unpacked_size_hint = release.unpacked_size_bytes;
     let ctrl_owned = Arc::clone(ctrl);
     let tracker_owned = Arc::clone(tracker);
     let extracted = tokio::task::spawn_blocking(move || {
-        extract_7z_blocking(&archive_path, &install_dir_owned, &ctrl_owned, &tracker_owned)
+        extract_7z_blocking(
+            &archive_path,
+            &install_dir_owned,
+            unpacked_size_hint,
+            &ctrl_owned,
+            &tracker_owned,
+        )
     })
     .await
     .map_err(|e| BackendError::Runtime(format!("Archive7z extract task panicked: {e}")))??;
