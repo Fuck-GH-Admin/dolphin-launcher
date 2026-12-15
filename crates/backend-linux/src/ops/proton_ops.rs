@@ -574,7 +574,19 @@ pub(crate) async fn run_check_proton_update(
     checking.operation = ProtonOperationState::Checking;
     emit_proton_status(inner, checking);
 
-    match fetch_manifest_with_retry(&inner.http).await {
+    let proton_cache_path =
+        crate::ops::changelog_cache::proton_changelog_cache_path(&inner.config.dirs.cache_dir);
+    let (manifest_res, mut changelog_history) = tokio::join!(
+        fetch_manifest_with_retry(&inner.http),
+        crate::ops::changelog_cache::fetch_or_cached_changelog(
+            &inner.http,
+            crate::ops::changelog_cache::PROTON_RELEASES_API,
+            &proton_cache_path,
+            true,
+        )
+    );
+
+    match manifest_res {
         Ok(manifest) => {
             let now_s = StartupSyncCache::now_epoch_secs();
             inner.update_sync_cache(|sync_cache| {
@@ -585,17 +597,28 @@ pub(crate) async fn run_check_proton_update(
                 );
             });
 
+            if changelog_history.is_empty() {
+                changelog_history = crate::ops::changelog_cache::synthesize_fallback_entry(
+                    Some(&manifest.version),
+                    Some(&manifest.release_notes),
+                    None,
+                    crate::ops::changelog_cache::PROTON_RELEASES_WEB,
+                );
+            }
+
             let mut final_status = local;
             final_status.update_available =
                 compute_update_available(&final_status, &manifest.version);
             final_status.latest_version = Some(manifest.version);
             final_status.release_notes = Some(manifest.release_notes);
+            final_status.changelog_history = changelog_history;
             final_status.operation = ProtonOperationState::Idle;
             emit_proton_status(inner, final_status.clone());
             Ok(final_status)
         }
         Err(msg) => {
             let mut failed = local;
+            failed.changelog_history = changelog_history;
             failed.operation = ProtonOperationState::Failed(msg.clone());
             emit_proton_status(inner, failed);
             Err(BackendError::Network(msg))
@@ -844,18 +867,60 @@ pub(crate) async fn run_startup_proton_sync(inner: Arc<LinuxBackendInner>) {
                         );
                     }
 
+                    let proton_cache_path = crate::ops::changelog_cache::proton_changelog_cache_path(
+                        &inner.config.dirs.cache_dir,
+                    );
+                    let mut changelog_history =
+                        crate::ops::changelog_cache::fetch_or_cached_changelog(
+                            &inner.http,
+                            crate::ops::changelog_cache::PROTON_RELEASES_API,
+                            &proton_cache_path,
+                            false,
+                        )
+                        .await;
+                    if changelog_history.is_empty() {
+                        changelog_history = crate::ops::changelog_cache::synthesize_fallback_entry(
+                            Some(&manifest.version),
+                            Some(&manifest.release_notes),
+                            None,
+                            crate::ops::changelog_cache::PROTON_RELEASES_WEB,
+                        );
+                    }
+
                     let mut updated = local;
                     updated.latest_version = Some(manifest.version);
                     updated.release_notes = Some(manifest.release_notes);
+                    updated.changelog_history = changelog_history;
                     updated.update_available = update_avail;
                     emit_proton_status(&inner, updated);
                 }
-            } else if let Some(latest) = cached_ver {
-                let update_avail = compute_update_available(&local, &latest);
+            } else {
+                let proton_cache_path = crate::ops::changelog_cache::proton_changelog_cache_path(
+                    &inner.config.dirs.cache_dir,
+                );
+                let mut changelog_history =
+                    crate::ops::changelog_cache::fetch_or_cached_changelog(
+                        &inner.http,
+                        crate::ops::changelog_cache::PROTON_RELEASES_API,
+                        &proton_cache_path,
+                        false,
+                    )
+                    .await;
+                if changelog_history.is_empty() {
+                    changelog_history = crate::ops::changelog_cache::synthesize_fallback_entry(
+                        cached_ver.as_deref(),
+                        cached_notes.as_deref(),
+                        None,
+                        crate::ops::changelog_cache::PROTON_RELEASES_WEB,
+                    );
+                }
                 let mut updated = local;
-                updated.latest_version = Some(latest);
-                updated.release_notes = cached_notes;
-                updated.update_available = update_avail;
+                if let Some(latest) = cached_ver {
+                    updated.update_available = compute_update_available(&updated, &latest);
+                    updated.latest_version = Some(latest);
+                    updated.release_notes = cached_notes;
+                }
+                updated.changelog_history = changelog_history;
                 emit_proton_status(&inner, updated);
             }
         }

@@ -200,6 +200,12 @@ impl LinuxBackend {
                 dolphin_self_updater::InstallManageability::Managed => (true, None),
                 dolphin_self_updater::InstallManageability::Unmanaged(reason) => (false, Some(reason)),
             };
+        let initial_launcher_changelog = ops::changelog_cache::load_cached_changelog(
+            &ops::changelog_cache::launcher_changelog_cache_path(&config.dirs.cache_dir),
+        );
+        let initial_proton_changelog = ops::changelog_cache::load_cached_changelog(
+            &ops::changelog_cache::proton_changelog_cache_path(&config.dirs.cache_dir),
+        );
         let initial_app_update = dolphin_domain::AppUpdateStatus {
             current_version: build_info.version.to_string(),
             current_commit: build_info.commit.to_string(),
@@ -211,10 +217,14 @@ impl LinuxBackend {
             is_channel_switch: false,
             release_notes: None,
             published_at: None,
-            changelog_history: Vec::new(),
+            changelog_history: initial_launcher_changelog,
             managed_install,
             unmanaged_reason,
             operation: dolphin_domain::AppUpdateOperationState::Idle,
+        };
+        let initial_proton_status = dolphin_domain::NativeProtonStatus {
+            changelog_history: initial_proton_changelog,
+            ..Default::default()
         };
 
         let inner = Arc::new(LinuxBackendInner {
@@ -236,7 +246,7 @@ impl LinuxBackend {
             http,
             handle: handle.clone(),
             proton_op_in_progress: std::sync::atomic::AtomicBool::new(false),
-            proton_status: std::sync::Mutex::new(dolphin_domain::NativeProtonStatus::default()),
+            proton_status: std::sync::Mutex::new(initial_proton_status),
             app_update_op_in_progress: std::sync::atomic::AtomicBool::new(false),
             app_update_status: std::sync::Mutex::new(initial_app_update),
             cached_app_manifest: std::sync::Mutex::new(None),
