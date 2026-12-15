@@ -123,6 +123,7 @@ pub struct PopupFrame {
     footer: Option<AnyElement>,
     on_close: Option<ModalCloseHandler>,
     max_width: Option<Pixels>,
+    body_scroll: Option<gpui::ScrollHandle>,
 }
 
 impl PopupFrame {
@@ -134,7 +135,14 @@ impl PopupFrame {
             footer: None,
             on_close: None,
             max_width: None,
+            body_scroll: None,
         }
+    }
+
+    /// Attaches an external `ScrollHandle` to the scrollable body container.
+    pub fn body_scroll(mut self, handle: gpui::ScrollHandle) -> Self {
+        self.body_scroll = Some(handle);
+        self
     }
 
     /// Sets optional modal footer action row.
@@ -201,13 +209,16 @@ impl RenderOnce for PopupFrame {
             );
         }
 
-        let body_container = div()
+        let mut body_container = div()
             .id("popup_frame_body")
             .p(t.scale.space_lg())
             .min_h_0()
             .flex_shrink(1.0)
-            .overflow_y_scroll()
-            .child(self.body);
+            .overflow_y_scroll();
+        if let Some(handle) = self.body_scroll {
+            body_container = body_container.track_scroll(&handle);
+        }
+        let body_container = body_container.child(self.body);
 
         let mut frame = div()
             .w(max_w)

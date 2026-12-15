@@ -1377,18 +1377,23 @@ impl Render for RootShell {
         // Layer 2: Shared Global HUD (above Classic content, below blocking modals/dialogs)
         root = root.child(self.global_hud.clone());
 
-        // Layer 3: Blocking Popup Modal Host
-        match &active_popup {
-            ActivePopup::DownloadGame { .. } => {
-                root = root.child(self.download_game_modal.clone());
-            }
-            ActivePopup::GameSettings { .. } => {
-                root = root.child(self.game_settings_modal.clone());
-            }
-            ActivePopup::AddLocalGame => {
-                root = root.child(self.add_local_game_modal.clone());
-            }
-            ActivePopup::None => {}
+        // Layer 3: Blocking Popup Modal Host (positioned above Guide Bar so it never overlaps)
+        let popup_el: Option<AnyElement> = match &active_popup {
+            ActivePopup::DownloadGame { .. } => Some(self.download_game_modal.clone().into_any_element()),
+            ActivePopup::GameSettings { .. } => Some(self.game_settings_modal.clone().into_any_element()),
+            ActivePopup::AddLocalGame => Some(self.add_local_game_modal.clone().into_any_element()),
+            ActivePopup::None => None,
+        };
+        if let Some(popup_child) = popup_el {
+            root = root.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .bottom(guide_bottom)
+                    .child(popup_child),
+            );
         }
 
         // Layer 4: Blocking Dialog Overlay

@@ -918,15 +918,7 @@ impl Render for GameSettingsModal {
                 .key_context("game_settings_modal")
                 .child(tab_content)
         } else {
-            let scrollable_tab_content = div()
-                .id("game_settings_tab_body")
-                .w_full()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.body_scroll)
-                .child(tab_content);
-            body = body.child(scrollable_tab_content);
+            body = body.child(tab_content);
 
             let entity_close = cx.entity().clone();
             let close_btn = focusable_button(
@@ -987,6 +979,7 @@ impl Render for GameSettingsModal {
                 format!("Game Settings - {}", display_name)
             };
             let frame = PopupFrame::new(modal_title, body)
+                .body_scroll(self.body_scroll.clone())
                 .footer(footer)
                 .max_width(t.scale.modal_wide_max_width())
                 .on_close(move |_window, cx| {
