@@ -673,6 +673,16 @@ impl RootShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.dispatch_command_inner(cmd, true, window, cx)
+    }
+
+    fn dispatch_command_inner(
+        &mut self,
+        cmd: GamepadCommand,
+        from_gamepad: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if !self.gamepad_gate.is_input_allowed() {
             return false;
         }
@@ -687,7 +697,11 @@ impl RootShell {
             return false;
         }
 
-        if set_input_mode(InputMode::Gamepad, None, cx) {
+        if from_gamepad {
+            if set_input_mode(InputMode::Gamepad, None, cx) {
+                cx.notify();
+            }
+        } else if crate::gamepad::set_directional_focus_visible(true, cx) {
             cx.notify();
         }
 
@@ -1127,7 +1141,7 @@ impl Render for RootShell {
                 let key = event.keystroke.key.as_str();
                 let is_arrow = matches!(key, "left" | "right" | "up" | "down");
                 let keep_on_action = was_nav_visible
-                    && matches!(key, "enter" | "space" | "escape" | "backspace");
+                    && matches!(key, "enter" | "space" | "escape" | "backspace" | "tab" | "d" | "n" | "l");
                 if (is_arrow || keep_on_action)
                     && crate::gamepad::set_directional_focus_visible(true, cx)
                 {
@@ -1240,12 +1254,8 @@ impl Render for RootShell {
                             _ => None,
                         };
                         if let Some(cmd) = cmd {
-                            // Keep Pointer input mode so keyboard prompts remain visible
-                            let prev_mode = current_input_mode(cx);
-                            this.dispatch_gamepad_command(cmd, window, cx);
-                            if prev_mode == InputMode::Pointer {
-                                set_input_mode(InputMode::Pointer, None, cx);
-                            }
+                            this.dispatch_command_inner(cmd, false, window, cx);
+                            cx.notify();
                             cx.stop_propagation();
                         }
                     }

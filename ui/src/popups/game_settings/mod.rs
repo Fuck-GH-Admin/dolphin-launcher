@@ -22,6 +22,7 @@ use dolphin_game_settings_ctrl::{
     game_setting_tab_label, resolve_active_wuwa_quality, shader_cache_size_index,
     shader_cache_size_option_label,
 };
+use dolphin_gamepad::{Direction, GamepadCommand};
 use dolphin_ui_sfx::UiSfxKind;
 
 use super::{cycle_modal_focus, focusable_button, GAME_SETTING_TABS};
@@ -471,12 +472,9 @@ impl GameSettingsModal {
     }
 
     pub fn focus_initial(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let tab_idx = GAME_SETTING_TABS
-            .iter()
-            .position(|&t| t == self.ctrl.active_tab)
-            .unwrap_or(0);
-        self.tab_focus_handles[tab_idx].focus(window, cx);
-        self.focused_control_idx = Some(tab_idx);
+        self.focus_handle.focus(window, cx);
+        self.gamepad_focus = Some(SettingsFocusTarget::Tab(self.ctrl.active_tab));
+        self.focused_control_idx = None;
         cx.notify();
     }
 
@@ -777,8 +775,7 @@ impl Render for GameSettingsModal {
         for (tab_idx, tab) in GAME_SETTING_TABS.iter().copied().enumerate() {
             let is_selected = active_tab == tab;
             let tab_focus = &self.tab_focus_handles[tab_idx];
-            let is_tab_focused = tab_focus.is_focused(window)
-                || self.is_gamepad_target_focused(SettingsFocusTarget::Tab(tab), cx);
+            let is_tab_focused = self.is_gamepad_target_focused(SettingsFocusTarget::Tab(tab), cx);
             let tab_label = game_setting_tab_label(tab);
 
             let tab_btn = div()
@@ -818,9 +815,12 @@ impl Render for GameSettingsModal {
                 } else {
                     t.colors.text_muted
                 })
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     crate::play_ui_sfx(cx, UiSfxKind::Move);
+                    this.flush_auto_save(cx);
                     this.ctrl.select_tab(tab);
+                    this.gamepad_focus = Some(SettingsFocusTarget::Tab(tab));
+                    this.focus_handle.focus(window, cx);
                     if tab == GameSettingTab::Shader {
                         this.refresh_shader_cache_info(cx);
                     }
@@ -999,25 +999,79 @@ impl Render for GameSettingsModal {
                 .track_focus(&self.focus_handle)
                 .key_context("game_settings_modal")
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                    if event.keystroke.key == "escape" {
-                        crate::play_ui_sfx(cx, UiSfxKind::Back);
-                        if this.ctrl.pending_shader_clear {
-                            this.cancel_clear_shader_cache(cx);
-                        } else if this.ctrl.pending_pack_removal.is_some() {
-                            this.cancel_remove_optional_pack(cx);
-                        } else if this.ctrl.pending_quality_download.is_some() {
-                            this.cancel_wuwa_quality_download(cx);
-                        } else if this.ctrl.active_tab == GameSettingTab::Appearance
-                            && this.appearance_search_kind.is_some()
-                        {
-                            this.close_appearance_search(cx);
-                        } else {
-                            this.close(cx);
+                    let key = event.keystroke.key.as_str();
+                    if this.edit_state.is_editing() {
+                        if key == "escape" || key == "enter" {
+                            crate::play_ui_sfx(cx, UiSfxKind::Back);
+                            this.edit_state.exit();
+                            this.flush_auto_save(cx);
+                            this.focus_handle.focus(window, cx);
+                            cx.notify();
+                            cx.stop_propagation();
                         }
-                        cx.stop_propagation();
-                    } else if event.keystroke.key == "tab" {
-                        this.cycle_focus(event.keystroke.modifiers.shift, window, cx);
-                        cx.stop_propagation();
+                        return;
+                    }
+                    match key {
+                        "escape" => {
+                            crate::play_ui_sfx(cx, UiSfxKind::Back);
+                            this.handle_gamepad_command(GamepadCommand::Back, window, cx);
+                            cx.stop_propagation();
+                        }
+                        "up" => {
+                            crate::gamepad::set_directional_focus_visible(true, cx);
+                            this.handle_gamepad_command(
+                                GamepadCommand::Navigate(Direction::Up),
+                                window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }
+                        "down" => {
+                            crate::gamepad::set_directional_focus_visible(true, cx);
+                            this.handle_gamepad_command(
+                                GamepadCommand::Navigate(Direction::Down),
+                                window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }
+                        "left" => {
+                            crate::gamepad::set_directional_focus_visible(true, cx);
+                            this.handle_gamepad_command(
+                                GamepadCommand::Navigate(Direction::Left),
+                                window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }
+                        "right" => {
+                            crate::gamepad::set_directional_focus_visible(true, cx);
+                            this.handle_gamepad_command(
+                                GamepadCommand::Navigate(Direction::Right),
+                                window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }
+                        "enter" => {
+                            this.handle_gamepad_command(GamepadCommand::Confirm, window, cx);
+                            cx.stop_propagation();
+                        }
+                        "tab" => {
+                            crate::gamepad::set_directional_focus_visible(true, cx);
+                            let dir = if event.keystroke.modifiers.shift {
+                                Direction::Up
+                            } else {
+                                Direction::Down
+                            };
+                            this.handle_gamepad_command(
+                                GamepadCommand::Navigate(dir),
+                                window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }
+                        _ => {}
                     }
                 }))
                 .child(
