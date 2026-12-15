@@ -255,7 +255,7 @@ impl LinuxBackend {
                 install_details,
                 global_settings,
                 prefixes,
-                xxmi: dolphin_domain::XxmiOverview::default(),
+                xxmi: inner.snapshot_xxmi_overview(),
                 connectivity,
                 running_state,
                 running_installs,

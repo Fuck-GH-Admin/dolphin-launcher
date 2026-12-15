@@ -254,6 +254,7 @@ impl LinuxBackend {
             shared_prefix_bootstrap_lock: tokio::sync::Mutex::new(()),
             endfield_runtime_lock: tokio::sync::Mutex::new(()),
             endfield_runtime_sources,
+            xxmi_runtime: std::sync::Mutex::new(ops::xxmi_ops::XxmiRuntimeState::default()),
         });
 
         if !recovered_sessions.is_empty() {
@@ -612,6 +613,44 @@ impl LauncherBackend for LinuxBackend {
             let path = store.fetch_preview_to_temp_cache(&inner.http, &url).await?;
             Ok(path.to_string_lossy().into_owned())
         })
+    }
+
+    fn get_xxmi_overview(
+        &self,
+    ) -> BackendFuture<Result<dolphin_domain::XxmiOverview, BackendError>> {
+        self.get_xxmi_overview_impl()
+    }
+
+    fn set_xxmi_enabled(
+        &self,
+        enabled: bool,
+    ) -> BackendFuture<Result<dolphin_domain::XxmiOverview, BackendError>> {
+        self.set_xxmi_enabled_impl(enabled)
+    }
+
+    fn set_xxmi_game_enabled(
+        &self,
+        game_id: &str,
+        enabled: bool,
+    ) -> BackendFuture<Result<dolphin_domain::XxmiOverview, BackendError>> {
+        self.set_xxmi_game_enabled_impl(game_id, enabled)
+    }
+
+    fn check_xxmi_updates(
+        &self,
+    ) -> BackendFuture<Result<dolphin_domain::XxmiOverview, BackendError>> {
+        self.check_xxmi_updates_impl()
+    }
+
+    fn download_or_update_xxmi_package(
+        &self,
+        pkg: dolphin_domain::XxmiPackageId,
+    ) -> BackendFuture<Result<dolphin_domain::XxmiOverview, BackendError>> {
+        self.download_or_update_xxmi_package_impl(pkg)
+    }
+
+    fn open_xxmi_mods_dir(&self, game_id: &str) -> BackendFuture<Result<(), BackendError>> {
+        self.open_xxmi_mods_dir_impl(game_id)
     }
 
     fn subscribe_events(&self) -> async_channel::Receiver<BackendEvent> {

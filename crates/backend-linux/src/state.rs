@@ -68,6 +68,7 @@ pub struct LinuxBackendInner {
     pub(crate) shared_prefix_bootstrap_lock: tokio::sync::Mutex<()>,
     pub(crate) endfield_runtime_lock: tokio::sync::Mutex<()>,
     pub(crate) endfield_runtime_sources: crate::game_cdn::endfield_launcher::EndfieldRuntimeSources,
+    pub(crate) xxmi_runtime: std::sync::Mutex<crate::ops::xxmi_ops::XxmiRuntimeState>,
 }
 
 impl LinuxBackendInner {
