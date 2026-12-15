@@ -325,6 +325,8 @@ pub struct SettingsPanel {
     steamgriddb_api_key_input: Entity<TextInput>,
     allow_downloads_while_playing_toggle: Entity<ToggleSwitch>,
     auto_check_updates_toggle: Entity<ToggleSwitch>,
+    xxmi_master_toggle: Entity<ToggleSwitch>,
+    xxmi_game_toggles: std::collections::HashMap<dolphin_domain::XxmiPackageId, Entity<ToggleSwitch>>,
 
     focus_bounds: FocusBoundsMap<SettingsRow>,
     scroll_handle: ScrollHandle,
@@ -363,6 +365,36 @@ impl SettingsPanel {
             cx.new(|_| ToggleSwitch::new(initial_settings.allow_downloads_while_playing));
         let auto_check_updates_toggle =
             cx.new(|_| ToggleSwitch::new(initial_settings.auto_check_updates));
+
+        let initial_xxmi = session.read(cx).xxmi.clone();
+        let panel_weak = cx.entity().downgrade();
+        let xxmi_master_toggle = cx.new(|_| {
+            let weak = panel_weak.clone();
+            ToggleSwitch::new(initial_xxmi.enabled).on_toggle(move |checked, _window, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.set_xxmi_enabled(checked, cx);
+                });
+            })
+        });
+        let mut xxmi_game_toggles = std::collections::HashMap::new();
+        for pkg_id in dolphin_domain::XxmiPackageId::GAME_PACKAGES {
+            let pkg_state = initial_xxmi.package(pkg_id);
+            let installed = pkg_state.is_some_and(|p| p.installed);
+            let enabled = pkg_state.is_some_and(|p| p.installed && p.enabled);
+            let weak = panel_weak.clone();
+            let game_id = pkg_id.game_id().unwrap_or_default().to_string();
+            let toggle = cx.new(|_| {
+                let mut sw = ToggleSwitch::new(enabled).on_toggle(move |checked, _window, cx| {
+                    let gid = game_id.clone();
+                    let _ = weak.update(cx, |this, cx| {
+                        this.set_xxmi_game_enabled(gid, checked, cx);
+                    });
+                });
+                sw.disabled = !installed;
+                sw
+            });
+            xxmi_game_toggles.insert(pkg_id, toggle);
+        }
 
         cx.observe(&gamepad_mode_ui_toggle, |this, toggle, cx| {
             let checked = toggle.read(cx).checked;
@@ -415,6 +447,7 @@ impl SettingsPanel {
         cx.observe(&session, |this, sess, cx| {
             let next_settings = sess.read(cx).global_settings.clone();
             this.sync_from_session(&next_settings, cx);
+            this.sync_xxmi_toggles_from_session(cx);
         })
         .detach();
 
@@ -438,6 +471,8 @@ impl SettingsPanel {
             steamgriddb_api_key_input,
             allow_downloads_while_playing_toggle,
             auto_check_updates_toggle,
+            xxmi_master_toggle,
+            xxmi_game_toggles,
             focus_bounds: new_focus_bounds_map(),
             scroll_handle: ScrollHandle::new(),
             pending_scroll_to_focus: false,
@@ -1073,6 +1108,10 @@ impl SettingsPanel {
             }
             SettingsRow::XxmiMasterToggle => {
                 let next = !self.session.read(cx).xxmi.enabled;
+                self.xxmi_master_toggle.update(cx, |t, cx| {
+                    t.checked = next;
+                    cx.notify();
+                });
                 self.set_xxmi_enabled(next, cx);
             }
             SettingsRow::XxmiCheckUpdates => {
@@ -1089,7 +1128,14 @@ impl SettingsPanel {
                         .xxmi
                         .package(pkg)
                         .is_some_and(|p| p.enabled);
-                    self.set_xxmi_game_enabled(game_id.to_string(), !current, cx);
+                    let next = !current;
+                    if let Some(toggle) = self.xxmi_game_toggles.get(&pkg) {
+                        toggle.update(cx, |t, cx| {
+                            t.checked = next;
+                            cx.notify();
+                        });
+                    }
+                    self.set_xxmi_game_enabled(game_id.to_string(), next, cx);
                 }
             }
             SettingsRow::XxmiOpenModsDir(pkg) => {
@@ -1474,6 +1520,35 @@ impl SettingsPanel {
             }
         })
         .detach();
+    }
+
+    fn sync_xxmi_toggles_from_session(&mut self, cx: &mut Context<Self>) {
+        let overview = self.session.read(cx).xxmi.clone();
+        self.xxmi_master_toggle.update(cx, |t, cx| {
+            if t.checked != overview.enabled {
+                t.checked = overview.enabled;
+                cx.notify();
+            }
+        });
+        for (&pkg_id, toggle) in &self.xxmi_game_toggles {
+            let state = overview.package(pkg_id);
+            let installed = state.is_some_and(|p| p.installed);
+            let enabled = state.is_some_and(|p| p.installed && p.enabled);
+            toggle.update(cx, |t, cx| {
+                let mut changed = false;
+                if t.disabled != !installed {
+                    t.disabled = !installed;
+                    changed = true;
+                }
+                if t.checked != enabled {
+                    t.checked = enabled;
+                    changed = true;
+                }
+                if changed {
+                    cx.notify();
+                }
+            });
+        }
     }
 
     fn set_xxmi_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -3990,19 +4065,7 @@ impl SettingsPanel {
                             ),
                     ),
             )
-            .child(
-                Button::new(if master_enabled { "Enabled" } else { "Off" })
-                    .id("gp_set_xxmi_master_btn")
-                    .tone(if master_enabled {
-                        ButtonTone::Primary
-                    } else {
-                        ButtonTone::Secondary
-                    })
-                    .size(ButtonSize::Sm)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_xxmi_enabled(!master_enabled, cx);
-                    })),
-            )
+            .child(self.xxmi_master_toggle.clone())
             .into_any_element(),
         );
 
@@ -4267,14 +4330,8 @@ impl SettingsPanel {
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(t.scale.space_xs())
-                                .child(
-                                    Button::new("Off")
-                                        .id(SharedString::from(format!("gp_set_xxmi_toggle_dis_{code}")))
-                                        .tone(ButtonTone::Secondary)
-                                        .size(ButtonSize::Sm)
-                                        .disabled(true),
-                                )
+                                .gap(t.scale.space_sm())
+                                .children(self.xxmi_game_toggles.get(&pkg_id).cloned())
                                 .child(
                                     Button::new(if pkg_busy {
                                         "Downloading..."
@@ -4293,7 +4350,6 @@ impl SettingsPanel {
                         .into_any_element(),
                 );
             } else {
-                let gid_for_toggle = game_id.clone();
                 items.push(
                     self.row_container(
                         format!("gp_set_row_xxmi_toggle_{code}"),
@@ -4328,19 +4384,7 @@ impl SettingsPanel {
                                     }),
                             ),
                     )
-                    .child(
-                        Button::new(if enabled { "Enabled" } else { "Off" })
-                            .id(SharedString::from(format!("gp_set_xxmi_toggle_btn_{code}")))
-                            .tone(if enabled {
-                                ButtonTone::Primary
-                            } else {
-                                ButtonTone::Secondary
-                            })
-                            .size(ButtonSize::Sm)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.set_xxmi_game_enabled(gid_for_toggle.clone(), !enabled, cx);
-                            })),
-                    )
+                    .children(self.xxmi_game_toggles.get(&pkg_id).cloned())
                     .into_any_element(),
                 );
 
