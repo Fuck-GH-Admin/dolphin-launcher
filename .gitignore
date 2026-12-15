@@ -1,4 +1,6 @@
 /target/
 /.worktrees/
 /.superpowers/
+/docs/
+/AGENTS.md
 **/*.rs.bk
