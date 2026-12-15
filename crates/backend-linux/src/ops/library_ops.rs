@@ -261,6 +261,19 @@ impl LinuxBackend {
             };
 
             // 2. Spawn deferred post-render background synchronization tasks (cache-aware)
+            let cache_dir_for_cleanup = inner.config.dirs.cache_dir.clone();
+            let active_ids_for_cleanup: std::collections::HashSet<String> = snapshot
+                .installs
+                .iter()
+                .map(|card| card.id.clone())
+                .collect();
+            inner.handle.spawn_blocking(move || {
+                crate::ops::cache_cleanup::prune_cache_housekeeping(
+                    &cache_dir_for_cleanup,
+                    &active_ids_for_cleanup,
+                );
+            });
+
             let inner_proton_bg = Arc::clone(&inner);
             inner.handle.spawn(async move {
                 tokio::time::sleep(fast_startup::POST_RENDER_SYNC_DELAY).await;

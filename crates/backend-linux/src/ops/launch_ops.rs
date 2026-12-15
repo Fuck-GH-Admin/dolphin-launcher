@@ -557,6 +557,7 @@ impl LinuxBackend {
                 .dirs
                 .cache_dir
                 .join(format!("game-session-{sanitized_id}.log"));
+            let game_log_file_for_exit = game_log_file.clone();
             let handle = dolphin_game_launcher::spawn_and_track_game_to_log(
                 inst.id.clone(),
                 session_file,
@@ -591,6 +592,13 @@ impl LinuxBackend {
                                 Arc::clone(&inner_for_events),
                                 exited_install_id.clone(),
                             );
+                            let log_to_trim = game_log_file_for_exit.clone();
+                            inner_for_events.handle.spawn_blocking(move || {
+                                crate::ops::cache_cleanup::trim_game_session_log(
+                                    &log_to_trim,
+                                    crate::ops::cache_cleanup::MAX_GAME_SESSION_LOG_BYTES,
+                                );
+                            });
                         }
                         inner_for_events.set_install_running_state(&exited_install_id, running);
                     } else {

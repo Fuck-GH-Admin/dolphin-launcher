@@ -1,4 +1,5 @@
 pub mod app_update_ops;
+pub mod cache_cleanup;
 pub mod changelog_cache;
 pub mod download_ops;
 pub mod launch_ops;
