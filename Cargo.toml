@@ -15,6 +15,7 @@ members = [
     "crates/game-launcher",
     "crates/endfield-bridge",
     "crates/silver-palace-bridge",
+    "crates/xxmi-bridge",
     "crates/backend-linux",
     "crates/notifications",
     "crates/app-state",
@@ -55,6 +56,7 @@ dolphin-wine-prefix = { path = "crates/wine-prefix" }
 dolphin-game-launcher = { path = "crates/game-launcher" }
 dolphin-endfield-bridge = { path = "crates/endfield-bridge" }
 dolphin-silver-palace-bridge = { path = "crates/silver-palace-bridge" }
+dolphin-xxmi-bridge = { path = "crates/xxmi-bridge" }
 dolphin-backend-linux = { path = "crates/backend-linux" }
 dolphin-notifications = { path = "crates/notifications" }
 dolphin-app-state = { path = "crates/app-state" }

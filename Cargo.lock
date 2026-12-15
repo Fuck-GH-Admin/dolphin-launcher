@@ -2093,6 +2093,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dolphin-xxmi-bridge"
+version = "0.12.0"
+dependencies = [
+ "dolphin-domain",
+ "dolphin-storage",
+ "hex",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
 name = "downcast-rs"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
