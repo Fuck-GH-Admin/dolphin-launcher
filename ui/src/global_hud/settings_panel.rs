@@ -174,6 +174,7 @@ pub(crate) fn settings_category_badge_count(
         | SettingsCategory::Downloads
         | SettingsCategory::Storage
         | SettingsCategory::Prefixes
+        | SettingsCategory::Xxmi
         | SettingsCategory::About => 0,
     }
 }
@@ -186,18 +187,20 @@ pub enum SettingsCategory {
     Storage,
     Proton,
     Prefixes,
+    Xxmi,
     Updates,
     About,
 }
 
 impl SettingsCategory {
     /// Ordered list of all settings categories in the left rail.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::General,
         Self::Downloads,
         Self::Storage,
         Self::Proton,
         Self::Prefixes,
+        Self::Xxmi,
         Self::Updates,
         Self::About,
     ];
@@ -210,6 +213,7 @@ impl SettingsCategory {
             Self::Storage => "Paths & Storage",
             Self::Proton => "Dolphin Proton",
             Self::Prefixes => "Prefix Management",
+            Self::Xxmi => "XXMI Mods",
             Self::Updates => "Launcher Updates",
             Self::About => "About",
         }
@@ -223,6 +227,7 @@ impl SettingsCategory {
             Self::Storage => "Default game installation and Wine prefix directories.",
             Self::Proton => "Managed Wine/Proton runtime status and updates.",
             Self::Prefixes => "Shared prefix overview and per-game Wine data cleanup.",
+            Self::Xxmi => "Official GitHub 3DMigoto mod loader packages and per-game toggles.",
             Self::Updates => "Update channel, startup check, and in-place launcher updates.",
             Self::About => "Project links, bug reports, game requests, and system info.",
         }
@@ -236,6 +241,7 @@ impl SettingsCategory {
             Self::Storage => "icons/folder.svg",
             Self::Proton => "icons/cpu.svg",
             Self::Prefixes => "icons/layers.svg",
+            Self::Xxmi => "icons/sliders.svg",
             Self::Updates => "icons/refresh.svg",
             Self::About => "icons/globe.svg",
         }
@@ -273,6 +279,12 @@ pub enum SettingsRow {
     InstallOrRestart,
     DeleteGameInPrefix(String, String),
     DeleteLegacyPrefix(String),
+    XxmiMasterToggle,
+    XxmiCheckUpdates,
+    XxmiDownloadPackage(dolphin_domain::XxmiPackageId),
+    XxmiUpdatePackage(dolphin_domain::XxmiPackageId),
+    XxmiGameToggle(dolphin_domain::XxmiPackageId),
+    XxmiOpenModsDir(dolphin_domain::XxmiPackageId),
     AboutBugReport,
     AboutGameRequest,
     AboutCopySystemInfo,
@@ -615,6 +627,40 @@ impl SettingsPanel {
                 for pfx in prefixes {
                     if !pfx.is_shared {
                         rows.push(SettingsRow::DeleteLegacyPrefix(pfx.name.clone()));
+                    }
+                }
+                rows
+            }
+            SettingsCategory::Xxmi => {
+                let overview = &self.session.read(cx).xxmi;
+                let any_busy = overview.packages.iter().any(|p| p.busy);
+                let mut rows = vec![SettingsRow::XxmiMasterToggle];
+                if !overview.checking_updates && !any_busy {
+                    rows.push(SettingsRow::XxmiCheckUpdates);
+                }
+                if let Some(libs) = overview.libs()
+                    && libs.update_available
+                    && !any_busy
+                    && !overview.checking_updates
+                {
+                    rows.push(SettingsRow::XxmiUpdatePackage(
+                        dolphin_domain::XxmiPackageId::Libs,
+                    ));
+                }
+                for pkg_id in dolphin_domain::XxmiPackageId::GAME_PACKAGES {
+                    let state = overview.package(pkg_id);
+                    let installed = state.is_some_and(|p| p.installed);
+                    let update_available = state.is_some_and(|p| p.update_available);
+                    if !installed {
+                        if !any_busy {
+                            rows.push(SettingsRow::XxmiDownloadPackage(pkg_id));
+                        }
+                    } else {
+                        rows.push(SettingsRow::XxmiGameToggle(pkg_id));
+                        rows.push(SettingsRow::XxmiOpenModsDir(pkg_id));
+                        if update_available && !any_busy && !overview.checking_updates {
+                            rows.push(SettingsRow::XxmiUpdatePackage(pkg_id));
+                        }
                     }
                 }
                 rows
@@ -1025,6 +1071,32 @@ impl SettingsPanel {
             SettingsRow::ProtonRepair => {
                 self.repair_proton(cx);
             }
+            SettingsRow::XxmiMasterToggle => {
+                let next = !self.session.read(cx).xxmi.enabled;
+                self.set_xxmi_enabled(next, cx);
+            }
+            SettingsRow::XxmiCheckUpdates => {
+                self.check_xxmi_updates(cx);
+            }
+            SettingsRow::XxmiDownloadPackage(pkg) | SettingsRow::XxmiUpdatePackage(pkg) => {
+                self.download_or_update_xxmi_package(pkg, cx);
+            }
+            SettingsRow::XxmiGameToggle(pkg) => {
+                if let Some(game_id) = pkg.game_id() {
+                    let current = self
+                        .session
+                        .read(cx)
+                        .xxmi
+                        .package(pkg)
+                        .is_some_and(|p| p.enabled);
+                    self.set_xxmi_game_enabled(game_id.to_string(), !current, cx);
+                }
+            }
+            SettingsRow::XxmiOpenModsDir(pkg) => {
+                if let Some(game_id) = pkg.game_id() {
+                    self.open_xxmi_mods_dir(game_id.to_string(), cx);
+                }
+            }
             SettingsRow::UpdateChannel => {
                 // Stable channel is Coming Soon; ensure channel stays on Beta.
                 if self.state.update_channel() != UpdateChannel::Beta {
@@ -1399,6 +1471,133 @@ impl SettingsPanel {
                         cx.notify();
                     });
                 }
+            }
+        })
+        .detach();
+    }
+
+    fn set_xxmi_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let backend = Arc::clone(&self.backend);
+        let session = self.session.clone();
+        cx.spawn(async move |_, cx| match backend.set_xxmi_enabled(enabled).await {
+            Ok(overview) => {
+                session.update(cx, |sess, cx| {
+                    sess.set_xxmi(overview);
+                    cx.notify();
+                });
+            }
+            Err(err) => {
+                session.update(cx, |sess, cx| {
+                    sess.push_notification(
+                        "Failed to update XXMI master toggle",
+                        true,
+                        Some(err.to_string()),
+                        "ui::settings_xxmi",
+                    );
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn set_xxmi_game_enabled(&mut self, game_id: String, enabled: bool, cx: &mut Context<Self>) {
+        let backend = Arc::clone(&self.backend);
+        let session = self.session.clone();
+        cx.spawn(async move |_, cx| {
+            match backend.set_xxmi_game_enabled(&game_id, enabled).await {
+                Ok(overview) => {
+                    session.update(cx, |sess, cx| {
+                        sess.set_xxmi(overview);
+                        cx.notify();
+                    });
+                }
+                Err(err) => {
+                    session.update(cx, |sess, cx| {
+                        sess.push_notification(
+                            format!("Cannot update XXMI for {game_id}: {err}"),
+                            true,
+                            Some(err.to_string()),
+                            "ui::settings_xxmi",
+                        );
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn check_xxmi_updates(&mut self, cx: &mut Context<Self>) {
+        let backend = Arc::clone(&self.backend);
+        let session = self.session.clone();
+        cx.spawn(async move |_, cx| match backend.check_xxmi_updates().await {
+            Ok(overview) => {
+                session.update(cx, |sess, cx| {
+                    sess.set_xxmi(overview);
+                    cx.notify();
+                });
+            }
+            Err(err) => {
+                session.update(cx, |sess, cx| {
+                    sess.push_notification(
+                        "Failed to check XXMI updates",
+                        true,
+                        Some(err.to_string()),
+                        "ui::settings_xxmi",
+                    );
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn download_or_update_xxmi_package(
+        &mut self,
+        pkg: dolphin_domain::XxmiPackageId,
+        cx: &mut Context<Self>,
+    ) {
+        let backend = Arc::clone(&self.backend);
+        let session = self.session.clone();
+        cx.spawn(async move |_, cx| {
+            match backend.download_or_update_xxmi_package(pkg).await {
+                Ok(overview) => {
+                    session.update(cx, |sess, cx| {
+                        sess.set_xxmi(overview);
+                        cx.notify();
+                    });
+                }
+                Err(err) => {
+                    session.update(cx, |sess, cx| {
+                        sess.push_notification(
+                            format!("Failed to download {} ({})", pkg.display_name(), pkg.short_code()),
+                            true,
+                            Some(err.to_string()),
+                            "ui::settings_xxmi",
+                        );
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn open_xxmi_mods_dir(&mut self, game_id: String, cx: &mut Context<Self>) {
+        let backend = Arc::clone(&self.backend);
+        let session = self.session.clone();
+        cx.spawn(async move |_, cx| {
+            if let Err(err) = backend.open_xxmi_mods_dir(&game_id).await {
+                session.update(cx, |sess, cx| {
+                    sess.push_notification(
+                        "Failed to open XXMI Mods folder",
+                        true,
+                        Some(err.to_string()),
+                        "ui::settings_xxmi",
+                    );
+                    cx.notify();
+                });
             }
         })
         .detach();
@@ -3726,6 +3925,512 @@ impl SettingsPanel {
         cx.notify();
     }
 
+    fn render_xxmi_category(&self, t: &DesignTokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let overview = self.session.read(cx).xxmi.clone();
+        let any_busy = overview.packages.iter().any(|p| p.busy);
+        let checking = overview.checking_updates;
+
+        let libs = overview.libs().cloned();
+        let libs_installed = libs.as_ref().is_some_and(|p| p.installed);
+        let libs_update_available = libs.as_ref().is_some_and(|p| p.update_available);
+        let libs_busy = libs.as_ref().is_some_and(|p| p.busy);
+        let libs_status = if libs_busy {
+            "Downloading...".to_string()
+        } else if libs_update_available {
+            let latest = libs
+                .as_ref()
+                .and_then(|p| p.latest_version.as_deref())
+                .unwrap_or("new");
+            format!("Update v{latest}")
+        } else if libs_installed {
+            let ver = libs
+                .as_ref()
+                .and_then(|p| p.installed_version.as_deref())
+                .unwrap_or("installed");
+            format!("v{ver}")
+        } else {
+            "Not Installed".to_string()
+        };
+
+        let mut items: Vec<AnyElement> = Vec::new();
+
+        // 1. Master Toggle Row
+        let master_enabled = overview.enabled;
+        items.push(
+            self.row_container(
+                "gp_set_row_xxmi_master",
+                SettingsRow::XxmiMasterToggle,
+                cx,
+                t,
+            )
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(t.scale.space_md())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(t.scale.space_xxs())
+                    .child(
+                        div()
+                            .text_size(t.typography.sm())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(t.colors.text_primary)
+                            .child("Enable XXMI Mod Loader"),
+                    )
+                    .child(
+                        div()
+                            .text_size(t.typography.xs())
+                            .text_color(t.colors.text_muted)
+                            .child(
+                                "Opt-in 3DMigoto mod injection from official GitHub packages. Isolated from game folders; requires DirectX 11.",
+                            ),
+                    ),
+            )
+            .child(
+                Button::new(if master_enabled { "Enabled" } else { "Off" })
+                    .id("gp_set_xxmi_master_btn")
+                    .tone(if master_enabled {
+                        ButtonTone::Primary
+                    } else {
+                        ButtonTone::Secondary
+                    })
+                    .size(ButtonSize::Sm)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_xxmi_enabled(!master_enabled, cx);
+                    })),
+            )
+            .into_any_element(),
+        );
+
+        // 2. Manual Check Updates Row + Core Libs Status
+        let check_row = if !checking && !any_busy {
+            self.row_container(
+                "gp_set_row_xxmi_check",
+                SettingsRow::XxmiCheckUpdates,
+                cx,
+                t,
+            )
+        } else {
+            div()
+                .id("gp_set_row_xxmi_check_busy")
+                .w_full()
+                .p(t.scale.space_md())
+                .bg(t.colors.bg_surface)
+                .border_1()
+                .border_color(t.colors.border_subtle)
+                .rounded(t.radius.md)
+        };
+        items.push(
+            check_row
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(t.scale.space_md())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(t.scale.space_xxs())
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(t.scale.space_xs())
+                                .child(
+                                    div()
+                                        .text_size(t.typography.sm())
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(t.colors.text_primary)
+                                        .child("XXMI Core Libraries (Official GitHub)"),
+                                )
+                                .child(
+                                    div()
+                                        .px(t.scale.space_xs())
+                                        .py(t.scale.space_xxs())
+                                        .rounded(t.radius.sm)
+                                        .bg(t.colors.bg_surface_elevated)
+                                        .text_size(t.typography.xs())
+                                        .text_color(if libs_update_available {
+                                            t.colors.warning
+                                        } else if libs_installed {
+                                            t.colors.success
+                                        } else {
+                                            t.colors.text_muted
+                                        })
+                                        .child(libs_status),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(t.typography.xs())
+                                .text_color(t.colors.text_muted)
+                                .child("SpectrumQT/XXMI-Libs-Package · Manual update checks only."),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(t.scale.space_xs())
+                        .child(
+                            Button::new(if checking { "Checking..." } else { "Check Update" })
+                                .id("gp_set_xxmi_check_btn")
+                                .tone(ButtonTone::Secondary)
+                                .size(ButtonSize::Sm)
+                                .disabled(checking || any_busy)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.check_xxmi_updates(cx);
+                                })),
+                        )
+                        .child(
+                            Button::new(if libs_busy { "Updating..." } else { "Update Libs" })
+                                .id("gp_set_xxmi_update_libs_btn")
+                                .tone(if libs_update_available {
+                                    ButtonTone::Primary
+                                } else {
+                                    ButtonTone::Secondary
+                                })
+                                .size(ButtonSize::Sm)
+                                .disabled(!libs_update_available || checking || any_busy)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.download_or_update_xxmi_package(
+                                        dolphin_domain::XxmiPackageId::Libs,
+                                        cx,
+                                    );
+                                })),
+                        ),
+                )
+                .into_any_element(),
+        );
+
+        // If libs update is available, expose a dedicated focusable Update Libs row for keyboard/gamepad nav
+        if libs_update_available && !checking && !any_busy {
+            items.push(
+                self.row_container(
+                    "gp_set_row_xxmi_update_libs",
+                    SettingsRow::XxmiUpdatePackage(dolphin_domain::XxmiPackageId::Libs),
+                    cx,
+                    t,
+                )
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(t.scale.space_md())
+                .child(
+                    div()
+                        .text_size(t.typography.sm())
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(t.colors.warning)
+                        .child("Update XXMI Core Libraries"),
+                )
+                .child(
+                    Button::new("Update Now")
+                        .id("gp_set_xxmi_update_libs_row_btn")
+                        .tone(ButtonTone::Primary)
+                        .size(ButtonSize::Sm)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.download_or_update_xxmi_package(
+                                dolphin_domain::XxmiPackageId::Libs,
+                                cx,
+                            );
+                        })),
+                )
+                .into_any_element(),
+            );
+        }
+
+        // 3. Per-Game Official Importer Cards (6 Games)
+        for pkg_id in dolphin_domain::XxmiPackageId::GAME_PACKAGES {
+            let state = overview.package(pkg_id);
+            let installed = state.is_some_and(|p| p.installed);
+            let enabled = state.is_some_and(|p| p.enabled);
+            let update_available = state.is_some_and(|p| p.update_available);
+            let pkg_busy = state.is_some_and(|p| p.busy);
+            let err_msg = state.and_then(|p| p.error.clone());
+
+            let status_text = if pkg_busy {
+                "Downloading...".to_string()
+            } else if update_available {
+                let latest = state
+                    .and_then(|p| p.latest_version.as_deref())
+                    .unwrap_or("new");
+                format!("Update v{latest}")
+            } else if installed {
+                let ver = state
+                    .and_then(|p| p.installed_version.as_deref())
+                    .unwrap_or("installed");
+                format!("v{ver}")
+            } else {
+                "Not Installed".to_string()
+            };
+
+            let code = pkg_id.short_code();
+            let game_name = pkg_id.display_name();
+            let repo = pkg_id.repo();
+            let game_id = pkg_id.game_id().unwrap_or_default().to_string();
+
+            let mut header = div()
+                .w_full()
+                .pt(t.scale.space_xs())
+                .flex()
+                .flex_col()
+                .gap(t.scale.space_xxs())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(t.scale.space_sm())
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(t.scale.space_xs())
+                                .child(
+                                    div()
+                                        .text_size(t.typography.sm())
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(t.colors.text_primary)
+                                        .child(format!("{game_name} · {code}")),
+                                )
+                                .child(
+                                    div()
+                                        .px(t.scale.space_xs())
+                                        .py(t.scale.space_xxs())
+                                        .rounded(t.radius.sm)
+                                        .bg(t.colors.bg_surface_elevated)
+                                        .text_size(t.typography.xs())
+                                        .text_color(if update_available {
+                                            t.colors.warning
+                                        } else if installed {
+                                            t.colors.success
+                                        } else {
+                                            t.colors.text_muted
+                                        })
+                                        .child(status_text),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(t.typography.xs())
+                                .text_color(t.colors.text_muted)
+                                .child(repo),
+                        ),
+                );
+            if let Some(err) = err_msg {
+                header = header.child(
+                    div()
+                        .text_size(t.typography.xs())
+                        .text_color(t.colors.danger)
+                        .child(err),
+                );
+            }
+            items.push(header.into_any_element());
+
+            if !installed {
+                let dl_row = if !any_busy {
+                    self.row_container(
+                        format!("gp_set_row_xxmi_dl_{code}"),
+                        SettingsRow::XxmiDownloadPackage(pkg_id),
+                        cx,
+                        t,
+                    )
+                } else {
+                    div()
+                        .id(SharedString::from(format!("gp_set_row_xxmi_dl_busy_{code}")))
+                        .w_full()
+                        .p(t.scale.space_md())
+                        .bg(t.colors.bg_surface)
+                        .border_1()
+                        .border_color(t.colors.border_subtle)
+                        .rounded(t.radius.md)
+                };
+                items.push(
+                    dl_row
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(t.scale.space_md())
+                        .child(
+                            div()
+                                .text_size(t.typography.xs())
+                                .text_color(t.colors.text_muted)
+                                .child("Download required before enabling XXMI for this game."),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(t.scale.space_xs())
+                                .child(
+                                    Button::new("Off")
+                                        .id(SharedString::from(format!("gp_set_xxmi_toggle_dis_{code}")))
+                                        .tone(ButtonTone::Secondary)
+                                        .size(ButtonSize::Sm)
+                                        .disabled(true),
+                                )
+                                .child(
+                                    Button::new(if pkg_busy {
+                                        "Downloading..."
+                                    } else {
+                                        "Download"
+                                    })
+                                    .id(SharedString::from(format!("gp_set_xxmi_dl_btn_{code}")))
+                                    .tone(ButtonTone::Primary)
+                                    .size(ButtonSize::Sm)
+                                    .disabled(any_busy)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.download_or_update_xxmi_package(pkg_id, cx);
+                                    })),
+                                ),
+                        )
+                        .into_any_element(),
+                );
+            } else {
+                let gid_for_toggle = game_id.clone();
+                items.push(
+                    self.row_container(
+                        format!("gp_set_row_xxmi_toggle_{code}"),
+                        SettingsRow::XxmiGameToggle(pkg_id),
+                        cx,
+                        t,
+                    )
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(t.scale.space_md())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(t.scale.space_xxs())
+                            .child(
+                                div()
+                                    .text_size(t.typography.sm())
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(t.colors.text_primary)
+                                    .child(format!("Enable {code}")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(t.typography.xs())
+                                    .text_color(t.colors.text_muted)
+                                    .child(if !master_enabled && enabled {
+                                        "Turn on the master XXMI switch above to inject on launch."
+                                    } else {
+                                        "Inject 3DMigoto mods when launching this game."
+                                    }),
+                            ),
+                    )
+                    .child(
+                        Button::new(if enabled { "Enabled" } else { "Off" })
+                            .id(SharedString::from(format!("gp_set_xxmi_toggle_btn_{code}")))
+                            .tone(if enabled {
+                                ButtonTone::Primary
+                            } else {
+                                ButtonTone::Secondary
+                            })
+                            .size(ButtonSize::Sm)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_xxmi_game_enabled(gid_for_toggle.clone(), !enabled, cx);
+                            })),
+                    )
+                    .into_any_element(),
+                );
+
+                let gid_for_mods = game_id.clone();
+                items.push(
+                    self.row_container(
+                        format!("gp_set_row_xxmi_mods_{code}"),
+                        SettingsRow::XxmiOpenModsDir(pkg_id),
+                        cx,
+                        t,
+                    )
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(t.scale.space_md())
+                    .child(
+                        div()
+                            .text_size(t.typography.xs())
+                            .text_color(t.colors.text_secondary)
+                            .child(format!("{code} Mods Folder & Package Update")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(t.scale.space_xs())
+                            .child(
+                                Button::new("Open Mods Folder")
+                                    .id(SharedString::from(format!("gp_set_xxmi_mods_btn_{code}")))
+                                    .tone(ButtonTone::Secondary)
+                                    .size(ButtonSize::Sm)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.open_xxmi_mods_dir(gid_for_mods.clone(), cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new(if pkg_busy { "Updating..." } else { "Update" })
+                                    .id(SharedString::from(format!("gp_set_xxmi_upd_btn_{code}")))
+                                    .tone(if update_available {
+                                        ButtonTone::Primary
+                                    } else {
+                                        ButtonTone::Secondary
+                                    })
+                                    .size(ButtonSize::Sm)
+                                    .disabled(!update_available || checking || any_busy)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.download_or_update_xxmi_package(pkg_id, cx);
+                                    })),
+                            ),
+                    )
+                    .into_any_element(),
+                );
+
+                if update_available && !checking && !any_busy {
+                    items.push(
+                        self.row_container(
+                            format!("gp_set_row_xxmi_upd_{code}"),
+                            SettingsRow::XxmiUpdatePackage(pkg_id),
+                            cx,
+                            t,
+                        )
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(t.scale.space_md())
+                        .child(
+                            div()
+                                .text_size(t.typography.sm())
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(t.colors.warning)
+                                .child(format!("Update {code} Package (preserves Mods/)")),
+                        )
+                        .child(
+                            Button::new("Update Now")
+                                .id(SharedString::from(format!("gp_set_xxmi_upd_row_btn_{code}")))
+                                .tone(ButtonTone::Primary)
+                                .size(ButtonSize::Sm)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.download_or_update_xxmi_package(pkg_id, cx);
+                                })),
+                        )
+                        .into_any_element(),
+                    );
+                }
+            }
+        }
+
+        items
+    }
+
     fn render_about_category(&self, t: &DesignTokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let app_update = self.session.read(cx).app_update.clone();
         let version_badge = if app_update.current_version.trim().is_empty() {
@@ -4308,6 +5013,7 @@ impl Render for SettingsPanel {
             SettingsCategory::Storage => self.render_storage_category(cx),
             SettingsCategory::Proton => self.render_proton_category(&t, cx),
             SettingsCategory::Prefixes => self.render_prefixes_category(&t, cx),
+            SettingsCategory::Xxmi => self.render_xxmi_category(&t, cx),
             SettingsCategory::Updates => self.render_updates_category(&t, cx),
             SettingsCategory::About => self.render_about_category(&t, cx),
         };
@@ -4385,6 +5091,7 @@ mod tests {
                 | SettingsCategory::Downloads
                 | SettingsCategory::Storage
                 | SettingsCategory::Prefixes
+                | SettingsCategory::Xxmi
                 | SettingsCategory::About => 0,
             };
             assert_eq!(
@@ -4670,6 +5377,7 @@ mod tests {
                             SettingsCategory::Storage,
                             SettingsCategory::Proton,
                             SettingsCategory::Prefixes,
+                            SettingsCategory::Xxmi,
                             SettingsCategory::Updates,
                             SettingsCategory::About,
                         ] {
@@ -4689,13 +5397,19 @@ mod tests {
                         ));
                         assert_eq!(panel.active_category(), SettingsCategory::About);
 
-                        // Step back up to Prefixes (About -> Updates -> Prefixes) to verify empty Prefixes stays in Rail
+                        // Step back up to Prefixes (About -> Updates -> Xxmi -> Prefixes)
                         assert!(panel.handle_gamepad_command(
                             GamepadCommand::Navigate(Direction::Up),
                             window,
                             cx
                         ));
                         assert_eq!(panel.active_category(), SettingsCategory::Updates);
+                        assert!(panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Up),
+                            window,
+                            cx
+                        ));
+                        assert_eq!(panel.active_category(), SettingsCategory::Xxmi);
                         assert!(panel.handle_gamepad_command(
                             GamepadCommand::Navigate(Direction::Up),
                             window,
@@ -5169,8 +5883,8 @@ mod tests {
 
                 cx.update(|cx| {
                     win.update(cx, |panel, window, cx| {
-                        // Navigate rail down to Updates (5 steps from General)
-                        for _ in 0..5 {
+                        // Navigate rail down to Updates (6 steps from General)
+                        for _ in 0..6 {
                             panel.handle_gamepad_command(
                                 GamepadCommand::Navigate(Direction::Down),
                                 window,
@@ -5554,5 +6268,145 @@ mod tests {
             ]
         );
         assert_eq!(format_release_date("2026-12-14T08:53:39Z"), "2026-12-14");
+    }
+
+    #[test]
+    fn xxmi_category_rows_gate_enable_and_update_until_downloaded_and_outdated() {
+        assert_eq!(SettingsCategory::ALL.len(), 8);
+        assert!(SettingsCategory::ALL.contains(&SettingsCategory::Xxmi));
+
+        let backend = Arc::new(MockSettingsBackend::new());
+        gpui_platform::headless().run(move |cx: &mut App| {
+            cx.spawn(async move |cx| {
+                cx.update(|cx| {
+                    let (win, session) = open_test_panel(cx, backend, Vec::new(), Vec::new());
+
+                    // 1. No packages installed: master toggle OFF, Update disabled, per-game Enable absent (Download shown).
+                    session.update(cx, |s, _| {
+                        s.xxmi = dolphin_domain::XxmiOverview {
+                            enabled: false,
+                            checking_updates: false,
+                            last_checked_at: None,
+                            packages: dolphin_domain::XxmiPackageId::ALL
+                                .into_iter()
+                                .map(|id| dolphin_domain::XxmiPackageState {
+                                    id,
+                                    game_id: id.game_id().map(str::to_string),
+                                    display_name: id.display_name().to_string(),
+                                    short_code: id.short_code().to_string(),
+                                    repo: id.repo().to_string(),
+                                    installed: false,
+                                    installed_version: None,
+                                    latest_version: None,
+                                    update_available: false,
+                                    enabled: false,
+                                    busy: false,
+                                    error: None,
+                                })
+                                .collect(),
+                        };
+                    });
+
+                    win.update(cx, |panel, window, cx| {
+                        panel.select_category(SettingsCategory::Xxmi, cx);
+                        assert_eq!(panel.active_category(), SettingsCategory::Xxmi);
+                        let rows = panel.focus_rows(cx);
+                        assert!(rows.contains(&SettingsRow::XxmiMasterToggle));
+                        assert!(rows.contains(&SettingsRow::XxmiCheckUpdates));
+                        assert!(
+                            !rows.contains(&SettingsRow::XxmiUpdatePackage(
+                                dolphin_domain::XxmiPackageId::Libs
+                            )),
+                            "Update Libs must be disabled when update_available == false"
+                        );
+                        assert!(rows.contains(&SettingsRow::XxmiDownloadPackage(
+                            dolphin_domain::XxmiPackageId::Wwmi
+                        )));
+                        assert!(
+                            !rows.contains(&SettingsRow::XxmiGameToggle(
+                                dolphin_domain::XxmiPackageId::Wwmi
+                            )),
+                            "Per-game Enable must not be focusable before download"
+                        );
+
+                        // Navigate right into Content and step down through rows
+                        assert!(panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Right),
+                            window,
+                            cx,
+                        ));
+                        assert_eq!(panel.active_zone(), SettingsFocusZone::Content);
+                        assert!(panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Down),
+                            window,
+                            cx,
+                        ));
+                        assert!(panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Left),
+                            window,
+                            cx,
+                        ));
+                        assert_eq!(panel.active_zone(), SettingsFocusZone::Rail);
+                    })
+                    .expect("panel update 1");
+
+                    // 2. Installed with update_available == false vs true
+                    session.update(cx, |s, _| {
+                        for pkg in &mut s.xxmi.packages {
+                            if pkg.id == dolphin_domain::XxmiPackageId::Libs {
+                                pkg.installed = true;
+                                pkg.installed_version = Some("1.4.6".into());
+                            }
+                            if pkg.id == dolphin_domain::XxmiPackageId::Wwmi {
+                                pkg.installed = true;
+                                pkg.installed_version = Some("1.2.2".into());
+                                pkg.update_available = false;
+                            }
+                        }
+                    });
+                    win.update(cx, |panel, _window, cx| {
+                        let rows = panel.focus_rows(cx);
+                        assert!(rows.contains(&SettingsRow::XxmiGameToggle(
+                            dolphin_domain::XxmiPackageId::Wwmi
+                        )));
+                        assert!(rows.contains(&SettingsRow::XxmiOpenModsDir(
+                            dolphin_domain::XxmiPackageId::Wwmi
+                        )));
+                        assert!(
+                            !rows.contains(&SettingsRow::XxmiUpdatePackage(
+                                dolphin_domain::XxmiPackageId::Wwmi
+                            )),
+                            "Update must stay disabled when update_available == false"
+                        );
+                    })
+                    .expect("panel update 2");
+
+                    session.update(cx, |s, _| {
+                        if let Some(wwmi) = s
+                            .xxmi
+                            .packages
+                            .iter_mut()
+                            .find(|p| p.id == dolphin_domain::XxmiPackageId::Wwmi)
+                        {
+                            wwmi.latest_version = Some("1.3.0".into());
+                            wwmi.update_available = true;
+                        }
+                    });
+                    win.update(cx, |panel, _window, cx| {
+                        let rows = panel.focus_rows(cx);
+                        assert!(
+                            rows.contains(&SettingsRow::XxmiUpdatePackage(
+                                dolphin_domain::XxmiPackageId::Wwmi
+                            )),
+                            "Update must become enabled/focusable when update_available == true"
+                        );
+                    })
+                    .expect("panel update 3");
+
+                    cx.quit();
+                });
+            })
+            .detach();
+        });
     }
 }

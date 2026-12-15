@@ -1421,9 +1421,10 @@ fn embedded_game_settings_launch_save_position_and_shader_two_rows() {
                         assert_eq!(wuwa_rows[0], vec![SettingsFocusTarget::WuwaQuality(0)]);
                         assert_eq!(wuwa_rows[1], vec![SettingsFocusTarget::WuwaQuality(1)]);
                         assert_eq!(wuwa_rows[2], vec![SettingsFocusTarget::WuwaQuality(2)]);
-                        assert_eq!(wuwa_rows[3], vec![SettingsFocusTarget::LaunchArgs]);
-                        assert_eq!(wuwa_rows[4], vec![SettingsFocusTarget::EnvVars]);
-                        assert_eq!(wuwa_rows.len(), 5);
+                        assert_eq!(wuwa_rows[3], vec![SettingsFocusTarget::GraphicsApiDropdown]);
+                        assert_eq!(wuwa_rows[4], vec![SettingsFocusTarget::LaunchArgs]);
+                        assert_eq!(wuwa_rows[5], vec![SettingsFocusTarget::EnvVars]);
+                        assert_eq!(wuwa_rows.len(), 6);
 
                         // Switch to Shader tab: Launch -> Shader (Compatibility hidden)
                         assert!(shell.handle_gamepad_command(
