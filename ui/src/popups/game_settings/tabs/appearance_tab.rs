@@ -537,6 +537,209 @@ impl GameSettingsModal {
             frame
         };
 
+        let icon_card = div()
+            .p(t.scale.space_md())
+            .bg(t.colors.bg_surface)
+            .border_1()
+            .border_color(t.colors.border_subtle)
+            .rounded(t.radius.md)
+            .flex()
+            .items_center()
+            .gap(t.scale.space_md())
+            .child(icon_preview_box)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(t.scale.space_xs())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(t.scale.space_xxs())
+                            .child(
+                                div()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_size(t.typography.body())
+                                    .text_color(t.colors.text_primary)
+                                    .child("Game Icon"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(t.typography.xs())
+                                    .text_color(t.colors.text_muted)
+                                    .child(icon_status_text),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(t.scale.space_xs())
+                            .child(self.gamepad_focus_ring(
+                                SettingsFocusTarget::AppearanceIconSearch,
+                                t,
+                                cx,
+                                Button::secondary("Search")
+                                    .id("gs_appearance_icon_search_btn")
+                                    .size(ButtonSize::Sm)
+                                    .tone(
+                                        if self.appearance_search_kind
+                                            == Some(ArtworkSearchKind::Icon)
+                                        {
+                                            ButtonTone::Primary
+                                        } else {
+                                            ButtonTone::Blue
+                                        },
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_appearance_search(ArtworkSearchKind::Icon, cx);
+                                    })),
+                            ))
+                            .child(self.gamepad_focus_ring(
+                                SettingsFocusTarget::AppearanceIconImport,
+                                t,
+                                cx,
+                                Button::secondary("Import File")
+                                    .id("gs_appearance_icon_import_btn")
+                                    .size(ButtonSize::Sm)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.import_appearance_file(ArtworkSearchKind::Icon, cx);
+                                    })),
+                            ))
+                            .child(self.gamepad_focus_ring(
+                                SettingsFocusTarget::AppearanceIconClear,
+                                t,
+                                cx,
+                                Button::secondary("Reset to Default")
+                                    .id("gs_appearance_icon_reset_btn")
+                                    .size(ButtonSize::Sm)
+                                    .tone(ButtonTone::Ghost)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.reset_appearance_artwork(ArtworkSearchKind::Icon, cx);
+                                    })),
+                            )),
+                    ),
+            );
+
+        let bg_card = div()
+            .p(t.scale.space_md())
+            .bg(t.colors.bg_surface)
+            .border_1()
+            .border_color(t.colors.border_subtle)
+            .rounded(t.radius.md)
+            .flex()
+            .items_center()
+            .gap(t.scale.space_md())
+            .child(bg_preview_box)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(t.scale.space_xs())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(t.scale.space_xxs())
+                            .child(
+                                div()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_size(t.typography.body())
+                                    .text_color(t.colors.text_primary)
+                                    .child("Background Wallpaper"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(t.typography.xs())
+                                    .text_color(t.colors.text_muted)
+                                    .child(bg_status_text),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(t.scale.space_xs())
+                            .child(self.gamepad_focus_ring(
+                                SettingsFocusTarget::AppearanceBgSearch,
+                                t,
+                                cx,
+                                Button::secondary("Search")
+                                    .id("gs_appearance_bg_search_btn")
+                                    .size(ButtonSize::Sm)
+                                    .tone(
+                                        if self.appearance_search_kind
+                                            == Some(ArtworkSearchKind::Background)
+                                        {
+                                            ButtonTone::Primary
+                                        } else {
+                                            ButtonTone::Blue
+                                        },
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_appearance_search(
+                                            ArtworkSearchKind::Background,
+                                            cx,
+                                        );
+                                    })),
+                            ))
+                            .child(self.gamepad_focus_ring(
+                                SettingsFocusTarget::AppearanceBgImport,
+                                t,
+                                cx,
+                                Button::secondary("Import File")
+                                    .id("gs_appearance_bg_import_btn")
+                                    .size(ButtonSize::Sm)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.import_appearance_file(
+                                            ArtworkSearchKind::Background,
+                                            cx,
+                                        );
+                                    })),
+                            ))
+                            .child(self.gamepad_focus_ring(
+                                SettingsFocusTarget::AppearanceBgClear,
+                                t,
+                                cx,
+                                Button::secondary("Reset to Default")
+                                    .id("gs_appearance_bg_reset_btn")
+                                    .size(ButtonSize::Sm)
+                                    .tone(ButtonTone::Ghost)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.reset_appearance_artwork(
+                                            ArtworkSearchKind::Background,
+                                            cx,
+                                        );
+                                    })),
+                            )),
+                    ),
+            );
+
+        let artwork_cards = if self.embedded_mode {
+            div()
+                .w_full()
+                .grid()
+                .grid_cols(2)
+                .gap(t.scale.space_md())
+                .child(icon_card)
+                .child(bg_card)
+        } else {
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(t.scale.space_md())
+                .child(icon_card)
+                .child(bg_card)
+        };
+
         let mut container = div()
             .flex()
             .flex_col()
@@ -560,178 +763,7 @@ impl GameSettingsModal {
                         self.appearance_display_name_input.clone(),
                     )),
             )
-            .child(
-                // Icon Card
-                div()
-                    .p(t.scale.space_md())
-                    .bg(t.colors.bg_surface)
-                    .border_1()
-                    .border_color(t.colors.border_subtle)
-                    .rounded(t.radius.md)
-                    .flex()
-                    .items_center()
-                    .gap(t.scale.space_md())
-                    .child(icon_preview_box)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(t.scale.space_xs())
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(t.scale.space_xxs())
-                                    .child(
-                                        div()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_size(t.typography.body())
-                                            .text_color(t.colors.text_primary)
-                                            .child("Game Icon"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(t.typography.xs())
-                                            .text_color(t.colors.text_muted)
-                                            .child(icon_status_text),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap(t.scale.space_xs())
-                                    .child(self.gamepad_focus_ring(
-                                        SettingsFocusTarget::AppearanceIconSearch,
-                                        t,
-                                        cx,
-                                        Button::secondary("Search")
-                                            .id("gs_appearance_icon_search_btn")
-                                            .size(ButtonSize::Sm)
-                                            .tone(if self.appearance_search_kind == Some(ArtworkSearchKind::Icon) {
-                                                ButtonTone::Primary
-                                            } else {
-                                                ButtonTone::Blue
-                                            })
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.toggle_appearance_search(ArtworkSearchKind::Icon, cx);
-                                            })),
-                                    ))
-                                    .child(self.gamepad_focus_ring(
-                                        SettingsFocusTarget::AppearanceIconImport,
-                                        t,
-                                        cx,
-                                        Button::secondary("Import File")
-                                            .id("gs_appearance_icon_import_btn")
-                                            .size(ButtonSize::Sm)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.import_appearance_file(ArtworkSearchKind::Icon, cx);
-                                            })),
-                                    ))
-                                    .child(self.gamepad_focus_ring(
-                                        SettingsFocusTarget::AppearanceIconClear,
-                                        t,
-                                        cx,
-                                        Button::secondary("Reset to Default")
-                                            .id("gs_appearance_icon_reset_btn")
-                                            .size(ButtonSize::Sm)
-                                            .tone(ButtonTone::Ghost)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.reset_appearance_artwork(ArtworkSearchKind::Icon, cx);
-                                            })),
-                                    )),
-                            ),
-                    ),
-            )
-            .child(
-                // Background Card
-                div()
-                    .p(t.scale.space_md())
-                    .bg(t.colors.bg_surface)
-                    .border_1()
-                    .border_color(t.colors.border_subtle)
-                    .rounded(t.radius.md)
-                    .flex()
-                    .items_center()
-                    .gap(t.scale.space_md())
-                    .child(bg_preview_box)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(t.scale.space_xs())
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(t.scale.space_xxs())
-                                    .child(
-                                        div()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_size(t.typography.body())
-                                            .text_color(t.colors.text_primary)
-                                            .child("Background Wallpaper"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(t.typography.xs())
-                                            .text_color(t.colors.text_muted)
-                                            .child(bg_status_text),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap(t.scale.space_xs())
-                                    .child(self.gamepad_focus_ring(
-                                        SettingsFocusTarget::AppearanceBgSearch,
-                                        t,
-                                        cx,
-                                        Button::secondary("Search")
-                                            .id("gs_appearance_bg_search_btn")
-                                            .size(ButtonSize::Sm)
-                                            .tone(if self.appearance_search_kind == Some(ArtworkSearchKind::Background) {
-                                                ButtonTone::Primary
-                                            } else {
-                                                ButtonTone::Blue
-                                            })
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.toggle_appearance_search(ArtworkSearchKind::Background, cx);
-                                            })),
-                                    ))
-                                    .child(self.gamepad_focus_ring(
-                                        SettingsFocusTarget::AppearanceBgImport,
-                                        t,
-                                        cx,
-                                        Button::secondary("Import File")
-                                            .id("gs_appearance_bg_import_btn")
-                                            .size(ButtonSize::Sm)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.import_appearance_file(ArtworkSearchKind::Background, cx);
-                                            })),
-                                    ))
-                                    .child(self.gamepad_focus_ring(
-                                        SettingsFocusTarget::AppearanceBgClear,
-                                        t,
-                                        cx,
-                                        Button::secondary("Reset to Default")
-                                            .id("gs_appearance_bg_reset_btn")
-                                            .size(ButtonSize::Sm)
-                                            .tone(ButtonTone::Ghost)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.reset_appearance_artwork(ArtworkSearchKind::Background, cx);
-                                            })),
-                                    )),
-                            ),
-                    ),
-            );
+            .child(artwork_cards);
 
         if let Some(kind) = self.appearance_search_kind {
             let picker_title = match kind {

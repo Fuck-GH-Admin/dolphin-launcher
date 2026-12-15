@@ -3695,11 +3695,7 @@ impl SettingsPanel {
             .items_center()
             .justify_center()
             .gap(t.scale.space_sm())
-            .p(t.scale.space_lg())
-            .rounded(t.radius.md)
-            .bg(t.colors.bg_surface)
-            .border_1()
-            .border_color(t.colors.border_subtle)
+            .py(t.scale.space_md())
             .child(
                 img("logo/logo-horizontal.png")
                     .w(logo_w)
