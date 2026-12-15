@@ -277,25 +277,13 @@ impl Render for SetupScreen {
         let logo_w = gpui::Pixels::from(f32::from(t.scale.home_brand_logo_width()) * 0.85);
         let logo_h = gpui::Pixels::from(f32::from(t.scale.home_brand_logo_height()) * 0.85);
 
-        let hero_header = div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(t.scale.space_xs())
-            .child(
-                img("logo/logo-horizontal.png")
-                    .w(logo_w)
-                    .h(logo_h)
-                    .object_fit(ObjectFit::Contain)
-                    .flex_shrink_0(),
-            )
-            .child(
-                div()
-                    .text_center()
-                    .text_size(t.typography.sm())
-                    .text_color(t.colors.text_secondary)
-                    .child("Choose your default storage folders to get started."),
-            );
+        let hero_header = div().flex().items_center().justify_center().child(
+            img("logo/logo-horizontal.png")
+                .w(logo_w)
+                .h(logo_h)
+                .object_fit(ObjectFit::Contain)
+                .flex_shrink_0(),
+        );
 
         let card = div()
             .id("setup_screen_card")
@@ -312,6 +300,13 @@ impl Render for SetupScreen {
             .flex()
             .flex_col()
             .gap(t.scale.space_md())
+            .child(
+                div()
+                    .text_center()
+                    .text_size(t.typography.sm())
+                    .text_color(t.colors.text_secondary)
+                    .child("Choose your default storage folders to get started."),
+            )
             .child(
                 div()
                     .p(t.scale.space_md())
