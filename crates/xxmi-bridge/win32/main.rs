@@ -342,21 +342,35 @@ pub extern "system" fn mainCRTStartup() -> ! {
             iter += 1;
         }
 
-        let Some(pid) = target_pid else {
+        let Some(mut pid) = target_pid else {
             write_stdout(b"XXMI_ERR:TargetTimeout\n");
             FreeLibrary(loader);
             ExitProcess(ERR_TARGET_TIMEOUT);
         };
 
-        let inject_rc = inject_fn(pid, arg_dll.as_ptr(), 15);
-        FreeLibrary(loader);
-
-        if inject_rc != 0 {
-            write_i32_line(b"XXMI_ERR:Inject=", inject_rc);
-            ExitProcess(ERR_INJECT);
+        // Allow Wine a brief moment to finish mapping ntdll/kernel32 in the newly spawned process,
+        // and retry if the process is still initializing or respawns.
+        Sleep(150);
+        let mut last_rc: i32 = -1;
+        let mut attempt = 0u32;
+        while attempt < 8 {
+            if let Some(current_pid) = find_process_id_by_name(arg_target.as_slice()) {
+                pid = current_pid;
+            }
+            let rc = inject_fn(pid, arg_dll.as_ptr(), 15);
+            if rc == 0 {
+                FreeLibrary(loader);
+                write_stdout(b"XXMI_INJECTED\n");
+                ExitProcess(0);
+            }
+            last_rc = rc;
+            write_i32_line(b"XXMI_RETRY:Inject=", rc);
+            Sleep(250);
+            attempt += 1;
         }
 
-        write_stdout(b"XXMI_INJECTED\n");
-        ExitProcess(0);
+        FreeLibrary(loader);
+        write_i32_line(b"XXMI_ERR:Inject=", last_rc);
+        ExitProcess(ERR_INJECT);
     }
 }

@@ -924,14 +924,25 @@ async fn spawn_xxmi_prelaunch_hook(
         }
     }
 
+    let bridge_log_path = inner.config.dirs.cache_dir.join("xxmi-bridge.log");
+    let _ = std::fs::write(&bridge_log_path, format!("target={target_exe}\n"));
+
     match xxmi_bridge_tracking_policy(after_launch) {
         XxmiBridgeTrackingPolicy::Detach => {
-            // Drain stdout and let the bridge survive launcher exit until WaitForInjection finishes.
+            // Drain stdout to xxmi-bridge.log and let the bridge survive launcher exit.
             tokio::spawn(async move {
+                use std::io::Write;
                 let mut sink = String::new();
                 while let Ok(n) = reader.read_line(&mut sink).await {
                     if n == 0 {
                         break;
+                    }
+                    if let Ok(mut f) = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&bridge_log_path)
+                    {
+                        let _ = f.write_all(sink.as_bytes());
                     }
                     sink.clear();
                 }
@@ -946,11 +957,19 @@ async fn spawn_xxmi_prelaunch_hook(
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .insert(install_id.to_string(), (pgid, cancel_tx));
             tokio::spawn(async move {
+                use std::io::Write;
                 let drain = async {
                     let mut sink = String::new();
                     while let Ok(n) = reader.read_line(&mut sink).await {
                         if n == 0 {
                             break;
+                        }
+                        if let Ok(mut f) = std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(&bridge_log_path)
+                        {
+                            let _ = f.write_all(sink.as_bytes());
                         }
                         sink.clear();
                     }
