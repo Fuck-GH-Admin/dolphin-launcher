@@ -4,6 +4,7 @@ use std::fmt;
 
 use crate::library::ArtworkSource;
 use crate::navigation::InstallId;
+use crate::xxmi::XxmiSettings;
 
 /// Default per-game shader cache size limit in GiB.
 pub const DEFAULT_SHADER_CACHE_SIZE_GB: u8 = 2;
@@ -116,6 +117,92 @@ pub fn is_version_synced(version: &str) -> bool {
         && !trimmed.eq_ignore_ascii_case("unknown")
 }
 
+/// Per-game DirectX Graphics API override for titles supporting DX11/DX12 switching.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GraphicsApi {
+    #[default]
+    Auto,
+    Dx11,
+    Dx12,
+}
+
+impl GraphicsApi {
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Dx11, Self::Dx12];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Dx11 => "dx11",
+            Self::Dx12 => "dx12",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto (Default)",
+            Self::Dx11 => "DirectX 11",
+            Self::Dx12 => "DirectX 12",
+        }
+    }
+
+    pub fn from_str_lossy(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "dx11" | "d3d11" => Self::Dx11,
+            "dx12" | "d3d12" => Self::Dx12,
+            _ => Self::Auto,
+        }
+    }
+}
+
+impl fmt::Display for GraphicsApi {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+/// Returns `true` only for catalog games known to support DX11/DX12 launch backend switching.
+pub fn supports_graphics_api_switch(game_id: &str) -> bool {
+    matches!(
+        game_id.trim().to_ascii_lowercase().as_str(),
+        "wuwa" | "endfield" | "nte" | "silver_palace" | "aniimo"
+    )
+}
+
+/// Maps a game + [`GraphicsApi`] selection to the corresponding engine launch argument.
+pub fn graphics_api_launch_flag(game_id: &str, api: GraphicsApi) -> Option<&'static str> {
+    match (game_id.trim().to_ascii_lowercase().as_str(), api) {
+        ("wuwa" | "nte" | "silver_palace" | "aniimo", GraphicsApi::Dx11) => Some("-dx11"),
+        ("wuwa" | "nte" | "silver_palace" | "aniimo", GraphicsApi::Dx12) => Some("-dx12"),
+        ("endfield", GraphicsApi::Dx11) => Some("-force-d3d11"),
+        ("endfield", GraphicsApi::Dx12) => Some("-force-d3d12"),
+        _ => None,
+    }
+}
+
+/// Applies `api` to `args` for `game_id`, stripping conflicting DX flags and avoiding duplicates.
+/// When `api == GraphicsApi::Auto`, `args` is returned unchanged so manual user flags still work.
+pub fn apply_graphics_api_to_args(
+    args: Vec<String>,
+    game_id: &str,
+    api: GraphicsApi,
+) -> Vec<String> {
+    let Some(flag) = graphics_api_launch_flag(game_id, api) else {
+        return args;
+    };
+    let mut out: Vec<String> = args
+        .into_iter()
+        .filter(|arg| {
+            let lower = arg.trim().to_ascii_lowercase();
+            !matches!(
+                lower.as_str(),
+                "-dx11" | "-dx12" | "-d3d11" | "-d3d12" | "-force-d3d11" | "-force-d3d12"
+            )
+        })
+        .collect();
+    out.push(flag.to_string());
+    out
+}
+
 /// Per-installation settings configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallSettings {
@@ -128,6 +215,7 @@ pub struct InstallSettings {
     pub enable_gamescope: bool,
     pub gamescope_args: String,
     pub wuwa_quality: Option<WuwaQualityTier>,
+    pub graphics_api: GraphicsApi,
     pub shader_cache_size_gb: u8,
 }
 
@@ -143,6 +231,7 @@ impl Default for InstallSettings {
             enable_gamescope: false,
             gamescope_args: String::new(),
             wuwa_quality: None,
+            graphics_api: GraphicsApi::Auto,
             shader_cache_size_gb: DEFAULT_SHADER_CACHE_SIZE_GB,
         }
     }
@@ -159,6 +248,7 @@ pub struct InstallSettingPatch {
     pub enable_gamescope: Option<bool>,
     pub gamescope_args: Option<String>,
     pub wuwa_quality: Option<Option<WuwaQualityTier>>,
+    pub graphics_api: Option<GraphicsApi>,
     pub shader_cache_size_gb: Option<u8>,
     pub display_name: Option<String>,
     pub custom_icon: Option<Option<ArtworkSource>>,
@@ -290,6 +380,7 @@ pub struct GlobalSettings {
     pub update_channel: UpdateChannel,
     pub auto_check_updates: bool,
     pub steamgriddb_api_key: String,
+    pub xxmi: XxmiSettings,
 }
 
 impl GlobalSettings {
@@ -317,6 +408,7 @@ impl Default for GlobalSettings {
             update_channel: UpdateChannel::Beta,
             auto_check_updates: true,
             steamgriddb_api_key: String::new(),
+            xxmi: XxmiSettings::default(),
         }
     }
 }
@@ -508,5 +600,51 @@ mod tests {
         let defaults = GlobalSettings::default();
         assert_eq!(defaults.update_channel, UpdateChannel::Beta);
         assert!(defaults.auto_check_updates);
+    }
+
+    #[test]
+    fn graphics_api_switch_support_and_flags() {
+        for supported in ["wuwa", "endfield", "nte", "silver_palace", "aniimo"] {
+            assert!(supports_graphics_api_switch(supported), "{supported} should support DX switch");
+        }
+        for unsupported in ["genshin", "hsr", "zzz", "hi3", "pgr", "local-game"] {
+            assert!(!supports_graphics_api_switch(unsupported), "{unsupported} should not support DX switch");
+        }
+
+        assert_eq!(graphics_api_launch_flag("wuwa", GraphicsApi::Auto), None);
+        assert_eq!(graphics_api_launch_flag("wuwa", GraphicsApi::Dx11), Some("-dx11"));
+        assert_eq!(graphics_api_launch_flag("wuwa", GraphicsApi::Dx12), Some("-dx12"));
+        assert_eq!(graphics_api_launch_flag("nte", GraphicsApi::Dx11), Some("-dx11"));
+        assert_eq!(graphics_api_launch_flag("silver_palace", GraphicsApi::Dx12), Some("-dx12"));
+        assert_eq!(graphics_api_launch_flag("aniimo", GraphicsApi::Dx11), Some("-dx11"));
+        assert_eq!(graphics_api_launch_flag("endfield", GraphicsApi::Auto), None);
+        assert_eq!(graphics_api_launch_flag("endfield", GraphicsApi::Dx11), Some("-force-d3d11"));
+        assert_eq!(graphics_api_launch_flag("endfield", GraphicsApi::Dx12), Some("-force-d3d12"));
+        assert_eq!(graphics_api_launch_flag("hsr", GraphicsApi::Dx11), None);
+
+        assert_eq!(
+            apply_graphics_api_to_args(
+                vec!["-dx12".into(), "-windowed".into(), "-dx11".into()],
+                "wuwa",
+                GraphicsApi::Dx11
+            ),
+            vec!["-windowed".to_string(), "-dx11".to_string()]
+        );
+        assert_eq!(
+            apply_graphics_api_to_args(
+                vec!["-force-d3d12".into(), "-popupwindow".into()],
+                "endfield",
+                GraphicsApi::Dx11
+            ),
+            vec!["-popupwindow".to_string(), "-force-d3d11".to_string()]
+        );
+        assert_eq!(
+            apply_graphics_api_to_args(
+                vec!["-dx11".into(), "-windowed".into()],
+                "wuwa",
+                GraphicsApi::Auto
+            ),
+            vec!["-dx11".to_string(), "-windowed".to_string()]
+        );
     }
 }

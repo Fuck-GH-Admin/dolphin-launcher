@@ -4,9 +4,9 @@
 use std::collections::HashSet;
 
 use dolphin_domain::{
-    DEFAULT_SHADER_CACHE_SIZE_GB, GameSettingTab, InstallSettingPatch, InstallSettings,
-    OptionalPackageInfo, SHADER_CACHE_SIZE_OPTIONS_GB, ShaderCacheInfo, UninstallOptions,
-    WuwaQualityTier, normalize_shader_cache_size_gb,
+    DEFAULT_SHADER_CACHE_SIZE_GB, GameSettingTab, GraphicsApi, InstallSettingPatch,
+    InstallSettings, OptionalPackageInfo, SHADER_CACHE_SIZE_OPTIONS_GB, ShaderCacheInfo,
+    UninstallOptions, WuwaQualityTier, normalize_shader_cache_size_gb,
 };
 
 /// Complete canonical list of visible Linux GameSettings tabs (Compatibility tab is hidden).
@@ -132,6 +132,7 @@ pub fn default_install_settings(install_id: &str) -> InstallSettings {
         enable_gamescope: false,
         gamescope_args: String::new(),
         wuwa_quality: None,
+        graphics_api: GraphicsApi::Auto,
         shader_cache_size_gb: DEFAULT_SHADER_CACHE_SIZE_GB,
     }
 }
@@ -158,6 +159,7 @@ pub fn build_install_setting_patch(
         enable_gamescope: Some(enable_gamescope),
         gamescope_args: Some(gamescope_args.to_string()),
         wuwa_quality: Some(wuwa_quality),
+        graphics_api: None,
         shader_cache_size_gb: Some(normalize_shader_cache_size_gb(shader_cache_size_gb)),
         display_name: None,
         custom_icon: None,
@@ -190,6 +192,9 @@ pub fn apply_install_setting_patch(settings: &mut InstallSettings, patch: &Insta
     }
     if let Some(wq) = patch.wuwa_quality {
         settings.wuwa_quality = wq;
+    }
+    if let Some(api) = patch.graphics_api {
+        settings.graphics_api = api;
     }
     if let Some(sc) = patch.shader_cache_size_gb {
         settings.shader_cache_size_gb = normalize_shader_cache_size_gb(sc);

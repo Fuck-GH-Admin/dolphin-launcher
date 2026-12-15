@@ -1,12 +1,13 @@
 //! Atomic persistence for XDG config store (`config.json`), backup rotation, and corrupt recovery.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use dolphin_domain::{
-    AfterLaunchAction, BackendError, GlobalSettings, InstallCard, InstallDetails, InstallSettings,
-    UpdateChannel, WuwaQualityTier, is_version_synced,
+    AfterLaunchAction, BackendError, GlobalSettings, GraphicsApi, InstallCard, InstallDetails,
+    InstallSettings, UpdateChannel, WuwaQualityTier, XxmiSettings, is_version_synced,
 };
 
 use crate::fs_ops::atomic_write_bytes;
@@ -80,6 +81,33 @@ impl From<PersistedUpdateChannel> for UpdateChannel {
     }
 }
 
+/// Persisted global XXMI mod loader settings serialized in `config.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersistedXxmiSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub enabled_games: BTreeMap<String, bool>,
+}
+
+impl From<&XxmiSettings> for PersistedXxmiSettings {
+    fn from(s: &XxmiSettings) -> Self {
+        Self {
+            enabled: s.enabled,
+            enabled_games: s.enabled_games.clone(),
+        }
+    }
+}
+
+impl PersistedXxmiSettings {
+    pub fn to_domain(&self) -> XxmiSettings {
+        XxmiSettings {
+            enabled: self.enabled,
+            enabled_games: self.enabled_games.clone(),
+        }
+    }
+}
+
 /// Global launcher settings as serialized in `config.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersistedGlobalSettings {
@@ -115,6 +143,8 @@ pub struct PersistedGlobalSettings {
     pub auto_check_updates: bool,
     #[serde(default)]
     pub steamgriddb_api_key: String,
+    #[serde(default)]
+    pub xxmi: PersistedXxmiSettings,
 }
 
 fn default_ui_sound_effects() -> bool {
@@ -152,6 +182,7 @@ impl Default for PersistedGlobalSettings {
             update_channel: None,
             auto_check_updates: true,
             steamgriddb_api_key: String::new(),
+            xxmi: PersistedXxmiSettings::default(),
         }
     }
 }
@@ -175,6 +206,7 @@ impl From<&GlobalSettings> for PersistedGlobalSettings {
             update_channel: Some(s.update_channel.into()),
             auto_check_updates: s.auto_check_updates,
             steamgriddb_api_key: s.steamgriddb_api_key.clone(),
+            xxmi: PersistedXxmiSettings::from(&s.xxmi),
         }
     }
 }
@@ -209,6 +241,7 @@ impl PersistedGlobalSettings {
                 .unwrap_or(UpdateChannel::Beta),
             auto_check_updates: self.auto_check_updates,
             steamgriddb_api_key: self.steamgriddb_api_key.clone(),
+            xxmi: self.xxmi.to_domain(),
         }
     }
 }
@@ -236,6 +269,8 @@ pub struct PersistedInstallSettings {
     pub gamescope_args: String,
     #[serde(default)]
     pub wuwa_quality: String,
+    #[serde(default)]
+    pub graphics_api: String,
     #[serde(default = "default_shader_cache_size_gb")]
     pub shader_cache_size_gb: u8,
 }
@@ -251,6 +286,7 @@ impl Default for PersistedInstallSettings {
             resolution: String::new(),
             gamescope_args: String::new(),
             wuwa_quality: String::new(),
+            graphics_api: String::new(),
             shader_cache_size_gb: dolphin_domain::DEFAULT_SHADER_CACHE_SIZE_GB,
         }
     }
@@ -268,6 +304,7 @@ impl PersistedInstallSettings {
             enable_gamescope: self.gamescope,
             gamescope_args: self.gamescope_args.clone(),
             wuwa_quality: WuwaQualityTier::from_str_lossy(&self.wuwa_quality),
+            graphics_api: GraphicsApi::from_str_lossy(&self.graphics_api),
             shader_cache_size_gb: dolphin_domain::normalize_shader_cache_size_gb(
                 self.shader_cache_size_gb,
             ),
@@ -287,6 +324,11 @@ impl PersistedInstallSettings {
                 .wuwa_quality
                 .map(|q| q.as_str().to_string())
                 .unwrap_or_default(),
+            graphics_api: if s.graphics_api == GraphicsApi::Auto {
+                String::new()
+            } else {
+                s.graphics_api.as_str().to_string()
+            },
             shader_cache_size_gb: dolphin_domain::normalize_shader_cache_size_gb(
                 s.shader_cache_size_gb,
             ),
@@ -813,5 +855,52 @@ mod tests {
             serde_json::from_str(&roundtrip_json).expect("deserialize roundtrip PersistedInstall");
         assert_eq!(decoded.last_played_at, Some(1_796_000_000_000));
         assert_eq!(decoded.to_card("1.0.0").last_played_at, Some(1_796_000_000_000));
+    }
+
+    #[test]
+    fn persisted_graphics_api_and_xxmi_settings_roundtrip_and_legacy_defaults() {
+        let legacy_json = r#"{
+            "schema_version": 1,
+            "global": {},
+            "installs": [
+                {
+                    "id": "wuwa-1",
+                    "game_id": "wuwa",
+                    "display_name": "Wuthering Waves",
+                    "install_path": "/games/wuwa",
+                    "settings": {}
+                }
+            ]
+        }"#;
+        let legacy: ConfigFileSchema =
+            serde_json::from_str(legacy_json).expect("deserialize legacy schema");
+        assert!(!legacy.global.to_domain().xxmi.enabled);
+        assert!(legacy.global.to_domain().xxmi.enabled_games.is_empty());
+        assert_eq!(
+            legacy.installs[0]
+                .settings
+                .to_domain("wuwa-1", "/exe")
+                .graphics_api,
+            GraphicsApi::Auto
+        );
+
+        let mut schema = legacy;
+        schema.global.xxmi.enabled = true;
+        schema.global.xxmi.enabled_games.insert("wuwa".into(), true);
+        schema.installs[0].settings.graphics_api = "dx11".into();
+
+        let serialized = serde_json::to_string(&schema).expect("serialize");
+        let decoded: ConfigFileSchema = serde_json::from_str(&serialized).expect("deserialize");
+        let domain_global = decoded.global.to_domain();
+        assert!(domain_global.xxmi.enabled);
+        assert!(domain_global.xxmi.is_active_for("wuwa"));
+        assert!(!domain_global.xxmi.is_active_for("hsr"));
+        assert_eq!(
+            decoded.installs[0]
+                .settings
+                .to_domain("wuwa-1", "/exe")
+                .graphics_api,
+            GraphicsApi::Dx11
+        );
     }
 }

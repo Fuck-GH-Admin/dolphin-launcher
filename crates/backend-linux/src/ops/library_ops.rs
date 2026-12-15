@@ -255,6 +255,7 @@ impl LinuxBackend {
                 install_details,
                 global_settings,
                 prefixes,
+                xxmi: dolphin_domain::XxmiOverview::default(),
                 connectivity,
                 running_state,
                 running_installs,
@@ -910,6 +911,13 @@ impl LinuxBackend {
                 if let Some(opt_tier) = patch.wuwa_quality {
                     inst.settings.wuwa_quality =
                         opt_tier.map(|t| t.as_str().to_string()).unwrap_or_default();
+                }
+                if let Some(api) = patch.graphics_api {
+                    inst.settings.graphics_api = if api == dolphin_domain::GraphicsApi::Auto {
+                        String::new()
+                    } else {
+                        api.as_str().to_string()
+                    };
                 }
                 if let Some(gb) = patch.shader_cache_size_gb {
                     inst.settings.shader_cache_size_gb =

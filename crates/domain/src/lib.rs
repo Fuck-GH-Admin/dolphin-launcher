@@ -9,6 +9,7 @@ pub mod library;
 pub mod navigation;
 pub mod queue;
 pub mod settings;
+pub mod xxmi;
 
 pub use button::*;
 pub use catalog::*;
@@ -17,3 +18,4 @@ pub use library::*;
 pub use navigation::*;
 pub use queue::*;
 pub use settings::*;
+pub use xxmi::*;

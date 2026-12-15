@@ -136,6 +136,10 @@ pub fn dispatch_backend_event_sync(
             session.set_prefixes(prefixes);
             DispatchTarget::Session
         }
+        BackendEvent::XxmiUpdated(overview) => {
+            session.set_xxmi(overview);
+            DispatchTarget::Session
+        }
         BackendEvent::ExitRequested => DispatchTarget::Exit,
     }
 }

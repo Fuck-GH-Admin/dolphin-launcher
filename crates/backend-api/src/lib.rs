@@ -12,7 +12,7 @@ use dolphin_domain::{
     BackendError, BackendEvent, BootstrapSnapshot, CreateInstallRequest, ExternalTarget,
     GameAction, GamePreflightInfo, GlobalSettingsPatch, InstallDetails, InstallId,
     InstallSettingPatch, NativeProtonStatus, OptionalPackAction, QueueCommand, ShaderCacheInfo,
-    UninstallOptions, VerifyScope,
+    UninstallOptions, VerifyScope, XxmiOverview, XxmiPackageId,
 };
 
 /// Runtime-agnostic boxed future returned by all asynchronous [`LauncherBackend`] methods.
@@ -135,6 +135,36 @@ pub trait LauncherBackend: Send + Sync {
         Box::pin(std::future::ready(Err(BackendError::Runtime(
             "Artwork preview not supported by this backend".into(),
         ))))
+    }
+
+    // XXMI Mod Loader Management (Global Settings)
+    fn get_xxmi_overview(&self) -> BackendFuture<Result<XxmiOverview, BackendError>> {
+        Box::pin(std::future::ready(Ok(XxmiOverview::default())))
+    }
+    fn set_xxmi_enabled(
+        &self,
+        _enabled: bool,
+    ) -> BackendFuture<Result<XxmiOverview, BackendError>> {
+        Box::pin(std::future::ready(Ok(XxmiOverview::default())))
+    }
+    fn set_xxmi_game_enabled(
+        &self,
+        _game_id: &str,
+        _enabled: bool,
+    ) -> BackendFuture<Result<XxmiOverview, BackendError>> {
+        Box::pin(std::future::ready(Ok(XxmiOverview::default())))
+    }
+    fn check_xxmi_updates(&self) -> BackendFuture<Result<XxmiOverview, BackendError>> {
+        Box::pin(std::future::ready(Ok(XxmiOverview::default())))
+    }
+    fn download_or_update_xxmi_package(
+        &self,
+        _pkg: XxmiPackageId,
+    ) -> BackendFuture<Result<XxmiOverview, BackendError>> {
+        Box::pin(std::future::ready(Ok(XxmiOverview::default())))
+    }
+    fn open_xxmi_mods_dir(&self, _game_id: &str) -> BackendFuture<Result<(), BackendError>> {
+        Box::pin(std::future::ready(Ok(())))
     }
 
     // Event Stream (Backend -> UI)

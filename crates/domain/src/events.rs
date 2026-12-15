@@ -6,6 +6,7 @@ use crate::library::{GameEntry, InstallCard, InstallDetails};
 use crate::navigation::InstallId;
 use crate::queue::{JobProgressSample, QueueSnapshot};
 use crate::settings::{AppUpdateStatus, GlobalSettings, InstallSettings, NativeProtonStatus};
+use crate::xxmi::XxmiOverview;
 
 /// Metadata for a Wine/Proton prefix directory on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +32,7 @@ pub struct BootstrapSnapshot {
     pub install_settings: HashMap<InstallId, InstallSettings>,
     pub global_settings: GlobalSettings,
     pub prefixes: Vec<PrefixEntryInfo>,
+    pub xxmi: XxmiOverview,
     pub connectivity: ConnectivityStatus,
     pub running_state: RunningState,
     pub running_installs: HashMap<InstallId, RunningState>,
@@ -96,6 +98,7 @@ pub enum BackendEvent {
     },
     GlobalSettingsUpdated(GlobalSettings),
     PrefixesUpdated(Vec<PrefixEntryInfo>),
+    XxmiUpdated(XxmiOverview),
     QueueUpdated(QueueSnapshot),
     JobProgress(JobProgressSample),
     MediaCacheUpdated {

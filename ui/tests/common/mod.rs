@@ -130,6 +130,7 @@ impl LauncherBackend for StubBackend {
                 .clone(),
             global_settings: GlobalSettings::default(),
             prefixes: Vec::new(),
+            xxmi: dolphin_domain::XxmiOverview::default(),
             connectivity: ConnectivityStatus::Online,
             running_state: RunningState::Idle,
             running_installs: HashMap::new(),
@@ -194,6 +195,9 @@ impl LauncherBackend for StubBackend {
             }
             if let Some(v) = patch.wuwa_quality {
                 settings.wuwa_quality = v;
+            }
+            if let Some(v) = patch.graphics_api {
+                settings.graphics_api = v;
             }
             if let Some(v) = patch.enable_mangohud {
                 settings.enable_mangohud = v;

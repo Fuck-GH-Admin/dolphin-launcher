@@ -256,6 +256,7 @@ mod tests {
             install_settings: HashMap::new(),
             global_settings: GlobalSettings::default(),
             prefixes: Vec::new(),
+            xxmi: dolphin_domain::XxmiOverview::default(),
             connectivity: ConnectivityStatus::Online,
             running_state: RunningState::Idle,
             running_installs: HashMap::new(),
