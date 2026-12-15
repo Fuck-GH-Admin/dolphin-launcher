@@ -14,8 +14,8 @@ use dolphin_components::text_input::TextInput;
 use dolphin_components::{Button, ButtonSize, ButtonTone, DesignTokens, ThemeExt, ToggleSwitch};
 use dolphin_domain::{
     AfterLaunchAction, AppUpdateOperationState, AppUpdateStatus, GlobalSettings,
-    GlobalSettingsPatch, NativeProtonStatus, ProtonHealth, ProtonOperationState, RunningState,
-    UpdateChannel,
+    GlobalSettingsPatch, NativeProtonStatus, ProtonHealth, ProtonOperationState,
+    ReleaseChangelogEntry, RunningState, UpdateChannel,
 };
 use dolphin_gamepad::{Direction, GamepadCommand};
 use dolphin_launcher_settings::{
@@ -35,6 +35,73 @@ use super::top_bar::{app_update_badge_count, proton_update_badge_count};
 /// Hardcoded SteamGridDB API key preferences URL opened in the default browser via `xdg-open`.
 pub const STEAMGRIDDB_API_PREFS_URL: &str =
     "https://www.steamgriddb.com/profile/preferences/api";
+/// Dolphin Proton GitHub Releases page opened via `xdg-open`.
+pub const PROTON_RELEASES_URL: &str = "https://github.com/budicuy/dolphin-proton/releases";
+/// Dolphin Launcher GitHub Releases page opened via `xdg-open`.
+pub const LAUNCHER_RELEASES_URL: &str = "https://github.com/budicuy/dolphin-launcher/releases";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ChangelogLine {
+    Heading(String),
+    Bullet(String),
+    Text(String),
+}
+
+fn strip_inline_markdown(raw: &str) -> String {
+    raw.replace("**", "").replace('`', "").trim().to_string()
+}
+
+fn parse_changelog_lines(body: &str) -> Vec<ChangelogLine> {
+    let mut out = Vec::new();
+    for raw_line in body.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty()
+            || trimmed.chars().all(|c| c == '-' || c == '=' || c == '*')
+        {
+            continue;
+        }
+        if let Some(rest) = trimmed
+            .strip_prefix("### ")
+            .or_else(|| trimmed.strip_prefix("## "))
+            .or_else(|| trimmed.strip_prefix("# "))
+        {
+            let clean = strip_inline_markdown(rest);
+            if !clean.is_empty() {
+                out.push(ChangelogLine::Heading(clean));
+            }
+        } else if let Some(rest) = trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))
+            .or_else(|| trimmed.strip_prefix("• "))
+        {
+            let clean = strip_inline_markdown(rest);
+            if !clean.is_empty() {
+                out.push(ChangelogLine::Bullet(clean));
+            }
+        } else {
+            let clean = strip_inline_markdown(trimmed);
+            if !clean.is_empty() {
+                out.push(ChangelogLine::Text(clean));
+            }
+        }
+    }
+    out
+}
+
+fn format_release_date(published_at: &str) -> String {
+    let trimmed = published_at.trim();
+    if trimmed.len() >= 10 && trimmed.as_bytes()[4] == b'-' && trimmed.as_bytes()[7] == b'-' {
+        trimmed[..10].to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn open_external_url(url: &str) {
+    if !url.trim().is_empty() {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+}
 
 /// Returns the update badge counter (`0` or `1`) for a left-rail Settings category.
 pub(crate) fn settings_category_badge_count(
@@ -178,6 +245,8 @@ pub struct SettingsPanel {
     scroll_handle: ScrollHandle,
     pending_scroll_to_focus: bool,
     text_edit: TwoStageEditState,
+    expanded_proton_changelog: Option<String>,
+    expanded_launcher_changelog: Option<String>,
 }
 
 impl SettingsPanel {
@@ -276,6 +345,8 @@ impl SettingsPanel {
             scroll_handle: ScrollHandle::new(),
             pending_scroll_to_focus: false,
             text_edit: TwoStageEditState::default(),
+            expanded_proton_changelog: None,
+            expanded_launcher_changelog: None,
         }
     }
 
@@ -2356,7 +2427,288 @@ impl SettingsPanel {
             );
         }
 
+        items.push(self.render_changelog_section(
+            "proton",
+            &native_proton.changelog_history,
+            PROTON_RELEASES_URL,
+            true,
+            t,
+            cx,
+        ));
+
         items
+    }
+
+    fn render_changelog_section(
+        &self,
+        scope: &'static str,
+        entries: &[ReleaseChangelogEntry],
+        repo_releases_url: &'static str,
+        is_proton: bool,
+        t: &DesignTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let active_expanded = if is_proton {
+            self.expanded_proton_changelog.as_deref()
+        } else {
+            self.expanded_launcher_changelog.as_deref()
+        };
+
+        let mut card = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(t.scale.space_sm())
+            .p(t.scale.space_md())
+            .rounded(t.radius.md)
+            .bg(t.colors.bg_surface)
+            .border_1()
+            .border_color(t.colors.border_subtle)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(t.scale.space_sm())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(t.scale.space_xxs())
+                            .child(
+                                div()
+                                    .text_size(t.typography.sm())
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(t.colors.text_primary)
+                                    .child("Release Changelog"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(t.typography.xs())
+                                    .text_color(t.colors.text_muted)
+                                    .child("Last 5 releases from GitHub"),
+                            ),
+                    )
+                    .child(
+                        Button::new("GitHub Releases")
+                            .id(format!("gp_set_changelog_repo_{scope}"))
+                            .tone(ButtonTone::Secondary)
+                            .size(ButtonSize::Sm)
+                            .icon(
+                                svg()
+                                    .path("icons/external-link.svg")
+                                    .size(t.scale.icon_sm())
+                                    .text_color(t.colors.text_primary),
+                            )
+                            .on_click(move |_, _, _| {
+                                open_external_url(repo_releases_url);
+                            }),
+                    ),
+            );
+
+        if entries.is_empty() {
+            card = card.child(
+                div()
+                    .text_size(t.typography.xs())
+                    .text_color(t.colors.text_muted)
+                    .child("No release notes loaded yet. Click Check Update or open GitHub Releases."),
+            );
+            return card.into_any_element();
+        }
+
+        for (idx, entry) in entries.iter().enumerate() {
+            let is_expanded = match active_expanded {
+                None => idx == 0,
+                Some("") => false,
+                Some(ver) => ver == entry.version,
+            };
+            let ver_for_toggle = entry.version.clone();
+            let release_url = if entry.html_url.trim().is_empty() {
+                repo_releases_url.to_string()
+            } else {
+                entry.html_url.clone()
+            };
+            let date_str = format_release_date(&entry.published_at);
+
+            let mut header_left = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(t.scale.space_xs())
+                .child(
+                    div()
+                        .text_size(t.typography.xs())
+                        .text_color(t.colors.text_muted)
+                        .child(if is_expanded { "▾" } else { "▸" }),
+                )
+                .child(
+                    div()
+                        .text_size(t.typography.xs())
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(t.colors.text_primary)
+                        .child(entry.version.clone()),
+                );
+
+            if !date_str.is_empty() {
+                header_left = header_left.child(
+                    div()
+                        .text_size(t.typography.xs())
+                        .text_color(t.colors.text_muted)
+                        .child(format!("· {date_str}")),
+                );
+            }
+
+            if idx == 0 {
+                header_left = header_left.child(
+                    div()
+                        .px(t.scale.space_xs())
+                        .py(t.scale.space_xxs())
+                        .rounded(t.radius.sm)
+                        .bg(t.colors.bg_surface)
+                        .text_size(t.typography.xs())
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(t.colors.accent_primary)
+                        .child("Latest"),
+                );
+            }
+
+            let mut item_box = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .rounded(t.radius.sm)
+                .bg(t.colors.bg_surface_elevated)
+                .border_1()
+                .border_color(if is_expanded {
+                    t.colors.accent_primary
+                } else {
+                    t.colors.border_subtle
+                })
+                .child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "gp_set_changelog_hdr_{scope}_{idx}"
+                        )))
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(t.scale.space_sm())
+                        .px(t.scale.space_sm())
+                        .py(t.scale.space_xs())
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let slot = if is_proton {
+                                &mut this.expanded_proton_changelog
+                            } else {
+                                &mut this.expanded_launcher_changelog
+                            };
+                            if is_expanded {
+                                *slot = Some(String::new());
+                            } else {
+                                *slot = Some(ver_for_toggle.clone());
+                            }
+                            cx.notify();
+                        }))
+                        .child(header_left)
+                        .child(
+                            div()
+                                .id(SharedString::from(format!(
+                                    "gp_set_changelog_link_{scope}_{idx}"
+                                )))
+                                .p(t.scale.space_xxs())
+                                .rounded(t.radius.sm)
+                                .cursor_pointer()
+                                .hover(|s| s.bg(t.colors.bg_surface))
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    open_external_url(&release_url);
+                                })
+                                .child(
+                                    svg()
+                                        .path("icons/external-link.svg")
+                                        .size(t.scale.icon_sm())
+                                        .text_color(t.colors.text_secondary),
+                                ),
+                        ),
+                );
+
+            if is_expanded {
+                let parsed = parse_changelog_lines(&entry.body);
+                let mut body_box = div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(t.scale.space_xxs())
+                    .px(t.scale.space_sm())
+                    .pb(t.scale.space_sm())
+                    .pt(t.scale.space_xxs())
+                    .border_t_1()
+                    .border_color(t.colors.border_subtle);
+
+                if parsed.is_empty() {
+                    body_box = body_box.child(
+                        div()
+                            .text_size(t.typography.xs())
+                            .text_color(t.colors.text_muted)
+                            .child("No release notes provided."),
+                    );
+                } else {
+                    for line in parsed {
+                        match line {
+                            ChangelogLine::Heading(h) => {
+                                body_box = body_box.child(
+                                    div()
+                                        .pt(t.scale.space_xxs())
+                                        .text_size(t.typography.xs())
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(t.colors.text_primary)
+                                        .child(h),
+                                );
+                            }
+                            ChangelogLine::Bullet(b) => {
+                                body_box = body_box.child(
+                                    div()
+                                        .w_full()
+                                        .flex()
+                                        .items_start()
+                                        .gap(t.scale.space_xs())
+                                        .child(
+                                            div()
+                                                .text_size(t.typography.xs())
+                                                .text_color(t.colors.accent_primary)
+                                                .child("•"),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .text_size(t.typography.xs())
+                                                .text_color(t.colors.text_secondary)
+                                                .child(b),
+                                        ),
+                                );
+                            }
+                            ChangelogLine::Text(txt) => {
+                                body_box = body_box.child(
+                                    div()
+                                        .text_size(t.typography.xs())
+                                        .text_color(t.colors.text_secondary)
+                                        .child(txt),
+                                );
+                            }
+                        }
+                    }
+                }
+                item_box = item_box.child(body_box);
+            }
+
+            card = card.child(item_box);
+        }
+
+        card.into_any_element()
     }
 
     fn render_progress_block(label: String, ratio: f32, t: &DesignTokens) -> AnyElement {
@@ -2512,6 +2864,11 @@ impl SettingsPanel {
                             .unwrap_or_else(|| install_id.clone());
                         let pfx_name = pfx.name.clone();
                         let iid = install_id.clone();
+                        let game_size = pfx
+                            .per_game_sizes
+                            .get(install_id)
+                            .copied()
+                            .unwrap_or(0);
 
                         items.push(
                             self.row_container(
@@ -2541,24 +2898,43 @@ impl SettingsPanel {
                                     .child(game_name),
                             )
                             .child(
-                                Button::new("Delete Data")
-                                    .id(format!("gp_set_del_game_{}_{}", pfx.name, install_id))
-                                    .tone(ButtonTone::Danger)
-                                    .size(ButtonSize::Sm)
-                                    .icon(
-                                        svg()
-                                            .path("icons/trash.svg")
-                                            .size(t.scale.icon_sm())
-                                            .text_color(t.colors.text_on_accent),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(t.scale.space_sm())
+                                    .child(
+                                        div()
+                                            .px(t.scale.space_xs())
+                                            .py(t.scale.space_xxs())
+                                            .rounded(t.radius.sm)
+                                            .bg(t.colors.bg_surface_elevated)
+                                            .text_size(t.typography.xs())
+                                            .text_color(t.colors.text_secondary)
+                                            .child(format_bytes_compact(game_size)),
                                     )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.state.request_delete_game_in_prefix(
-                                            pfx_name.clone(),
-                                            iid.clone(),
-                                        );
-                                        this.confirm_choice_confirm = false;
-                                        cx.notify();
-                                    })),
+                                    .child(
+                                        Button::new("Delete Data")
+                                            .id(format!(
+                                                "gp_set_del_game_{}_{}",
+                                                pfx.name, install_id
+                                            ))
+                                            .tone(ButtonTone::Danger)
+                                            .size(ButtonSize::Sm)
+                                            .icon(
+                                                svg()
+                                                    .path("icons/trash.svg")
+                                                    .size(t.scale.icon_sm())
+                                                    .text_color(t.colors.text_on_accent),
+                                            )
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.state.request_delete_game_in_prefix(
+                                                    pfx_name.clone(),
+                                                    iid.clone(),
+                                                );
+                                                this.confirm_choice_confirm = false;
+                                                cx.notify();
+                                            })),
+                                    ),
                             )
                             .into_any_element(),
                         );
@@ -2783,24 +3159,6 @@ impl SettingsPanel {
             );
         }
 
-        if app_update.update_available
-            && let Some(ref notes) = app_update.release_notes
-            && !notes.trim().is_empty()
-        {
-            let preview: String = notes.trim().chars().take(180).collect();
-            let preview = if notes.trim().chars().count() > 180 {
-                format!("{preview}...")
-            } else {
-                preview
-            };
-            status_card = status_card.child(
-                div()
-                    .text_size(t.typography.xs())
-                    .text_color(t.colors.text_muted)
-                    .child(preview),
-            );
-        }
-
         if !app_update.managed_install {
             let reason = app_update
                 .unmanaged_reason
@@ -3010,6 +3368,14 @@ impl SettingsPanel {
                     })),
             )
             .into_any_element(),
+            self.render_changelog_section(
+                "launcher",
+                &app_update.changelog_history,
+                LAUNCHER_RELEASES_URL,
+                false,
+                t,
+                cx,
+            ),
         ]
     }
 
@@ -4502,5 +4868,21 @@ mod tests {
             })
             .detach();
         });
+    }
+
+    #[test]
+    fn parse_changelog_lines_formats_headings_bullets_and_strips_markdown_noise() {
+        let body = "### Added\n- **Aniimo (Global)** support with `7z` extraction\n---\n* Fixed `G:` drive mapping\nPlain note line\n";
+        let lines = parse_changelog_lines(body);
+        assert_eq!(
+            lines,
+            vec![
+                ChangelogLine::Heading("Added".to_string()),
+                ChangelogLine::Bullet("Aniimo (Global) support with 7z extraction".to_string()),
+                ChangelogLine::Bullet("Fixed G: drive mapping".to_string()),
+                ChangelogLine::Text("Plain note line".to_string()),
+            ]
+        );
+        assert_eq!(format_release_date("2026-12-14T08:53:39Z"), "2026-12-14");
     }
 }
