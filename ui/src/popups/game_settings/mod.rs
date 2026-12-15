@@ -154,6 +154,7 @@ pub struct GameSettingsModal {
     pub(crate) gamepad_focus: Option<SettingsFocusTarget>,
     pub(crate) pending_scroll_to_focus: bool,
     pub(crate) focus_bounds: FocusBoundsMap<SettingsFocusTarget>,
+    pub(crate) last_bounds_tab: Option<GameSettingTab>,
     pub(crate) embedded_mode: bool,
 
     // Inputs & toggles allocated once in `new()`
@@ -435,6 +436,7 @@ impl GameSettingsModal {
             gamepad_focus: None,
             pending_scroll_to_focus: false,
             focus_bounds,
+            last_bounds_tab: None,
             embedded_mode: false,
 
             executable_path_input,
@@ -742,7 +744,10 @@ impl Render for GameSettingsModal {
         {
             self.ensure_focused_visible(target, cx);
         }
-        self.focus_bounds.borrow_mut().clear();
+        if self.last_bounds_tab != Some(self.ctrl.active_tab) {
+            self.focus_bounds.borrow_mut().clear();
+            self.last_bounds_tab = Some(self.ctrl.active_tab);
+        }
         let t = *cx.tokens();
 
         let active_tab = self.ctrl.active_tab;
