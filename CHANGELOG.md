@@ -6,6 +6,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-15
+
+### Added
+- **Unified Desktop & Gamepad Navigation:** Replaced separate Classic Desktop navigation with the unified gamepad/keyboard navigation system across both interface modes.
+- **2-Axis Classic Home Navigation:** Use `↑`/`↓` to switch games in the sidebar and `←`/`→` to navigate between **Settings**, **Check Update**, and **Play** actions.
+- **Toggleable Navigation Guide Bar:** Added a bottom keyboard/gamepad prompt bar visible in both Classic Desktop and Gamepad Mode, toggleable under **Settings → General & UI**.
+- **Settings → About & Support:** Added an **About & Support** tab displaying the horizontal Dolphin Launcher logo, author, GitHub repository, website, Dolphin Proton links, and direct **Bug Report** & **Game Request** GitHub issue buttons.
+- **Top-Bar Website Icon:** Added a quick website link icon (`https://dolphinlauncher.vercel.app/`) to the top bar.
+- **Automatic Session Log & Cache Cleanup:** Automatically trims `game-session-*.log` to the last 64 KiB on game exit and launcher startup, removes orphan/legacy logs older than 7 days, and prunes stale `media/_previews/` files (> 7 days or > 30 files).
+
+### Changed
+- **Redesigned First-Run Setup Screen:** Added a 3D game-wall background, Hero brand header, cleaner obsidian setup card with inline subtitle, and removed the redundant Dolphin Proton row.
+- **Auto-Save Game Settings:** Removed manual **Save Settings** buttons in **Launch** and **Appearance** tabs so changes apply immediately.
+- **Wuthering Waves Quality Priority:** Moved **Graphics Quality** to the top of the **Launch** tab for Wuthering Waves.
+- **Executable Path Moved to Manage Tab:** Moved **Game Executable Path (.exe)** into the **Manage** tab and polished the **Launch** options card with `-dx11 -windowed -noborder` placeholder hints.
+- **2-Column Appearance Artwork Cards:** Arranged Icon & Background pickers into a cleaner 2-column card layout.
+- **Unified Full-Page Scroll in Gamepad Detail View:** Scrolling down now scrolls the entire game detail header and settings panel together for more viewing room.
+
+### Fixed
+- **Inline Prefix Delete Confirmation:** Moved the per-game prefix delete confirmation directly beneath the selected game card instead of at the bottom of the page.
+- **Desktop, Library & Settings Focus Rings:** Fixed missing keyboard focus rings across Classic Desktop, Library, and Settings views, plus Escape handling when editing Library search.
+- **Game Settings Modal Navigation:** Fixed double-focus on the **Launch** tab and broken arrow-key navigation inside **Game Settings**.
+- **Manage Tab Executable & Browse Focus:** Preserved `PathInput` focus targets so **Game Executable Path** and **Browse** are no longer skipped when navigating downward.
+- **Uninstall Tab Navigation:** Wrapped full **Uninstall** toggle cards with focus rings so keyboard/gamepad navigation starts from the top toggle instead of jumping to **Confirm Uninstall**.
+- **Modal Auto-Scroll & Guide Bar Clearance:** Enabled automatic scrolling to follow focused elements inside **Game Settings** and positioned popup modals above the Navigation Guide Bar.
+
 ## [0.11.0] - 2026-12-15
 
 ### Added
@@ -272,7 +298,8 @@ First public beta release of Dolphin Launcher, a native Linux desktop and gamepa
 - Vulkan-capable GPU
 - Wayland or X11 desktop session
 
-[Unreleased]: https://github.com/budicuy/dolphin-launcher/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/budicuy/dolphin-launcher/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/budicuy/dolphin-launcher/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/budicuy/dolphin-launcher/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/budicuy/dolphin-launcher/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/budicuy/dolphin-launcher/compare/v0.8.0...v0.9.0
