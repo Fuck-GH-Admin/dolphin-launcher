@@ -1,6 +1,8 @@
 LIBRARY kernel32.dll
 EXPORTS
     CloseHandle
+    CreateProcessW
+    CreateThread
     CreateToolhelp32Snapshot
     ExitProcess
     FlushFileBuffers
@@ -12,6 +14,8 @@ EXPORTS
     LoadLibraryW
     Process32FirstW
     Process32NextW
+    SetCurrentDirectoryW
     Sleep
+    WaitForSingleObject
     WriteFile
     lstrlenW

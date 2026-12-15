@@ -262,9 +262,6 @@ impl LinuxBackend {
             };
 
             // 2. Spawn deferred post-render background synchronization tasks (cache-aware)
-            let dirs_for_xxmi_cleanup = inner.config.dirs.clone();
-            let running_ids_for_xxmi: std::collections::HashSet<String> =
-                snapshot.running_installs.keys().cloned().collect();
             let cache_dir_for_cleanup = inner.config.dirs.cache_dir.clone();
             let active_ids_for_cleanup: std::collections::HashSet<String> = snapshot
                 .installs
@@ -272,10 +269,6 @@ impl LinuxBackend {
                 .map(|card| card.id.clone())
                 .collect();
             inner.handle.spawn_blocking(move || {
-                crate::ops::xxmi_ops::cleanup_all_stale_xxmi_proxy_links(
-                    &dirs_for_xxmi_cleanup,
-                    &running_ids_for_xxmi,
-                );
                 crate::ops::cache_cleanup::prune_cache_housekeeping(
                     &cache_dir_for_cleanup,
                     &active_ids_for_cleanup,

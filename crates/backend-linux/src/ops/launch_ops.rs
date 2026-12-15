@@ -134,8 +134,6 @@ impl LinuxBackend {
                 };
 
                 if had_session {
-                    inner.terminate_xxmi_bridge_for_install(&install_id);
-                    crate::ops::xxmi_ops::cleanup_xxmi_proxy_links(&inner.config.dirs, &install_id);
                     inner.set_install_running_state(&install_id, RunningState::Idle);
                     inner.emit(BackendEvent::info_toast("Game session ended"));
                     return Ok(());
@@ -278,11 +276,6 @@ impl LinuxBackend {
             impl Drop for LaunchStateResetGuard {
                 fn drop(&mut self) {
                     if self.armed {
-                        self.inner.terminate_xxmi_bridge_for_install(&self.install_id);
-                        crate::ops::xxmi_ops::cleanup_xxmi_proxy_links(
-                            &self.inner.config.dirs,
-                            &self.install_id,
-                        );
                         self.inner
                             .set_install_running_state(&self.install_id, RunningState::Idle);
                     }
@@ -378,18 +371,7 @@ impl LinuxBackend {
                 env_map.insert(k, v);
             }
             if active_xxmi_pkg.is_some() {
-                let xxmi_override = "d3d11=n,b;d3dcompiler_47=n,b";
-                match env_map.get_mut("WINEDLLOVERRIDES") {
-                    Some(existing) if !existing.trim().is_empty() => {
-                        if !existing.to_ascii_lowercase().contains("d3dcompiler_47") {
-                            existing.push(';');
-                            existing.push_str(xxmi_override);
-                        }
-                    }
-                    _ => {
-                        env_map.insert("WINEDLLOVERRIDES".to_string(), xxmi_override.to_string());
-                    }
-                }
+                apply_xxmi_proton_game_rule_env(&inst.game_id, &mut env_map);
             }
             let env_pairs: Vec<(String, String)> = env_map.into_iter().collect();
 
@@ -550,19 +532,19 @@ impl LinuxBackend {
                 BackendError::Runtime(format!("Overlay prefix preparation task failed: {e}"))
             })??;
 
-            if let Some(xxmi_pkg) = active_xxmi_pkg {
-                let game_exe_dir = Path::new(&inst.executable_path)
-                    .parent()
-                    .unwrap_or_else(|| Path::new(&inst.install_path));
-                crate::ops::xxmi_ops::mount_xxmi_proxy_links(
+            let (executable, args) = if let Some(xxmi_pkg) = active_xxmi_pkg {
+                let target_exe = resolve_xxmi_target_exe(Path::new(&inst.executable_path), xxmi_pkg);
+                prepare_xxmi_wrapper_launch(
                     &inner.config.dirs,
-                    &inst.id,
-                    game_exe_dir,
                     xxmi_pkg,
-                )?;
+                    &target_exe,
+                    &executable,
+                    &working_dir,
+                    &args,
+                )?
             } else {
-                crate::ops::xxmi_ops::cleanup_xxmi_proxy_links(&inner.config.dirs, &inst.id);
-            }
+                (executable, args)
+            };
 
             let plan = LaunchPlan {
                 executable,
@@ -644,11 +626,6 @@ impl LinuxBackend {
                             {
                                 return;
                             }
-                            inner_for_events.terminate_xxmi_bridge_for_install(&exited_install_id);
-                            crate::ops::xxmi_ops::cleanup_xxmi_proxy_links(
-                                &inner_for_events.config.dirs,
-                                &exited_install_id,
-                            );
                             spawn_refresh_install_size_task(
                                 Arc::clone(&inner_for_events),
                                 exited_install_id.clone(),
@@ -758,23 +735,6 @@ impl LinuxBackend {
     }
 }
 
-/// Policy controlling whether the XXMI bridge process is tracked for cleanup or detached.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum XxmiBridgeTrackingPolicy {
-    Detach,
-    TrackAndCleanup,
-}
-
-pub(crate) fn xxmi_bridge_tracking_policy(
-    after_launch: dolphin_domain::AfterLaunchAction,
-) -> XxmiBridgeTrackingPolicy {
-    if after_launch.exits_launcher() {
-        XxmiBridgeTrackingPolicy::Detach
-    } else {
-        XxmiBridgeTrackingPolicy::TrackAndCleanup
-    }
-}
-
 /// Resolves effective game launch args with `GraphicsApi` selection, deduplicating conflicting
 /// manual DX flags, and enforcing DX11 when XXMI is active on `wuwa` or `endfield`.
 /// Returns `(args, forced_dx11_for_xxmi)`.
@@ -797,25 +757,79 @@ pub(crate) fn resolve_effective_launch_args(
     (resolved, forced_notice)
 }
 
-/// Synchronously sends `SIGKILL` to an entire Unix process group (`-pgid`) so both
-/// `dolphin-proton` and its child `wine`/`dolphin-xxmi-bridge.exe` terminate without
-/// invoking `wineserver -k` (preserving sibling games in a shared prefix).
-pub(crate) fn kill_process_group_sigkill(pgid: u32) {
-    #[cfg(unix)]
-    if let Ok(pid) = i32::try_from(pgid)
-        && pid > 1
-    {
-        // SAFETY: Sending SIGKILL to a validated process group (-pid) created via process_group(0).
-        unsafe {
-            let _ = libc::kill(-pid, libc::SIGKILL);
+/// Forwards Dolphin-Proton's built-in per-game `GameRule` environment variables and Steam Shim
+/// policy when `XXMI Launcher.exe` wraps the game executable (preventing Dolphin-Proton's
+/// filename-based rule matcher from seeing the original game `.exe`). Explicit user overrides
+/// already present in `env_map` are preserved.
+pub(crate) fn apply_xxmi_proton_game_rule_env(
+    game_id: &str,
+    env_map: &mut BTreeMap<String, String>,
+) {
+    let set_if_absent = |map: &mut BTreeMap<String, String>, k: &str, v: &str| {
+        map.entry(k.to_string()).or_insert_with(|| v.to_string());
+    };
+    let append_dll_override = |map: &mut BTreeMap<String, String>, entry: &str| {
+        let dll_key = entry.split('=').next().unwrap_or(entry).to_ascii_lowercase();
+        match map.get_mut("WINEDLLOVERRIDES") {
+            Some(existing) if !existing.trim().is_empty() => {
+                if !existing.to_ascii_lowercase().contains(&dll_key) {
+                    existing.push(';');
+                    existing.push_str(entry);
+                }
+            }
+            _ => {
+                map.insert("WINEDLLOVERRIDES".to_string(), entry.to_string());
+            }
         }
+    };
+    let set_steam_shim = |map: &mut BTreeMap<String, String>, force: bool| {
+        if map.contains_key("DOLPHIN_PROTON_FORCE_STEAM_SHIM")
+            || map.contains_key("DOLPHIN_PROTON_NO_STEAM_SHIM")
+        {
+            return;
+        }
+        if force {
+            map.insert("DOLPHIN_PROTON_FORCE_STEAM_SHIM".to_string(), "1".to_string());
+        } else {
+            map.insert("DOLPHIN_PROTON_NO_STEAM_SHIM".to_string(), "1".to_string());
+        }
+    };
+
+    match game_id.to_ascii_lowercase().as_str() {
+        "zzz" => {
+            set_steam_shim(env_map, true);
+            set_if_absent(env_map, "WINE_DISABLE_VULKAN_OPWR", "1");
+        }
+        "hsr" => {
+            set_steam_shim(env_map, true);
+            set_if_absent(env_map, "STUB_WINTRUST", "1");
+            append_dll_override(env_map, "jsproxy=n,b");
+        }
+        "genshin" => {
+            set_steam_shim(env_map, true);
+            set_if_absent(env_map, "WINE_ENABLE_TIMEOUT_FIX", "1");
+            set_if_absent(env_map, "WINE_DISABLE_VULKAN_OPWR", "1");
+        }
+        "hi3" => {
+            set_steam_shim(env_map, true);
+        }
+        "wuwa" => {
+            set_steam_shim(env_map, false);
+            set_if_absent(env_map, "SteamGameId", "3513350");
+            set_if_absent(env_map, "SteamAppId", "3513350");
+            set_if_absent(env_map, "STEAM_COMPAT_APP_ID", "3513350");
+            append_dll_override(env_map, "KRSDKExternal.exe=d");
+        }
+        "endfield" => {
+            set_steam_shim(env_map, false);
+        }
+        _ => {}
     }
 }
 
-/// Derives `--target <exe>` for `dolphin-xxmi-bridge.exe` from the installed executable's filename
+/// Derives `--target <exe>` for `XXMI Launcher.exe` from the installed executable's filename
 /// (handling e.g. CN `YuanShen.exe`), mapping known outer launcher stubs (`Wuthering Waves.exe`)
 /// to the real DX11 game binary, and falling back to `pkg.default_target_exe()`.
-#[allow(dead_code)]
 pub(crate) fn resolve_xxmi_target_exe(
     executable_path: &Path,
     pkg: dolphin_domain::XxmiPackageId,
@@ -838,184 +852,69 @@ pub(crate) fn resolve_xxmi_target_exe(
         .unwrap_or_default()
 }
 
-#[allow(dead_code)]
-async fn spawn_xxmi_prelaunch_hook(
-    inner: &Arc<LinuxBackendInner>,
-    install_id: &str,
+/// Materializes `XXMI Launcher.exe` and constructs the Single-Session GUI Wrapper launch command
+/// (`(wrapper_exe, wrapper_args)`). Keeps all game directories 100% untouched.
+pub(crate) fn prepare_xxmi_wrapper_launch(
+    dirs: &dolphin_storage::LinuxDirs,
     pkg: dolphin_domain::XxmiPackageId,
     target_exe: &str,
-    proton_path: &Path,
-    overlay_wineprefix: &Path,
-    after_launch: dolphin_domain::AfterLaunchAction,
-) -> Result<(), BackendError> {
-    use tokio::io::{AsyncBufReadExt, BufReader};
+    launch_executable: &Path,
+    game_working_dir: &Path,
+    game_args: &[String],
+) -> Result<(PathBuf, Vec<String>), BackendError> {
+    let bin_dir = crate::ops::xxmi_ops::xxmi_bin_dir(dirs);
+    let (wrapper_exe, _) = dolphin_xxmi_bridge::materialize_bridge_exe(&bin_dir)?;
+    let libs_dir = crate::ops::xxmi_ops::xxmi_libs_dir(dirs);
+    let pkg_dir = crate::ops::xxmi_ops::xxmi_package_dir(dirs, pkg);
 
-    let bin_dir = crate::ops::xxmi_ops::xxmi_bin_dir(&inner.config.dirs);
-    let (bridge_exe, _) = dolphin_xxmi_bridge::materialize_bridge_exe(&bin_dir)?;
-    let libs_dir = crate::ops::xxmi_ops::xxmi_libs_dir(&inner.config.dirs);
-    let pkg_dir = crate::ops::xxmi_ops::xxmi_package_dir(&inner.config.dirs, pkg);
     let loader_dll = libs_dir.join("3dmloader.dll");
-    let pkg_3dmigoto_dll = pkg_dir.join("3dmigoto.dll");
-    if !pkg_3dmigoto_dll.is_file() {
+    let injection_mode = match pkg {
+        dolphin_domain::XxmiPackageId::Efmi => dolphin_xxmi_bridge::XxmiInjectionMode::RemoteInject,
+        _ => dolphin_xxmi_bridge::XxmiInjectionMode::CbtHook,
+    };
+
+    let dll_name = match injection_mode {
+        dolphin_xxmi_bridge::XxmiInjectionMode::CbtHook => "d3d11.dll",
+        dolphin_xxmi_bridge::XxmiInjectionMode::RemoteInject => "3dmigoto.dll",
+    };
+    let pkg_dll = pkg_dir.join(dll_name);
+    if !pkg_dll.is_file() {
         crate::ops::xxmi_ops::sync_libs_dlls_into_package(&libs_dir, &pkg_dir)?;
     }
 
-    let wine_loader_dll = unix_path_to_wine_z_drive(&loader_dll)?;
-    let wine_d3d11_dll = unix_path_to_wine_z_drive(&pkg_3dmigoto_dll)?;
-    let bridge_args = dolphin_xxmi_bridge::build_bridge_args(&dolphin_xxmi_bridge::XxmiBridgeParams {
-        wine_loader_dll,
-        wine_d3d11_dll,
-        target_exe: target_exe.to_string(),
-        timeout_secs: 60,
-    })?;
-
-    let proton_bin = proton_path.join("proton");
-    let pfx_dir = overlay_wineprefix.join("pfx");
-    let mut cmd = tokio::process::Command::new(&proton_bin);
-    cmd.arg("runinprefix")
-        .arg(&bridge_exe)
-        .args(&bridge_args)
-        .env("STEAM_COMPAT_DATA_PATH", overlay_wineprefix)
-        .env("WINEPREFIX", &pfx_dir)
-        .env("STEAM_COMPAT_CLIENT_INSTALL_PATH", proton_path)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
-    #[cfg(unix)]
-    cmd.process_group(0);
-
-    let mut child = cmd.spawn().map_err(|err| {
-        BackendError::Runtime(format!(
-            "Failed to spawn XXMI bridge via {}: {err}",
-            proton_bin.display()
+    let abs_launch_exe = std::path::absolute(launch_executable).map_err(|e| {
+        BackendError::Io(format!(
+            "Failed resolving absolute path for {}: {e}",
+            launch_executable.display()
         ))
     })?;
-    let pgid = child.id();
-
-    let stdout = child.stdout.take().ok_or_else(|| {
-        if let Some(id) = pgid {
-            kill_process_group_sigkill(id);
-        }
-        let _ = child.start_kill();
-        BackendError::Runtime("XXMI bridge did not expose stdout pipe".into())
+    let abs_game_dir = std::path::absolute(game_working_dir).map_err(|e| {
+        BackendError::Io(format!(
+            "Failed resolving absolute path for {}: {e}",
+            game_working_dir.display()
+        ))
     })?;
 
-    let mut reader = BufReader::new(stdout);
-    let mut line = String::new();
-    let ready_res = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        loop {
-            line.clear();
-            let n = reader.read_line(&mut line).await.map_err(|e| {
-                BackendError::Runtime(format!("Failed reading XXMI bridge output: {e}"))
-            })?;
-            if n == 0 {
-                return Err(BackendError::Runtime(
-                    "XXMI bridge exited before arming 3dmloader.dll hook".into(),
-                ));
-            }
-            let trimmed = line.trim();
-            if trimmed.contains(dolphin_xxmi_bridge::HOOK_READY_SIGNAL) {
-                return Ok(());
-            }
-            if trimmed.starts_with("XXMI_ERR:") {
-                return Err(BackendError::Runtime(format!(
-                    "XXMI bridge failed to arm hook: {trimmed}"
-                )));
-            }
-        }
-    })
-    .await;
+    let wrapper_args =
+        dolphin_xxmi_bridge::build_wrapper_args(&dolphin_xxmi_bridge::XxmiWrapperParams {
+            wine_pkg_dir: unix_path_to_wine_z_drive(&dolphin_storage::normalize_path(&pkg_dir))?,
+            wine_loader_dll: unix_path_to_wine_z_drive(&dolphin_storage::normalize_path(
+                &loader_dll,
+            ))?,
+            wine_d3d11_dll: unix_path_to_wine_z_drive(&dolphin_storage::normalize_path(&pkg_dll))?,
+            target_exe: target_exe.to_string(),
+            wine_game_exe: unix_path_to_wine_z_drive(&dolphin_storage::normalize_path(
+                &abs_launch_exe,
+            ))?,
+            wine_game_dir: unix_path_to_wine_z_drive(&dolphin_storage::normalize_path(
+                &abs_game_dir,
+            ))?,
+            game_args: game_args.to_vec(),
+            injection_mode,
+            timeout_secs: 60,
+        })?;
 
-    match ready_res {
-        Ok(Ok(())) => {}
-        Ok(Err(err)) => {
-            if let Some(id) = pgid {
-                kill_process_group_sigkill(id);
-            }
-            let _ = child.start_kill();
-            let _ = child.wait().await;
-            return Err(err);
-        }
-        Err(_) => {
-            if let Some(id) = pgid {
-                kill_process_group_sigkill(id);
-            }
-            let _ = child.start_kill();
-            let _ = child.wait().await;
-            return Err(BackendError::Runtime(
-                "Timed out waiting for XXMI 3dmloader.dll hook readiness (10s)".into(),
-            ));
-        }
-    }
-
-    let bridge_log_path = inner.config.dirs.cache_dir.join("xxmi-bridge.log");
-    let _ = std::fs::write(&bridge_log_path, format!("target={target_exe}\n"));
-
-    match xxmi_bridge_tracking_policy(after_launch) {
-        XxmiBridgeTrackingPolicy::Detach => {
-            // Drain stdout to xxmi-bridge.log and let the bridge survive launcher exit.
-            tokio::spawn(async move {
-                use std::io::Write;
-                let mut sink = String::new();
-                while let Ok(n) = reader.read_line(&mut sink).await {
-                    if n == 0 {
-                        break;
-                    }
-                    if let Ok(mut f) = std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&bridge_log_path)
-                    {
-                        let _ = f.write_all(sink.as_bytes());
-                    }
-                    sink.clear();
-                }
-                let _ = child.wait().await;
-            });
-        }
-        XxmiBridgeTrackingPolicy::TrackAndCleanup => {
-            let (cancel_tx, mut cancel_rx) = tokio::sync::oneshot::channel::<()>();
-            inner
-                .active_xxmi_bridges
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .insert(install_id.to_string(), (pgid, cancel_tx));
-            tokio::spawn(async move {
-                use std::io::Write;
-                let drain = async {
-                    let mut sink = String::new();
-                    while let Ok(n) = reader.read_line(&mut sink).await {
-                        if n == 0 {
-                            break;
-                        }
-                        if let Ok(mut f) = std::fs::OpenOptions::new()
-                            .create(true)
-                            .append(true)
-                            .open(&bridge_log_path)
-                        {
-                            let _ = f.write_all(sink.as_bytes());
-                        }
-                        sink.clear();
-                    }
-                };
-                tokio::select! {
-                    _ = async {
-                        drain.await;
-                        let _ = child.wait().await;
-                    } => {}
-                    _ = &mut cancel_rx => {
-                        if let Some(id) = pgid {
-                            kill_process_group_sigkill(id);
-                        }
-                        let _ = child.start_kill();
-                        let _ = child.wait().await;
-                    }
-                }
-            });
-        }
-    }
-
-    Ok(())
+    Ok((wrapper_exe, wrapper_args))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1948,36 +1847,80 @@ mod tests {
     }
 
     #[test]
-    fn terminate_xxmi_bridge_kills_entire_process_group_synchronously() {
-        use std::os::unix::process::CommandExt;
+    fn apply_xxmi_proton_game_rule_env_forwards_rules_and_respects_user_overrides() {
+        let mut zzz = std::collections::BTreeMap::new();
+        super::apply_xxmi_proton_game_rule_env("zzz", &mut zzz);
+        assert_eq!(zzz.get("DOLPHIN_PROTON_FORCE_STEAM_SHIM").map(String::as_str), Some("1"));
+        assert_eq!(zzz.get("WINE_DISABLE_VULKAN_OPWR").map(String::as_str), Some("1"));
 
-        let mut cmd = std::process::Command::new("sh");
-        cmd.args(["-c", "sleep 30 & wait"])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .process_group(0);
-        let mut child = cmd.spawn().expect("spawn process group");
-        let pgid = child.id();
+        let mut hsr = std::collections::BTreeMap::new();
+        hsr.insert("WINEDLLOVERRIDES".into(), "foo=n".into());
+        super::apply_xxmi_proton_game_rule_env("hsr", &mut hsr);
+        assert_eq!(hsr.get("STUB_WINTRUST").map(String::as_str), Some("1"));
+        assert_eq!(hsr.get("WINEDLLOVERRIDES").map(String::as_str), Some("foo=n;jsproxy=n,b"));
+        assert_eq!(hsr.get("DOLPHIN_PROTON_FORCE_STEAM_SHIM").map(String::as_str), Some("1"));
 
-        super::kill_process_group_sigkill(pgid);
-        let status = child.wait().expect("reap killed child");
-        assert!(!status.success(), "process group must be terminated by SIGKILL");
+        let mut wuwa = std::collections::BTreeMap::new();
+        super::apply_xxmi_proton_game_rule_env("wuwa", &mut wuwa);
+        assert_eq!(wuwa.get("DOLPHIN_PROTON_NO_STEAM_SHIM").map(String::as_str), Some("1"));
+        assert_eq!(wuwa.get("SteamGameId").map(String::as_str), Some("3513350"));
+        assert_eq!(wuwa.get("WINEDLLOVERRIDES").map(String::as_str), Some("KRSDKExternal.exe=d"));
+
+        let mut endfield = std::collections::BTreeMap::new();
+        super::apply_xxmi_proton_game_rule_env("endfield", &mut endfield);
+        assert_eq!(endfield.get("DOLPHIN_PROTON_NO_STEAM_SHIM").map(String::as_str), Some("1"));
+
+        // Explicit user override must not be clobbered
+        let mut custom_zzz = std::collections::BTreeMap::new();
+        custom_zzz.insert("WINE_DISABLE_VULKAN_OPWR".into(), "0".into());
+        custom_zzz.insert("DOLPHIN_PROTON_NO_STEAM_SHIM".into(), "1".into());
+        super::apply_xxmi_proton_game_rule_env("zzz", &mut custom_zzz);
+        assert_eq!(custom_zzz.get("WINE_DISABLE_VULKAN_OPWR").map(String::as_str), Some("0"));
+        assert!(!custom_zzz.contains_key("DOLPHIN_PROTON_FORCE_STEAM_SHIM"));
     }
 
     #[test]
-    fn xxmi_bridge_lifecycle_detaches_on_exit_launcher_and_tracks_otherwise() {
-        assert_eq!(
-            super::xxmi_bridge_tracking_policy(dolphin_domain::AfterLaunchAction::ExitLauncher),
-            super::XxmiBridgeTrackingPolicy::Detach
-        );
-        assert_eq!(
-            super::xxmi_bridge_tracking_policy(dolphin_domain::AfterLaunchAction::SystemTray),
-            super::XxmiBridgeTrackingPolicy::TrackAndCleanup
-        );
-        assert_eq!(
-            super::xxmi_bridge_tracking_policy(dolphin_domain::AfterLaunchAction::KeepOpen),
-            super::XxmiBridgeTrackingPolicy::TrackAndCleanup
-        );
+    fn prepare_xxmi_wrapper_launch_selects_cbt_for_zzz_and_remote_inject_for_endfield() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = dolphin_storage::LinuxDirs {
+            config_dir: tmp.path().join("config"),
+            data_dir: tmp.path().join("data"),
+            cache_dir: tmp.path().join("cache"),
+        };
+        let libs_dir = crate::ops::xxmi_ops::xxmi_libs_dir(&dirs);
+        std::fs::create_dir_all(&libs_dir).unwrap();
+        std::fs::write(libs_dir.join("3dmloader.dll"), b"loader").unwrap();
+        std::fs::write(libs_dir.join("d3d11.dll"), b"d3d11").unwrap();
+        std::fs::write(libs_dir.join("d3dcompiler_47.dll"), b"d3dc").unwrap();
+
+        let zzmi_dir = crate::ops::xxmi_ops::xxmi_package_dir(&dirs, dolphin_domain::XxmiPackageId::Zzmi);
+        std::fs::create_dir_all(&zzmi_dir).unwrap();
+        let (exe, args) = super::prepare_xxmi_wrapper_launch(
+            &dirs,
+            dolphin_domain::XxmiPackageId::Zzmi,
+            "ZenlessZoneZero.exe",
+            Path::new("/games/zzz/ZenlessZoneZero.exe"),
+            Path::new("/games/zzz"),
+            &[],
+        )
+        .expect("prepare zzz wrapper");
+        assert_eq!(exe.file_name().and_then(|s| s.to_str()), Some("XXMI Launcher.exe"));
+        assert!(!args.iter().any(|a| a == "--use-inject"));
+        assert!(args.iter().any(|a| a.ends_with(r"\zzmi\d3d11.dll")));
+
+        let efmi_dir = crate::ops::xxmi_ops::xxmi_package_dir(&dirs, dolphin_domain::XxmiPackageId::Efmi);
+        std::fs::create_dir_all(&efmi_dir).unwrap();
+        let (_, ef_args) = super::prepare_xxmi_wrapper_launch(
+            &dirs,
+            dolphin_domain::XxmiPackageId::Efmi,
+            "Endfield.exe",
+            Path::new("/runtime/dolphin-endfield-bridge.exe"),
+            Path::new("/games/endfield"),
+            &["--parent".into(), r"Z:\Games.exe".into(), "--".into(), "-force-d3d11".into()],
+        )
+        .expect("prepare endfield wrapper");
+        assert!(ef_args.iter().any(|a| a == "--use-inject"));
+        assert!(ef_args.iter().any(|a| a.ends_with(r"\efmi\3dmigoto.dll")));
+        assert!(efmi_dir.join("3dmigoto.dll").is_file());
     }
 }

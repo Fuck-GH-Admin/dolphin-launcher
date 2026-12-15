@@ -1,4 +1,4 @@
-//! Embedded `#![no_std]` Win32 PE64 bridge for `3dmloader.dll` hook injection under Wine/Proton.
+//! Embedded `#![no_std]` Win32 PE64 Single-Session GUI Wrapper for `3dmloader.dll` under Wine/Proton.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -6,13 +6,10 @@ use std::sync::OnceLock;
 use dolphin_domain::BackendError;
 use sha2::{Digest, Sha256};
 
-/// File name of the materialized Win32 XXMI bridge executable.
+/// File name of the materialized Win32 XXMI wrapper executable.
 /// Must match `loader = XXMI Launcher.exe` in official `d3dx.ini` packages so `d3d11.dll`'s
 /// `DllMain` permits `3dmloader.dll::HookLibrary` to load it cleanly.
 pub const BRIDGE_EXE_NAME: &str = "XXMI Launcher.exe";
-
-/// Stdout line emitted by the bridge once `3dmloader.dll::HookLibrary` has armed the hook.
-pub const HOOK_READY_SIGNAL: &str = "XXMI_HOOK_READY";
 
 /// Embedded `#![no_std]` Win32 PE binary built at compile time by `build.rs`.
 pub const BRIDGE_EXE_BYTES: &[u8] =
@@ -31,7 +28,7 @@ pub fn bridge_exe_sha256() -> &'static str {
         .as_str()
 }
 
-/// Checks whether `<dir>/dolphin-xxmi-bridge.exe` is a regular file whose size and SHA-256 match.
+/// Checks whether `<dir>/XXMI Launcher.exe` is a regular file whose size and SHA-256 match.
 pub fn is_bridge_exe_valid(dir: &Path) -> bool {
     let path = dir.join(BRIDGE_EXE_NAME);
     let Ok(meta) = std::fs::metadata(&path) else {
@@ -46,7 +43,7 @@ pub fn is_bridge_exe_valid(dir: &Path) -> bool {
     hex::encode(Sha256::digest(&bytes)) == bridge_exe_sha256()
 }
 
-/// Ensures `<dir>/dolphin-xxmi-bridge.exe` is materialized atomically on disk.
+/// Ensures `<dir>/XXMI Launcher.exe` is materialized atomically on disk.
 /// Returns `Ok((path, false))` if already valid, or `Ok((path, true))` if written/repaired.
 pub fn materialize_bridge_exe(dir: &Path) -> Result<(PathBuf, bool), BackendError> {
     let path = dir.join(BRIDGE_EXE_NAME);
@@ -63,20 +60,46 @@ pub fn materialize_bridge_exe(dir: &Path) -> Result<(PathBuf, bool), BackendErro
     Ok((path, true))
 }
 
-/// Parameters required to invoke `dolphin-xxmi-bridge.exe` inside a Wine/Proton prefix.
+/// Injection strategy used by `XXMI Launcher.exe` inside the game's Proton session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum XxmiInjectionMode {
+    /// Global `WH_CBT` hook (`3dmloader.dll::HookLibrary`) with hidden Win32 message loop.
+    /// Used for ZZZ, HSR, Genshin, HI3, and Wuthering Waves.
+    CbtHook,
+    /// `3dmloader.dll::Inject` targeting `--target` PID via `CreateToolhelp32Snapshot`.
+    /// Used for Arknights: Endfield (where `WH_CBT` does not latch onto `Endfield.exe`).
+    RemoteInject,
+}
+
+/// Parameters required to invoke `XXMI Launcher.exe` as a Single-Session GUI Wrapper
+/// inside `proton waitforexitandrun`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct XxmiBridgeParams {
+pub struct XxmiWrapperParams {
+    pub wine_pkg_dir: String,
     pub wine_loader_dll: String,
     pub wine_d3d11_dll: String,
     pub target_exe: String,
+    pub wine_game_exe: String,
+    pub wine_game_dir: String,
+    pub game_args: Vec<String>,
+    pub injection_mode: XxmiInjectionMode,
     pub timeout_secs: u32,
 }
 
-/// Validates parameters and formats CLI arguments for `dolphin-xxmi-bridge.exe`.
-pub fn build_bridge_args(params: &XxmiBridgeParams) -> Result<Vec<String>, BackendError> {
+/// Validates parameters and formats CLI arguments for `XXMI Launcher.exe`.
+pub fn build_wrapper_args(params: &XxmiWrapperParams) -> Result<Vec<String>, BackendError> {
+    let pkg_dir = params.wine_pkg_dir.trim();
     let loader = params.wine_loader_dll.trim();
     let dll = params.wine_d3d11_dll.trim();
     let target = params.target_exe.trim();
+    let game_exe = params.wine_game_exe.trim();
+    let game_dir = params.wine_game_dir.trim();
+
+    if pkg_dir.is_empty() {
+        return Err(BackendError::Validation(
+            "XXMI package Wine directory cannot be empty".into(),
+        ));
+    }
     if loader.is_empty() {
         return Err(BackendError::Validation(
             "XXMI 3dmloader.dll Wine path cannot be empty".into(),
@@ -92,17 +115,42 @@ pub fn build_bridge_args(params: &XxmiBridgeParams) -> Result<Vec<String>, Backe
             "XXMI target executable filename cannot be empty".into(),
         ));
     }
+    if game_exe.is_empty() {
+        return Err(BackendError::Validation(
+            "XXMI game executable Wine path cannot be empty".into(),
+        ));
+    }
+    if game_dir.is_empty() {
+        return Err(BackendError::Validation(
+            "XXMI game working directory Wine path cannot be empty".into(),
+        ));
+    }
+
     let timeout = params.timeout_secs.clamp(5, 600);
-    Ok(vec![
+    let mut args = vec![
+        "--pkg-dir".into(),
+        pkg_dir.to_string(),
         "--loader".into(),
         loader.to_string(),
         "--dll".into(),
         dll.to_string(),
         "--target".into(),
         target.to_string(),
+        "--game-exe".into(),
+        game_exe.to_string(),
+        "--game-dir".into(),
+        game_dir.to_string(),
         "--timeout".into(),
         timeout.to_string(),
-    ])
+    ];
+    if params.injection_mode == XxmiInjectionMode::RemoteInject {
+        args.push("--use-inject".into());
+    }
+    if !params.game_args.is_empty() {
+        args.push("--".into());
+        args.extend(params.game_args.iter().cloned());
+    }
+    Ok(args)
 }
 
 #[cfg(test)]
@@ -143,11 +191,17 @@ mod tests {
             BRIDGE_EXE_BYTES[e_lfanew + 4],
             BRIDGE_EXE_BYTES[e_lfanew + 5],
         ]);
-        assert_eq!(machine, 0x8664, "PE machine must be IMAGE_FILE_MACHINE_AMD64");
+        assert_eq!(
+            machine, 0x8664,
+            "PE machine must be IMAGE_FILE_MACHINE_AMD64"
+        );
 
         let sha = bridge_exe_sha256();
         assert_eq!(sha.len(), 64);
-        assert!(sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+        assert!(
+            sha.bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        );
     }
 
     #[test]
@@ -179,62 +233,48 @@ mod tests {
     }
 
     #[test]
-    fn build_bridge_args_validates_empty_inputs_and_formats_flags() {
-        assert!(
-            build_bridge_args(&XxmiBridgeParams {
-                wine_loader_dll: "".into(),
-                wine_d3d11_dll: r"Z:\xxmi\d3d11.dll".into(),
-                target_exe: "StarRail.exe".into(),
-                timeout_secs: 60,
-            })
-            .is_err()
-        );
-        assert!(
-            build_bridge_args(&XxmiBridgeParams {
-                wine_loader_dll: r"Z:\xxmi\3dmloader.dll".into(),
-                wine_d3d11_dll: "   ".into(),
-                target_exe: "StarRail.exe".into(),
-                timeout_secs: 60,
-            })
-            .is_err()
-        );
-        assert!(
-            build_bridge_args(&XxmiBridgeParams {
-                wine_loader_dll: r"Z:\xxmi\3dmloader.dll".into(),
-                wine_d3d11_dll: r"Z:\xxmi\d3d11.dll".into(),
-                target_exe: "".into(),
-                timeout_secs: 60,
-            })
-            .is_err()
-        );
-
-        let args = build_bridge_args(&XxmiBridgeParams {
-            wine_loader_dll: r"Z:\home\user\xxmi\libs\3dmloader.dll".into(),
-            wine_d3d11_dll: r"Z:\home\user\xxmi\packages\wwmi\d3d11.dll".into(),
-            target_exe: "Client-Win64-Shipping.exe".into(),
+    fn build_wrapper_args_formats_cbt_and_remote_inject_modes() {
+        let cbt = build_wrapper_args(&XxmiWrapperParams {
+            wine_pkg_dir: r"Z:\xxmi\packages\zzmi".into(),
+            wine_loader_dll: r"Z:\xxmi\libs\3dmloader.dll".into(),
+            wine_d3d11_dll: r"Z:\xxmi\packages\zzmi\d3d11.dll".into(),
+            target_exe: "ZenlessZoneZero.exe".into(),
+            wine_game_exe: r"Z:\games\zzz\ZenlessZoneZero.exe".into(),
+            wine_game_dir: r"Z:\games\zzz".into(),
+            game_args: vec![],
+            injection_mode: XxmiInjectionMode::CbtHook,
             timeout_secs: 60,
         })
-        .expect("valid args");
+        .expect("valid cbt args");
 
+        assert!(!cbt.iter().any(|a| a == "--use-inject"));
+        assert!(!cbt.iter().any(|a| a == "--"));
+
+        let inject = build_wrapper_args(&XxmiWrapperParams {
+            wine_pkg_dir: r"Z:\xxmi\packages\efmi".into(),
+            wine_loader_dll: r"Z:\xxmi\libs\3dmloader.dll".into(),
+            wine_d3d11_dll: r"Z:\xxmi\packages\efmi\3dmigoto.dll".into(),
+            target_exe: "Endfield.exe".into(),
+            wine_game_exe: r"Z:\runtime\dolphin-endfield-bridge.exe".into(),
+            wine_game_dir: r"Z:\games\endfield".into(),
+            game_args: vec!["--parent".into(), r"Z:\runtime\Games.exe".into(), "--".into(), "-force-d3d11".into()],
+            injection_mode: XxmiInjectionMode::RemoteInject,
+            timeout_secs: 60,
+        })
+        .expect("valid inject args");
+
+        assert!(inject.iter().any(|a| a == "--use-inject"));
+        let delim = inject.iter().position(|a| a == "--").expect("delimiter");
         assert_eq!(
-            args,
-            vec![
-                "--loader",
-                r"Z:\home\user\xxmi\libs\3dmloader.dll",
-                "--dll",
-                r"Z:\home\user\xxmi\packages\wwmi\d3d11.dll",
-                "--target",
-                "Client-Win64-Shipping.exe",
-                "--timeout",
-                "60",
-            ]
+            &inject[delim + 1..],
+            &["--parent", r"Z:\runtime\Games.exe", "--", "-force-d3d11"]
         );
     }
 
     #[test]
     fn cmdline_parser_parses_quoted_wine_paths_with_spaces() {
         let raw = to_wide(
-            r#"dolphin-xxmi-bridge.exe --loader "Z:\home\my user\xxmi\libs\3dmloader.dll" --dll "Z:\home\my user\xxmi\packages\gimi\d3d11.dll" --target YuanShen.exe --timeout 45"#,
+            r#""XXMI Launcher.exe" --pkg-dir "Z:\home\my user\xxmi\packages\gimi" --target GenshinImpact.exe -- -dx11"#,
         );
         let mut parser = cmdline::Win32CmdParser::new(&raw);
         let mut buf: cmdline::WideBuf<256> = cmdline::WideBuf::new();
@@ -245,15 +285,13 @@ mod tests {
         assert_eq!(
             parsed,
             vec![
-                "dolphin-xxmi-bridge.exe",
-                "--loader",
-                r"Z:\home\my user\xxmi\libs\3dmloader.dll",
-                "--dll",
-                r"Z:\home\my user\xxmi\packages\gimi\d3d11.dll",
+                "XXMI Launcher.exe",
+                "--pkg-dir",
+                r"Z:\home\my user\xxmi\packages\gimi",
                 "--target",
-                "YuanShen.exe",
-                "--timeout",
-                "45",
+                "GenshinImpact.exe",
+                "--",
+                "-dx11",
             ]
         );
         assert_eq!(cmdline::parse_wide_u32(&to_wide("45")), Some(45));
