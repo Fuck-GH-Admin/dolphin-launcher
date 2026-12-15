@@ -6,9 +6,16 @@
   <a href="README.md">🇺🇸 English</a> · <strong>🇮🇩 Bahasa Indonesia</strong>
 </p>
 
+<p align="center">
+  <a href="https://github.com/budicuy/dolphin-launcher/releases"><img src="https://img.shields.io/github/v/release/budicuy/dolphin-launcher?include_prereleases&label=release&color=f33ce9" alt="Rilis Terbaru" /></a>
+  <a href="https://dolphinlauncher.vercel.app"><img src="https://img.shields.io/badge/website-dolphinlauncher.vercel.app-7c3aed" alt="Website" /></a>
+  <a href="https://github.com/budicuy/dolphin-proton"><img src="https://img.shields.io/badge/runtime-Dolphin%20Proton-2563eb?logo=github" alt="Dolphin Proton" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/budicuy/dolphin-launcher?color=22c55e" alt="Lisensi MIT" /></a>
+</p>
+
 # Dolphin Launcher
 
-Dolphin Launcher adalah launcher game desktop native untuk Linux yang ditulis dengan Rust dan [GPUI](https://www.gpui.rs/). Kamu bisa mengunduh, memperbarui, memperbaiki, dan menjalankan game PC Windows langsung lewat Dolphin Proton tanpa harus memasang launcher resmi masing-masing game.
+Dolphin Launcher adalah launcher game desktop native untuk Linux yang ditulis dengan Rust dan [GPUI](https://www.gpui.rs/). Kamu bisa mengunduh, memperbarui, memperbaiki, dan menjalankan game PC Windows langsung lewat [Dolphin Proton](https://github.com/budicuy/dolphin-proton) tanpa harus memasang launcher resmi masing-masing game.
 
 | Classic Mode | Gamepad Mode |
 | :---: | :---: |
