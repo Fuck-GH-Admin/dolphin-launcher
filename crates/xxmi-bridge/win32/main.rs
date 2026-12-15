@@ -15,15 +15,28 @@ type Handle = *mut c_void;
 
 const STD_OUTPUT_HANDLE: u32 = (-11i32) as u32;
 const INVALID_HANDLE_VALUE: Handle = (-1isize) as Handle;
+const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
 
 const ERR_LOAD_LIBRARY: u32 = 10;
 const ERR_PROC_ADDR: u32 = 11;
-const ERR_HOOK_LIBRARY: u32 = 12;
-const ERR_WAIT_INJECTION: u32 = 13;
+const ERR_INJECT: u32 = 12;
+const ERR_TARGET_TIMEOUT: u32 = 13;
 
-type HookLibraryFn = unsafe extern "C" fn(*const u16, *mut Handle, *mut Handle) -> i32;
-type WaitForInjectionFn = unsafe extern "C" fn(*const u16, *const u16, i32) -> i32;
-type UnhookLibraryFn = unsafe extern "C" fn(*mut Handle, *mut Handle) -> i32;
+type InjectFn = unsafe extern "C" fn(u32, *const u16, i32) -> i32;
+
+#[repr(C)]
+struct ProcessEntry32W {
+    dw_size: u32,
+    cnt_usage: u32,
+    th32_process_id: u32,
+    th32_default_heap_id: usize,
+    th32_module_id: u32,
+    cnt_threads: u32,
+    th32_parent_process_id: u32,
+    pc_pri_class_base: i32,
+    dw_flags: u32,
+    sz_exe_file: [u16; 260],
+}
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -35,6 +48,11 @@ unsafe extern "system" {
     fn LoadLibraryW(lp_lib_file_name: *const u16) -> Handle;
     fn GetProcAddress(h_module: Handle, lp_proc_name: *const u8) -> *const c_void;
     fn FreeLibrary(h_lib_module: Handle) -> i32;
+    fn CreateToolhelp32Snapshot(dw_flags: u32, th32_process_id: u32) -> Handle;
+    fn Process32FirstW(h_snapshot: Handle, lppe: *mut ProcessEntry32W) -> i32;
+    fn Process32NextW(h_snapshot: Handle, lppe: *mut ProcessEntry32W) -> i32;
+    fn CloseHandle(h_object: Handle) -> i32;
+    fn Sleep(dw_milliseconds: u32);
     fn ExitProcess(code: u32) -> !;
 }
 
@@ -44,6 +62,18 @@ static mut ARG_DLL: WideBuf<1024> = WideBuf::new();
 static mut ARG_TARGET: WideBuf<512> = WideBuf::new();
 static mut ARG_TIMEOUT: WideBuf<64> = WideBuf::new();
 static mut SCRATCH: WideBuf<1024> = WideBuf::new();
+static mut PROC_ENTRY: ProcessEntry32W = ProcessEntry32W {
+    dw_size: 0,
+    cnt_usage: 0,
+    th32_process_id: 0,
+    th32_default_heap_id: 0,
+    th32_module_id: 0,
+    cnt_threads: 0,
+    th32_parent_process_id: 0,
+    pc_pri_class_base: 0,
+    dw_flags: 0,
+    sz_exe_file: [0u16; 260],
+};
 
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
@@ -155,6 +185,58 @@ unsafe fn write_i32_line(prefix: &[u8], val: i32) {
     unsafe { write_stdout(&buf[..pos]) };
 }
 
+fn ascii_lower(u: u16) -> u16 {
+    if u >= u16::from(b'A') && u <= u16::from(b'Z') {
+        u + 32
+    } else {
+        u
+    }
+}
+
+fn wide_eq_ignore_ascii_case(a: &[u16], b: &[u16]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if ascii_lower(a[i]) != ascii_lower(b[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+unsafe fn find_process_id_by_name(target: &[u16]) -> Option<u32> {
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap.is_null() || snap == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let entry = &mut *ptr::addr_of_mut!(PROC_ENTRY);
+        entry.dw_size = mem::size_of::<ProcessEntry32W>() as u32;
+        let mut found: Option<u32> = None;
+        if Process32FirstW(snap, entry as *mut ProcessEntry32W) != 0 {
+            loop {
+                let mut len = 0usize;
+                while len < entry.sz_exe_file.len() && entry.sz_exe_file[len] != 0 {
+                    len += 1;
+                }
+                let name = &entry.sz_exe_file[..len];
+                if wide_eq_ignore_ascii_case(name, target) {
+                    found = Some(entry.th32_process_id);
+                    break;
+                }
+                if Process32NextW(snap, entry as *mut ProcessEntry32W) == 0 {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snap);
+        found
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn mainCRTStartup() -> ! {
     unsafe {
@@ -220,11 +302,11 @@ pub extern "system" fn mainCRTStartup() -> ! {
             ExitProcess(ERR_BAD_ARGS);
         }
 
-        let timeout_secs: i32 = if arg_timeout.is_empty() {
+        let timeout_secs: u32 = if arg_timeout.is_empty() {
             60
         } else {
             match parse_wide_u32(arg_timeout.as_slice()) {
-                Some(v) if v >= 1 && v <= 600 => v as i32,
+                Some(v) if (1..=600).contains(&v) => v,
                 _ => 60,
             }
         };
@@ -235,39 +317,43 @@ pub extern "system" fn mainCRTStartup() -> ! {
             ExitProcess(ERR_LOAD_LIBRARY);
         }
 
-        let hook_addr = GetProcAddress(loader, b"HookLibrary\0".as_ptr());
-        let wait_addr = GetProcAddress(loader, b"WaitForInjection\0".as_ptr());
-        let unhook_addr = GetProcAddress(loader, b"UnhookLibrary\0".as_ptr());
-        if hook_addr.is_null() || wait_addr.is_null() || unhook_addr.is_null() {
+        let inject_addr = GetProcAddress(loader, b"Inject\0".as_ptr());
+        if inject_addr.is_null() {
             write_stdout(b"XXMI_ERR:GetProcAddress\n");
             FreeLibrary(loader);
             ExitProcess(ERR_PROC_ADDR);
         }
 
-        let hook_library: HookLibraryFn = mem::transmute(hook_addr);
-        let wait_for_injection: WaitForInjectionFn = mem::transmute(wait_addr);
-        let unhook_library: UnhookLibraryFn = mem::transmute(unhook_addr);
+        let inject_fn: InjectFn = mem::transmute(inject_addr);
 
-        let mut hook: Handle = ptr::null_mut();
-        let mut mutex: Handle = ptr::null_mut();
-
-        let hook_rc = hook_library(arg_dll.as_ptr(), &mut hook, &mut mutex);
-        if hook_rc != 0 {
-            write_i32_line(b"XXMI_ERR:HookLibrary=", hook_rc);
-            let _ = unhook_library(&mut hook, &mut mutex);
-            FreeLibrary(loader);
-            ExitProcess(ERR_HOOK_LIBRARY);
-        }
-
+        // Signal launcher immediately so it spawns the game process now.
         write_stdout(b"XXMI_HOOK_READY\n");
 
-        let wait_rc = wait_for_injection(arg_dll.as_ptr(), arg_target.as_ptr(), timeout_secs);
-        let _ = unhook_library(&mut hook, &mut mutex);
+        // Poll for target process every 50ms up to timeout_secs, then inject via 3dmloader.dll::Inject.
+        let max_iters = timeout_secs.saturating_mul(20);
+        let mut iter = 0u32;
+        let mut target_pid: Option<u32> = None;
+        while iter < max_iters {
+            if let Some(pid) = find_process_id_by_name(arg_target.as_slice()) {
+                target_pid = Some(pid);
+                break;
+            }
+            Sleep(50);
+            iter += 1;
+        }
+
+        let Some(pid) = target_pid else {
+            write_stdout(b"XXMI_ERR:TargetTimeout\n");
+            FreeLibrary(loader);
+            ExitProcess(ERR_TARGET_TIMEOUT);
+        };
+
+        let inject_rc = inject_fn(pid, arg_dll.as_ptr(), 15);
         FreeLibrary(loader);
 
-        if wait_rc != 0 {
-            write_stdout(b"XXMI_ERR:WaitForInjection\n");
-            ExitProcess(ERR_WAIT_INJECTION);
+        if inject_rc != 0 {
+            write_i32_line(b"XXMI_ERR:Inject=", inject_rc);
+            ExitProcess(ERR_INJECT);
         }
 
         write_stdout(b"XXMI_INJECTED\n");

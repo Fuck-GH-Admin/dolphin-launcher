@@ -365,21 +365,30 @@ pub fn extract_xxmi_zip_preserving_user_data(
     Ok(())
 }
 
-/// Copies `d3d11.dll` and `d3dcompiler_47.dll` from `libs_dir` into an importer `pkg_dir`.
+/// Copies `d3d11.dll`, `3dmigoto.dll` (Wine basename-collision-free alias of `d3d11.dll`),
+/// and `d3dcompiler_47.dll` from `libs_dir` into an importer `pkg_dir`.
 pub fn sync_libs_dlls_into_package(libs_dir: &Path, pkg_dir: &Path) -> Result<(), BackendError> {
     std::fs::create_dir_all(pkg_dir)
         .map_err(|e| BackendError::Io(format!("Failed creating {}: {e}", pkg_dir.display())))?;
-    for dll in ["d3d11.dll", "d3dcompiler_47.dll"] {
-        let src = libs_dir.join(dll);
+    for (src_name, dst_name) in [
+        ("d3d11.dll", "d3d11.dll"),
+        ("d3d11.dll", "3dmigoto.dll"),
+        ("d3dcompiler_47.dll", "d3dcompiler_47.dll"),
+    ] {
+        let src = libs_dir.join(src_name);
         let bytes = std::fs::read(&src).map_err(|e| {
             BackendError::Io(format!(
                 "Missing XXMI core DLL {}: {e}",
                 src.display()
             ))
         })?;
-        let dst = pkg_dir.join(dll);
+        let dst = pkg_dir.join(dst_name);
         atomic_write_bytes(&dst, &bytes).map_err(|e| {
-            BackendError::Io(format!("Failed syncing {} to {}: {e}", dll, dst.display()))
+            BackendError::Io(format!(
+                "Failed syncing {} to {}: {e}",
+                dst_name,
+                dst.display()
+            ))
         })?;
     }
     Ok(())

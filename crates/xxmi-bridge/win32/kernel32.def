@@ -1,5 +1,7 @@
 LIBRARY kernel32.dll
 EXPORTS
+    CloseHandle
+    CreateToolhelp32Snapshot
     ExitProcess
     FlushFileBuffers
     FreeLibrary
@@ -8,5 +10,8 @@ EXPORTS
     GetProcAddress
     GetStdHandle
     LoadLibraryW
+    Process32FirstW
+    Process32NextW
+    Sleep
     WriteFile
     lstrlenW

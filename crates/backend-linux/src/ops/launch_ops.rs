@@ -828,12 +828,16 @@ async fn spawn_xxmi_prelaunch_hook(
 
     let bin_dir = crate::ops::xxmi_ops::xxmi_bin_dir(&inner.config.dirs);
     let (bridge_exe, _) = dolphin_xxmi_bridge::materialize_bridge_exe(&bin_dir)?;
-    let loader_dll = crate::ops::xxmi_ops::xxmi_libs_dir(&inner.config.dirs).join("3dmloader.dll");
-    let pkg_d3d11_dll =
-        crate::ops::xxmi_ops::xxmi_package_dir(&inner.config.dirs, pkg).join("d3d11.dll");
+    let libs_dir = crate::ops::xxmi_ops::xxmi_libs_dir(&inner.config.dirs);
+    let pkg_dir = crate::ops::xxmi_ops::xxmi_package_dir(&inner.config.dirs, pkg);
+    let loader_dll = libs_dir.join("3dmloader.dll");
+    let pkg_3dmigoto_dll = pkg_dir.join("3dmigoto.dll");
+    if !pkg_3dmigoto_dll.is_file() {
+        crate::ops::xxmi_ops::sync_libs_dlls_into_package(&libs_dir, &pkg_dir)?;
+    }
 
     let wine_loader_dll = unix_path_to_wine_z_drive(&loader_dll)?;
-    let wine_d3d11_dll = unix_path_to_wine_z_drive(&pkg_d3d11_dll)?;
+    let wine_d3d11_dll = unix_path_to_wine_z_drive(&pkg_3dmigoto_dll)?;
     let bridge_args = dolphin_xxmi_bridge::build_bridge_args(&dolphin_xxmi_bridge::XxmiBridgeParams {
         wine_loader_dll,
         wine_d3d11_dll,
