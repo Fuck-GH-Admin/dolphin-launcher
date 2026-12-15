@@ -34,6 +34,201 @@ struct XxmiVersionMarker {
     updated_at: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ActiveXxmiLinkEntry {
+    name: String,
+    is_copy: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ActiveXxmiLinksManifest {
+    install_id: String,
+    game_dir: PathBuf,
+    entries: Vec<ActiveXxmiLinkEntry>,
+}
+
+fn active_links_manifest_path(dirs: &LinuxDirs, install_id: &str) -> PathBuf {
+    let sanitized = dolphin_storage::sanitize_session_filename(install_id);
+    xxmi_root_dir(dirs).join(format!("active-links-{sanitized}.json"))
+}
+
+/// Mounts launch-only proxy symlinks (`d3d11.dll`, `d3dcompiler_47.dll`, `d3dx.ini`,
+/// `d3dx_user.ini`, `Core`, `Mods`, `ShaderFixes`) into `game_exe_dir` pointing at
+/// `<data_dir>/xxmi/packages/<pkg>/`. Never overwrites pre-existing non-XXMI files.
+pub fn mount_xxmi_proxy_links(
+    dirs: &LinuxDirs,
+    install_id: &str,
+    game_exe_dir: &Path,
+    pkg: XxmiPackageId,
+) -> Result<(), BackendError> {
+    cleanup_xxmi_proxy_links(dirs, install_id);
+
+    let xxmi_root = xxmi_root_dir(dirs);
+    let pkg_dir = xxmi_package_dir(dirs, pkg);
+
+    for required in ["d3d11.dll", "d3dcompiler_47.dll", "d3dx.ini"] {
+        if !pkg_dir.join(required).is_file() {
+            return Err(BackendError::Validation(format!(
+                "XXMI package {} is missing required file '{required}'. Re-download it in Settings → XXMI Mods.",
+                pkg.short_code()
+            )));
+        }
+    }
+
+    // Ensure persistent user directories/files exist inside pkg_dir so in-game changes persist.
+    for dir_name in ["Mods", "ShaderFixes"] {
+        let _ = std::fs::create_dir_all(pkg_dir.join(dir_name));
+    }
+    let user_ini = pkg_dir.join("d3dx_user.ini");
+    if !user_ini.exists() {
+        let _ = std::fs::write(&user_ini, b"");
+    }
+
+    let candidates: &[(&str, bool)] = &[
+        ("d3d11.dll", false),
+        ("d3dcompiler_47.dll", false),
+        ("d3dx.ini", false),
+        ("d3dx_user.ini", false),
+        ("Core", true),
+        ("Mods", true),
+        ("ShaderFixes", true),
+    ];
+
+    let mut created: Vec<ActiveXxmiLinkEntry> = Vec::new();
+
+    for &(name, is_dir) in candidates {
+        let src = pkg_dir.join(name);
+        if is_dir && !src.is_dir() {
+            continue;
+        }
+        if !is_dir && !src.is_file() {
+            continue;
+        }
+        let dst = game_exe_dir.join(name);
+        if let Ok(meta) = std::fs::symlink_metadata(&dst) {
+            let owned_symlink = meta.file_type().is_symlink()
+                && std::fs::read_link(&dst).is_ok_and(|t| t.starts_with(&xxmi_root));
+            if owned_symlink {
+                let _ = std::fs::remove_file(&dst);
+            } else {
+                // Roll back any links created so far and refuse to overwrite user/game files.
+                for prev in &created {
+                    let _ = std::fs::remove_file(game_exe_dir.join(&prev.name));
+                }
+                return Err(BackendError::Validation(format!(
+                    "Refusing to overwrite existing '{name}' in {} (remove it manually or disable XXMI for this game).",
+                    game_exe_dir.display()
+                )));
+            }
+        }
+
+        #[cfg(unix)]
+        let link_res = std::os::unix::fs::symlink(&src, &dst);
+        #[cfg(not(unix))]
+        let link_res: std::io::Result<()> = Err(std::io::Error::other("symlinks unsupported"));
+
+        match link_res {
+            Ok(()) => {
+                created.push(ActiveXxmiLinkEntry {
+                    name: name.to_string(),
+                    is_copy: false,
+                });
+            }
+            Err(err) if !is_dir => {
+                // Fallback for non-Unix filesystems (NTFS/exFAT) on small DLL/INI files.
+                if let Err(copy_err) = std::fs::copy(&src, &dst) {
+                    for prev in &created {
+                        let _ = std::fs::remove_file(game_exe_dir.join(&prev.name));
+                    }
+                    return Err(BackendError::Io(format!(
+                        "Failed linking/copying XXMI '{name}' into {} (symlink: {err}, copy: {copy_err})",
+                        game_exe_dir.display()
+                    )));
+                }
+                created.push(ActiveXxmiLinkEntry {
+                    name: name.to_string(),
+                    is_copy: true,
+                });
+            }
+            Err(err) => {
+                for prev in &created {
+                    let _ = std::fs::remove_file(game_exe_dir.join(&prev.name));
+                }
+                return Err(BackendError::Io(format!(
+                    "Failed symlinking XXMI directory '{name}' into {} (filesystem may not support symlinks): {err}",
+                    game_exe_dir.display()
+                )));
+            }
+        }
+    }
+
+    let manifest = ActiveXxmiLinksManifest {
+        install_id: install_id.to_string(),
+        game_dir: game_exe_dir.to_path_buf(),
+        entries: created,
+    };
+    let manifest_path = active_links_manifest_path(dirs, install_id);
+    if let Ok(bytes) = serde_json::to_vec_pretty(&manifest) {
+        let _ = atomic_write_bytes(&manifest_path, &bytes);
+    }
+
+    Ok(())
+}
+
+/// Safely removes launch-only XXMI proxy symlinks/copies recorded for `install_id`.
+/// Never removes real game files or symlinks pointing outside `<data_dir>/xxmi/`.
+pub fn cleanup_xxmi_proxy_links(dirs: &LinuxDirs, install_id: &str) {
+    let manifest_path = active_links_manifest_path(dirs, install_id);
+    let Ok(raw) = std::fs::read_to_string(&manifest_path) else {
+        return;
+    };
+    let Ok(manifest) = serde_json::from_str::<ActiveXxmiLinksManifest>(&raw) else {
+        let _ = std::fs::remove_file(&manifest_path);
+        return;
+    };
+    let xxmi_root = xxmi_root_dir(dirs);
+    for entry in &manifest.entries {
+        let dst = manifest.game_dir.join(&entry.name);
+        let Ok(meta) = std::fs::symlink_metadata(&dst) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            if std::fs::read_link(&dst).is_ok_and(|t| t.starts_with(&xxmi_root)) {
+                let _ = std::fs::remove_file(&dst);
+            }
+        } else if entry.is_copy && meta.is_file() {
+            let _ = std::fs::remove_file(&dst);
+        }
+    }
+    let _ = std::fs::remove_file(&manifest_path);
+}
+
+/// Sweeps any stale `active-links-*.json` left behind after a crash or `ExitLauncher` session
+/// for installs that are not currently running.
+pub fn cleanup_all_stale_xxmi_proxy_links(
+    dirs: &LinuxDirs,
+    running_install_ids: &std::collections::HashSet<String>,
+) {
+    let root = xxmi_root_dir(dirs);
+    let Ok(entries) = std::fs::read_dir(&root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with("active-links-") || !name.ends_with(".json") {
+            continue;
+        }
+        let Ok(raw) = std::fs::read_to_string(entry.path()) else {
+            continue;
+        };
+        if let Ok(manifest) = serde_json::from_str::<ActiveXxmiLinksManifest>(&raw)
+            && !running_install_ids.contains(&manifest.install_id)
+        {
+            cleanup_xxmi_proxy_links(dirs, &manifest.install_id);
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct GitHubReleaseResponse {
     tag_name: String,
@@ -899,5 +1094,48 @@ mod tests {
             std::fs::read(pkg_dir.join("d3dcompiler_47.dll")).unwrap(),
             b"d3dcomp-bytes"
         );
+    }
+
+    #[test]
+    fn mount_and_cleanup_xxmi_proxy_links_preserves_existing_game_files_and_cleans_up() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = LinuxDirs {
+            config_dir: tmp.path().join("config"),
+            data_dir: tmp.path().join("data"),
+            cache_dir: tmp.path().join("cache"),
+        };
+        let pkg_dir = xxmi_package_dir(&dirs, XxmiPackageId::Zzmi);
+        std::fs::create_dir_all(pkg_dir.join("Core")).unwrap();
+        std::fs::create_dir_all(pkg_dir.join("Mods/EldredaOL")).unwrap();
+        std::fs::create_dir_all(pkg_dir.join("ShaderFixes")).unwrap();
+        std::fs::write(pkg_dir.join("d3d11.dll"), b"3dmigoto").unwrap();
+        std::fs::write(pkg_dir.join("d3dcompiler_47.dll"), b"d3dc").unwrap();
+        std::fs::write(pkg_dir.join("d3dx.ini"), b"[Loader]").unwrap();
+
+        let game_dir = tmp.path().join("game_zzz");
+        std::fs::create_dir_all(&game_dir).unwrap();
+        std::fs::write(game_dir.join("ZenlessZoneZero.exe"), b"MZ").unwrap();
+
+        mount_xxmi_proxy_links(&dirs, "zzz", &game_dir, XxmiPackageId::Zzmi)
+            .expect("mount proxy links");
+        assert!(game_dir.join("d3d11.dll").symlink_metadata().unwrap().file_type().is_symlink());
+        assert!(game_dir.join("d3dcompiler_47.dll").symlink_metadata().unwrap().file_type().is_symlink());
+        assert!(game_dir.join("d3dx.ini").symlink_metadata().unwrap().file_type().is_symlink());
+        assert!(game_dir.join("d3dx_user.ini").symlink_metadata().unwrap().file_type().is_symlink());
+        assert!(game_dir.join("Mods/EldredaOL").is_dir());
+
+        cleanup_xxmi_proxy_links(&dirs, "zzz");
+        assert!(game_dir.join("d3d11.dll").symlink_metadata().is_err());
+        assert!(game_dir.join("Mods").symlink_metadata().is_err());
+        assert!(game_dir.join("ZenlessZoneZero.exe").is_file());
+        assert!(pkg_dir.join("Mods/EldredaOL").is_dir());
+
+        // Must refuse to overwrite a real pre-existing d3d11.dll in game_dir
+        std::fs::write(game_dir.join("d3d11.dll"), b"user-reshade").unwrap();
+        let err = mount_xxmi_proxy_links(&dirs, "zzz", &game_dir, XxmiPackageId::Zzmi).unwrap_err();
+        assert!(matches!(err, BackendError::Validation(_)));
+        assert_eq!(std::fs::read(game_dir.join("d3d11.dll")).unwrap(), b"user-reshade");
+        // Rollback must leave no partial symlinks behind
+        assert!(game_dir.join("d3dx.ini").symlink_metadata().is_err());
     }
 }

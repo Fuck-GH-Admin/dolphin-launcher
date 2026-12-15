@@ -135,6 +135,7 @@ impl LinuxBackend {
 
                 if had_session {
                     inner.terminate_xxmi_bridge_for_install(&install_id);
+                    crate::ops::xxmi_ops::cleanup_xxmi_proxy_links(&inner.config.dirs, &install_id);
                     inner.set_install_running_state(&install_id, RunningState::Idle);
                     inner.emit(BackendEvent::info_toast("Game session ended"));
                     return Ok(());
@@ -278,6 +279,10 @@ impl LinuxBackend {
                 fn drop(&mut self) {
                     if self.armed {
                         self.inner.terminate_xxmi_bridge_for_install(&self.install_id);
+                        crate::ops::xxmi_ops::cleanup_xxmi_proxy_links(
+                            &self.inner.config.dirs,
+                            &self.install_id,
+                        );
                         self.inner
                             .set_install_running_state(&self.install_id, RunningState::Idle);
                     }
@@ -371,6 +376,20 @@ impl LinuxBackend {
             let user_pairs = parse_env_vars(&inst.settings.env_vars)?;
             for (k, v) in user_pairs {
                 env_map.insert(k, v);
+            }
+            if active_xxmi_pkg.is_some() {
+                let xxmi_override = "d3d11=n,b;d3dcompiler_47=n,b";
+                match env_map.get_mut("WINEDLLOVERRIDES") {
+                    Some(existing) if !existing.trim().is_empty() => {
+                        if !existing.to_ascii_lowercase().contains("d3dcompiler_47") {
+                            existing.push(';');
+                            existing.push_str(xxmi_override);
+                        }
+                    }
+                    _ => {
+                        env_map.insert("WINEDLLOVERRIDES".to_string(), xxmi_override.to_string());
+                    }
+                }
             }
             let env_pairs: Vec<(String, String)> = env_map.into_iter().collect();
 
@@ -532,18 +551,17 @@ impl LinuxBackend {
             })??;
 
             if let Some(xxmi_pkg) = active_xxmi_pkg {
-                let target_exe =
-                    resolve_xxmi_target_exe(Path::new(&inst.executable_path), xxmi_pkg);
-                spawn_xxmi_prelaunch_hook(
-                    &inner,
+                let game_exe_dir = Path::new(&inst.executable_path)
+                    .parent()
+                    .unwrap_or_else(|| Path::new(&inst.install_path));
+                crate::ops::xxmi_ops::mount_xxmi_proxy_links(
+                    &inner.config.dirs,
                     &inst.id,
+                    game_exe_dir,
                     xxmi_pkg,
-                    &target_exe,
-                    &proton_path,
-                    &overlay_wineprefix,
-                    after_launch,
-                )
-                .await?;
+                )?;
+            } else {
+                crate::ops::xxmi_ops::cleanup_xxmi_proxy_links(&inner.config.dirs, &inst.id);
             }
 
             let plan = LaunchPlan {
@@ -627,6 +645,10 @@ impl LinuxBackend {
                                 return;
                             }
                             inner_for_events.terminate_xxmi_bridge_for_install(&exited_install_id);
+                            crate::ops::xxmi_ops::cleanup_xxmi_proxy_links(
+                                &inner_for_events.config.dirs,
+                                &exited_install_id,
+                            );
                             spawn_refresh_install_size_task(
                                 Arc::clone(&inner_for_events),
                                 exited_install_id.clone(),
@@ -793,6 +815,7 @@ pub(crate) fn kill_process_group_sigkill(pgid: u32) {
 /// Derives `--target <exe>` for `dolphin-xxmi-bridge.exe` from the installed executable's filename
 /// (handling e.g. CN `YuanShen.exe`), mapping known outer launcher stubs (`Wuthering Waves.exe`)
 /// to the real DX11 game binary, and falling back to `pkg.default_target_exe()`.
+#[allow(dead_code)]
 pub(crate) fn resolve_xxmi_target_exe(
     executable_path: &Path,
     pkg: dolphin_domain::XxmiPackageId,
@@ -815,6 +838,7 @@ pub(crate) fn resolve_xxmi_target_exe(
         .unwrap_or_default()
 }
 
+#[allow(dead_code)]
 async fn spawn_xxmi_prelaunch_hook(
     inner: &Arc<LinuxBackendInner>,
     install_id: &str,
