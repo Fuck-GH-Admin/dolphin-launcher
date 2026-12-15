@@ -1642,6 +1642,7 @@ fn settings_drawer_shared_prefix_overview_only_allows_per_game_delete_and_blocks
                         size_bytes: 1_073_741_824,
                         is_shared: true,
                         used_by_install_ids: vec!["genshin".to_string()],
+                        per_game_sizes: std::collections::HashMap::new(),
                     }];
                     sess
                 });

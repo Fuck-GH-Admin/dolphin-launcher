@@ -570,6 +570,7 @@ mod tests {
             size_bytes: 1024,
             is_shared: true,
             used_by_install_ids: vec!["wuwa".into(), "hsr".into()],
+            per_game_sizes: std::collections::HashMap::new(),
         };
 
         state.request_delete_game_in_prefix("SHARED", "wuwa");

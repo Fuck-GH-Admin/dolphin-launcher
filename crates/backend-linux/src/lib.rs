@@ -211,6 +211,7 @@ impl LinuxBackend {
             is_channel_switch: false,
             release_notes: None,
             published_at: None,
+            changelog_history: Vec::new(),
             managed_install,
             unmanaged_reason,
             operation: dolphin_domain::AppUpdateOperationState::Idle,

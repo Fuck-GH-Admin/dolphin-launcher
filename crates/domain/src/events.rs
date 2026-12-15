@@ -15,6 +15,7 @@ pub struct PrefixEntryInfo {
     pub size_bytes: u64,
     pub is_shared: bool,
     pub used_by_install_ids: Vec<InstallId>,
+    pub per_game_sizes: HashMap<InstallId, u64>,
 }
 
 /// Initial launcher snapshot returned by bootstrap.

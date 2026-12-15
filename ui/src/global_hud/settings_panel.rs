@@ -3696,6 +3696,7 @@ mod tests {
             size_bytes: 1_024_000,
             is_shared: true,
             used_by_install_ids: vec!["genshin".into()],
+            per_game_sizes: std::collections::HashMap::new(),
         };
         gpui_platform::headless().run(move |cx: &mut App| {
             cx.spawn(async move |cx| {
@@ -3801,6 +3802,7 @@ mod tests {
             size_bytes: 2_048_000,
             is_shared: true,
             used_by_install_ids: vec!["genshin".into(), "hsr".into()],
+            per_game_sizes: std::collections::HashMap::new(),
         };
         let legacy = PrefixEntryInfo {
             name: "legacy-wuwa".into(),
@@ -3808,6 +3810,7 @@ mod tests {
             size_bytes: 512_000,
             is_shared: false,
             used_by_install_ids: vec!["wuwa".into()],
+            per_game_sizes: std::collections::HashMap::new(),
         };
         gpui_platform::headless().run(move |cx: &mut App| {
             cx.spawn(async move |cx| {
@@ -3962,6 +3965,7 @@ mod tests {
             size_bytes: 1_024_000,
             is_shared: true,
             used_by_install_ids: vec!["genshin".into()],
+            per_game_sizes: std::collections::HashMap::new(),
         };
         gpui_platform::headless().run(move |cx: &mut App| {
             cx.spawn(async move |cx| {

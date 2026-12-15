@@ -523,3 +523,42 @@ fn ensure_game_drive_symlink_maps_and_updates_g_drive_to_game_dir() {
         fs::canonicalize(&game_dir_b).unwrap()
     );
 }
+
+#[test]
+fn calculate_game_prefix_data_size_sums_appdata_and_overlay_without_following_drive_c_symlink() {
+    let tmp = tempdir().expect("tempdir");
+    let prefixes_root = tmp.path().join("prefixes");
+    let shared = shared_prefix_path(&prefixes_root);
+    seed_shared_prefix(&shared, Some("0.2.0"), true);
+
+    // Put a large unrelated file in SHARED/pfx/drive_c to prove overlay drive_c symlink is NOT double-counted.
+    let shared_big = shared.join("pfx/drive_c/windows/big_shared_runtime.dll");
+    fs::create_dir_all(shared_big.parent().unwrap()).unwrap();
+    fs::write(&shared_big, vec![0xAAu8; 64 * 1024]).unwrap();
+
+    // Put 1200 bytes of HSR AppData inside SHARED/pfx/drive_c/users/steamuser
+    let hsr_appdata = shared.join("pfx/drive_c/users/steamuser/AppData/LocalLow/Cognosphere/Star Rail");
+    fs::create_dir_all(&hsr_appdata).unwrap();
+    fs::write(hsr_appdata.join("save.dat"), vec![0x11u8; 1200]).unwrap();
+
+    // Create HSR overlay prefix (contains drive_c -> SHARED symlink + copied user.reg/system.reg)
+    let overlay_pfx =
+        ensure_game_overlay_prefix(&prefixes_root, &shared, "inst-hsr").expect("overlay hsr");
+    let overlay_extra = overlay_pfx.join("custom_overlay.bin");
+    fs::write(&overlay_extra, vec![0x22u8; 500]).unwrap();
+
+    let size = dolphin_wine_prefix::calculate_game_prefix_data_size(
+        &prefixes_root,
+        &shared,
+        "hsr",
+        "inst-hsr",
+    );
+    assert!(
+        size >= 1700,
+        "expected AppData (1200) + overlay extra (500) + reg files, got {size}"
+    );
+    assert!(
+        size < 32 * 1024,
+        "drive_c symlink (64 KB shared dll) must NOT be followed/counted, got {size}"
+    );
+}

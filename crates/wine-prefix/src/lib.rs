@@ -431,12 +431,16 @@ pub fn list_prefixes_for_schema(dirs: &LinuxDirs, schema: &ConfigFileSchema) -> 
                 continue;
             }
             let path_str = path.to_string_lossy().to_string();
-            let used_by_install_ids: Vec<String> = schema
-                .installs
-                .iter()
-                .filter(|inst| has_game_appdata_in_prefix(&path, &inst.game_id))
-                .map(|inst| inst.id.clone())
-                .collect();
+            let mut used_by_install_ids: Vec<String> = Vec::new();
+            let mut per_game_sizes = std::collections::HashMap::new();
+            for inst in &schema.installs {
+                if has_game_appdata_in_prefix(&path, &inst.game_id) {
+                    let game_bytes =
+                        calculate_game_prefix_data_size(&root, &path, &inst.game_id, &inst.id);
+                    used_by_install_ids.push(inst.id.clone());
+                    per_game_sizes.insert(inst.id.clone(), game_bytes);
+                }
+            }
             let is_shared = name.eq_ignore_ascii_case("shared") || used_by_install_ids.len() > 1;
             let size_bytes = calculate_dir_size_bytes(&path);
             entries.push(PrefixEntryInfo {
@@ -445,6 +449,7 @@ pub fn list_prefixes_for_schema(dirs: &LinuxDirs, schema: &ConfigFileSchema) -> 
                 size_bytes,
                 is_shared,
                 used_by_install_ids,
+                per_game_sizes,
             });
         }
     }
@@ -523,6 +528,40 @@ pub fn resolve_game_prefix_data_path(shared_prefix_dir: &Path, game_id: &str) ->
         }
     }
     shared_prefix_dir.to_path_buf()
+}
+
+/// Calculates the total byte size of `game_id`'s Wine AppData/Temp directories inside `prefix_dir`
+/// plus any non-symlink files inside that install's overlay prefix directory (never following
+/// symlinks such as `drive_c -> SHARED/pfx/drive_c`).
+pub fn calculate_game_prefix_data_size(
+    prefixes_root: &Path,
+    prefix_dir: &Path,
+    game_id: &str,
+    install_id: &str,
+) -> u64 {
+    let mut total: u64 = 0;
+    let subpaths = game_appdata_subpaths(game_id);
+    if !subpaths.is_empty() && prefix_dir.exists() {
+        for user_dir in prefix_user_dirs(prefix_dir) {
+            for rel in subpaths {
+                let target = user_dir.join(rel);
+                if target.exists() && !target.is_symlink() {
+                    if target.is_dir() {
+                        total = total.saturating_add(calculate_dir_size_bytes(&target));
+                    } else if let Ok(meta) = fs::symlink_metadata(&target) {
+                        total = total.saturating_add(meta.len());
+                    }
+                }
+            }
+        }
+    }
+
+    let overlay_dir = game_overlay_prefix_path(prefixes_root, install_id);
+    if overlay_dir.is_dir() {
+        total = total.saturating_add(calculate_dir_size_bytes(&overlay_dir));
+    }
+
+    total
 }
 
 /// Returns `true` if `prefix_dir` currently contains at least one AppData/Temp directory for `game_id`.

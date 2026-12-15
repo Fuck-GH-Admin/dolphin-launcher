@@ -242,6 +242,17 @@ pub enum AppUpdateOperationState {
     Failed(String),
 }
 
+/// Single release entry displayed in the Settings changelog history.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ReleaseChangelogEntry {
+    pub version: String,
+    pub title: String,
+    pub body: String,
+    pub published_at: String,
+    pub html_url: String,
+    pub prerelease: bool,
+}
+
 /// Current status of the launcher self-updater and available release metadata.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AppUpdateStatus {
@@ -255,6 +266,7 @@ pub struct AppUpdateStatus {
     pub is_channel_switch: bool,
     pub release_notes: Option<String>,
     pub published_at: Option<String>,
+    pub changelog_history: Vec<ReleaseChangelogEntry>,
     pub managed_install: bool,
     pub unmanaged_reason: Option<String>,
     pub operation: AppUpdateOperationState,
@@ -362,6 +374,7 @@ pub struct NativeProtonStatus {
     pub latest_version: Option<String>,
     pub update_available: bool,
     pub release_notes: Option<String>,
+    pub changelog_history: Vec<ReleaseChangelogEntry>,
     pub externally_managed: bool,
     pub operation: ProtonOperationState,
 }
