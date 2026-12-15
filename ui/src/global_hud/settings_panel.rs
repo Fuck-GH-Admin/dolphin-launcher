@@ -4,9 +4,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext, Context, ElementId, Entity, FocusHandle, Focusable,
+    AnyElement, App, AppContext, ClipboardItem, Context, ElementId, Entity, FocusHandle, Focusable,
     InteractiveElement, IntoElement, ParentElement, PathPromptOptions, Pixels, Render,
-    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, relative, svg,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, img, relative,
+    svg,
 };
 use dolphin_app_state::format_bytes_compact;
 use dolphin_backend_api::LauncherBackend;
@@ -39,6 +40,18 @@ pub const STEAMGRIDDB_API_PREFS_URL: &str =
 pub const PROTON_RELEASES_URL: &str = "https://github.com/budicuy/dolphin-proton/releases";
 /// Dolphin Launcher GitHub Releases page opened via `xdg-open`.
 pub const LAUNCHER_RELEASES_URL: &str = "https://github.com/budicuy/dolphin-launcher/releases";
+/// Direct GitHub Issue form URL for Bug Reports.
+pub const BUG_REPORT_ISSUE_URL: &str =
+    "https://github.com/budicuy/dolphin-launcher/issues/new?template=bug_report.yml";
+/// Direct GitHub Issue form URL for Game Requests.
+pub const GAME_REQUEST_ISSUE_URL: &str =
+    "https://github.com/budicuy/dolphin-launcher/issues/new?template=game_request.yml";
+/// Official Dolphin Launcher website URL.
+pub const ABOUT_WEBSITE_URL: &str = "https://dolphinlauncher.vercel.app/";
+/// Official Dolphin Launcher GitHub repository URL.
+pub const ABOUT_GITHUB_URL: &str = "https://github.com/budicuy/dolphin-launcher";
+/// Official Dolphin Proton GitHub repository URL.
+pub const ABOUT_PROTON_REPO_URL: &str = "https://github.com/budicuy/dolphin-proton";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ChangelogLine {
@@ -103,6 +116,51 @@ fn open_external_url(url: &str) {
     }
 }
 
+fn open_launcher_logs_dir() {
+    let cache_dir = std::env::var_os("XDG_CACHE_HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(std::path::PathBuf::from)
+                .map(|h| h.join(".cache"))
+        })
+        .map(|base| base.join("dolphin-launcher"));
+    if let Some(dir) = cache_dir {
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
+    }
+}
+
+fn format_system_info_for_bug_report(
+    launcher_version: &str,
+    launcher_commit: &str,
+    proton_version: Option<&str>,
+) -> String {
+    let distro = std::fs::read_to_string("/etc/os-release")
+        .ok()
+        .and_then(|raw| {
+            raw.lines().find_map(|line| {
+                line.strip_prefix("PRETTY_NAME=")
+                    .map(|v| v.trim_matches('"').to_string())
+            })
+        })
+        .unwrap_or_else(|| "Linux".to_string());
+    let session_type = std::env::var("XDG_SESSION_TYPE")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "unknown".to_string());
+    let launcher_line = if launcher_commit.trim().is_empty() {
+        format!("v{launcher_version}")
+    } else {
+        format!("v{launcher_version} ({launcher_commit})")
+    };
+    let proton_line = proton_version.unwrap_or("Not installed");
+    format!(
+        "Dolphin Launcher: {launcher_line}\nDolphin Proton: {proton_line}\nOS: {distro} ({session_type})"
+    )
+}
+
 /// Returns the update badge counter (`0` or `1`) for a left-rail Settings category.
 pub(crate) fn settings_category_badge_count(
     cat: SettingsCategory,
@@ -115,7 +173,8 @@ pub(crate) fn settings_category_badge_count(
         SettingsCategory::General
         | SettingsCategory::Downloads
         | SettingsCategory::Storage
-        | SettingsCategory::Prefixes => 0,
+        | SettingsCategory::Prefixes
+        | SettingsCategory::About => 0,
     }
 }
 
@@ -128,17 +187,19 @@ pub enum SettingsCategory {
     Proton,
     Prefixes,
     Updates,
+    About,
 }
 
 impl SettingsCategory {
     /// Ordered list of all settings categories in the left rail.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::General,
         Self::Downloads,
         Self::Storage,
         Self::Proton,
         Self::Prefixes,
         Self::Updates,
+        Self::About,
     ];
 
     /// Display label for the category rail item and content header.
@@ -150,6 +211,7 @@ impl SettingsCategory {
             Self::Proton => "Dolphin Proton",
             Self::Prefixes => "Prefix Management",
             Self::Updates => "Launcher Updates",
+            Self::About => "About",
         }
     }
 
@@ -162,6 +224,7 @@ impl SettingsCategory {
             Self::Proton => "Managed Wine/Proton runtime status and updates.",
             Self::Prefixes => "Shared prefix overview and per-game Wine data cleanup.",
             Self::Updates => "Update channel, startup check, and in-place launcher updates.",
+            Self::About => "Project links, bug reports, game requests, and system info.",
         }
     }
 
@@ -174,6 +237,7 @@ impl SettingsCategory {
             Self::Proton => "icons/cpu.svg",
             Self::Prefixes => "icons/layers.svg",
             Self::Updates => "icons/refresh.svg",
+            Self::About => "icons/globe.svg",
         }
     }
 }
@@ -208,6 +272,13 @@ pub enum SettingsRow {
     InstallOrRestart,
     DeleteGameInPrefix(String, String),
     DeleteLegacyPrefix(String),
+    AboutBugReport,
+    AboutGameRequest,
+    AboutCopySystemInfo,
+    AboutOpenLogs,
+    AboutWebsite,
+    AboutGithubRepo,
+    AboutDolphinProton,
 }
 
 impl SettingsRow {
@@ -247,6 +318,7 @@ pub struct SettingsPanel {
     text_edit: TwoStageEditState,
     expanded_proton_changelog: Option<String>,
     expanded_launcher_changelog: Option<String>,
+    system_info_copied: bool,
 }
 
 impl SettingsPanel {
@@ -347,6 +419,7 @@ impl SettingsPanel {
             text_edit: TwoStageEditState::default(),
             expanded_proton_changelog: None,
             expanded_launcher_changelog: None,
+            system_info_copied: false,
         }
     }
 
@@ -547,6 +620,15 @@ impl SettingsPanel {
                 }
                 rows
             }
+            SettingsCategory::About => vec![
+                SettingsRow::AboutBugReport,
+                SettingsRow::AboutGameRequest,
+                SettingsRow::AboutCopySystemInfo,
+                SettingsRow::AboutOpenLogs,
+                SettingsRow::AboutWebsite,
+                SettingsRow::AboutGithubRepo,
+                SettingsRow::AboutDolphinProton,
+            ],
         }
     }
 
@@ -957,8 +1039,16 @@ impl SettingsPanel {
                 {
                     self.state.request_delete_prefix(pfx);
                     self.confirm_choice_confirm = false;
+                    self.pending_scroll_to_focus = true;
                 }
             }
+            SettingsRow::AboutBugReport => open_external_url(BUG_REPORT_ISSUE_URL),
+            SettingsRow::AboutGameRequest => open_external_url(GAME_REQUEST_ISSUE_URL),
+            SettingsRow::AboutCopySystemInfo => self.copy_system_info(cx),
+            SettingsRow::AboutOpenLogs => open_launcher_logs_dir(),
+            SettingsRow::AboutWebsite => open_external_url(ABOUT_WEBSITE_URL),
+            SettingsRow::AboutGithubRepo => open_external_url(ABOUT_GITHUB_URL),
+            SettingsRow::AboutDolphinProton => open_external_url(ABOUT_PROTON_REPO_URL),
         }
     }
 
@@ -2894,6 +2984,9 @@ impl SettingsPanel {
     ) -> Vec<AnyElement> {
         let prefixes = self.session.read(cx).prefixes.clone();
         let installs = self.library.read(cx).installs.clone();
+        let confirm_game_target = self.state.confirm_delete_game_in_prefix().cloned();
+        let confirm_prefix_target = self.state.confirm_delete_prefix().cloned();
+        let mut rendered_confirm = false;
         let mut items = Vec::new();
 
         if prefixes.is_empty() {
@@ -3079,12 +3172,35 @@ impl SettingsPanel {
                                                     iid.clone(),
                                                 );
                                                 this.confirm_choice_confirm = false;
+                                                this.pending_scroll_to_focus = true;
                                                 cx.notify();
                                             })),
                                     ),
                             )
                             .into_any_element(),
                         );
+
+                        if confirm_game_target
+                            .as_ref()
+                            .is_some_and(|(c_pfx, c_iid)| c_pfx == &pfx.name && c_iid == install_id)
+                        {
+                            let game_name = installs
+                                .iter()
+                                .find(|c| c.id == *install_id)
+                                .map(|c| c.display_name.clone())
+                                .unwrap_or_else(|| install_id.clone());
+                            let warning_msg =
+                                delete_game_in_prefix_warning_message(&pfx.name, &game_name);
+                            items.push(self.render_confirm_banner(
+                                "gp_set_confirm_delete_game_banner",
+                                warning_msg,
+                                "Yes, Delete Data",
+                                t.colors.warning,
+                                t,
+                                cx,
+                            ));
+                            rendered_confirm = true;
+                        }
                     }
                 }
 
@@ -3157,40 +3273,58 @@ impl SettingsPanel {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.state.request_delete_prefix(pfx_clone.clone());
                                     this.confirm_choice_confirm = false;
+                                    this.pending_scroll_to_focus = true;
                                     cx.notify();
                                 })),
                         )
                         .into_any_element(),
                     );
+
+                    if let Some(ref target) = confirm_prefix_target
+                        && target.name == pfx.name
+                    {
+                        let warning_msg = delete_prefix_warning_message(target);
+                        items.push(self.render_confirm_banner(
+                            "gp_set_confirm_delete_prefix_banner",
+                            warning_msg,
+                            "Yes, Delete Prefix",
+                            t.colors.danger,
+                            t,
+                            cx,
+                        ));
+                        rendered_confirm = true;
+                    }
                 }
             }
         }
 
-        if let Some((pfx_name, install_id)) = self.state.confirm_delete_game_in_prefix().cloned() {
-            let game_name = installs
-                .iter()
-                .find(|c| c.id == install_id)
-                .map(|c| c.display_name.clone())
-                .unwrap_or_else(|| install_id.clone());
-            let warning_msg = delete_game_in_prefix_warning_message(&pfx_name, &game_name);
-            items.push(self.render_confirm_banner(
-                "gp_set_confirm_delete_game_banner",
-                warning_msg,
-                "Yes, Delete Data",
-                t.colors.warning,
-                t,
-                cx,
-            ));
-        } else if let Some(target) = self.state.confirm_delete_prefix().cloned() {
-            let warning_msg = delete_prefix_warning_message(&target);
-            items.push(self.render_confirm_banner(
-                "gp_set_confirm_delete_prefix_banner",
-                warning_msg,
-                "Yes, Delete Prefix",
-                t.colors.danger,
-                t,
-                cx,
-            ));
+        if !rendered_confirm {
+            if let Some((pfx_name, install_id)) = confirm_game_target {
+                let game_name = installs
+                    .iter()
+                    .find(|c| c.id == install_id)
+                    .map(|c| c.display_name.clone())
+                    .unwrap_or_else(|| install_id.clone());
+                let warning_msg = delete_game_in_prefix_warning_message(&pfx_name, &game_name);
+                items.push(self.render_confirm_banner(
+                    "gp_set_confirm_delete_game_banner",
+                    warning_msg,
+                    "Yes, Delete Data",
+                    t.colors.warning,
+                    t,
+                    cx,
+                ));
+            } else if let Some(target) = confirm_prefix_target {
+                let warning_msg = delete_prefix_warning_message(&target);
+                items.push(self.render_confirm_banner(
+                    "gp_set_confirm_delete_prefix_banner",
+                    warning_msg,
+                    "Yes, Delete Prefix",
+                    t.colors.danger,
+                    t,
+                    cx,
+                ));
+            }
         }
 
         items
@@ -3532,6 +3666,344 @@ impl SettingsPanel {
         ]
     }
 
+    fn copy_system_info(&mut self, cx: &mut Context<Self>) {
+        let sess = self.session.read(cx);
+        let text = format_system_info_for_bug_report(
+            &sess.app_update.current_version,
+            &sess.app_update.current_commit,
+            sess.native_proton.version.as_deref(),
+        );
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.system_info_copied = true;
+        cx.notify();
+    }
+
+    fn render_about_category(&self, t: &DesignTokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let app_update = self.session.read(cx).app_update.clone();
+        let version_badge = if app_update.current_version.trim().is_empty() {
+            "Dev".to_string()
+        } else {
+            format!("v{}", app_update.current_version)
+        };
+
+        let hero_card = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(t.scale.space_md())
+            .p(t.scale.space_md())
+            .rounded(t.radius.md)
+            .bg(t.colors.bg_surface)
+            .border_1()
+            .border_color(t.colors.border_subtle)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(t.scale.space_md())
+                    .child(
+                        img("icons/dolphin-logo.png")
+                            .size(t.scale.top_bar_ring_size())
+                            .flex_shrink_0(),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(t.scale.space_xxs())
+                            .child(
+                                div()
+                                    .text_size(t.typography.lg())
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(t.colors.text_primary)
+                                    .child("Dolphin Launcher"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(t.typography.xs())
+                                    .text_color(t.colors.text_secondary)
+                                    .child("Native Linux game launcher built with Rust & GPUI."),
+                            )
+                            .child(
+                                div()
+                                    .text_size(t.typography.xs())
+                                    .text_color(t.colors.text_muted)
+                                    .child("Author: budicuy · License: MIT"),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .px(t.scale.space_xs())
+                    .py(t.scale.space_xxs())
+                    .rounded(t.radius.sm)
+                    .bg(t.colors.bg_surface_elevated)
+                    .text_size(t.typography.xs())
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(t.colors.accent_primary)
+                    .child(version_badge),
+            )
+            .into_any_element();
+
+        let support_header = div()
+            .pt(t.scale.space_xs())
+            .text_size(t.typography.xs())
+            .font_weight(gpui::FontWeight::BOLD)
+            .text_color(t.colors.text_muted)
+            .child("FEEDBACK & SUPPORT")
+            .into_any_element();
+
+        let links_header = div()
+            .pt(t.scale.space_xs())
+            .text_size(t.typography.xs())
+            .font_weight(gpui::FontWeight::BOLD)
+            .text_color(t.colors.text_muted)
+            .child("LINKS")
+            .into_any_element();
+
+        let copy_label = if self.system_info_copied {
+            "Copied"
+        } else {
+            "Copy Info"
+        };
+
+        vec![
+            hero_card,
+            support_header,
+            self.render_about_link_row(
+                "gp_set_row_about_bug",
+                "gp_set_btn_about_bug",
+                SettingsRow::AboutBugReport,
+                "Bug Report",
+                "Report a crash, download error, or UI issue on GitHub",
+                "Report a Bug",
+                "icons/external-link.svg",
+                BUG_REPORT_ISSUE_URL,
+                t,
+                cx,
+            ),
+            self.render_about_link_row(
+                "gp_set_row_about_game_req",
+                "gp_set_btn_about_game_req",
+                SettingsRow::AboutGameRequest,
+                "Game Request",
+                "Suggest a new Windows PC game to support in Dolphin Launcher",
+                "Request a Game",
+                "icons/external-link.svg",
+                GAME_REQUEST_ISSUE_URL,
+                t,
+                cx,
+            ),
+            self.row_container(
+                "gp_set_row_about_copy_sys",
+                SettingsRow::AboutCopySystemInfo,
+                cx,
+                t,
+            )
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(t.scale.space_md())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(t.scale.space_xxs())
+                    .child(
+                        div()
+                            .text_size(t.typography.sm())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(t.colors.text_primary)
+                            .child("Copy System Info"),
+                    )
+                    .child(
+                        div()
+                            .text_size(t.typography.xs())
+                            .text_color(t.colors.text_muted)
+                            .child("Copy launcher, Proton, OS, and session details for bug reports"),
+                    ),
+            )
+            .child(
+                Button::new(copy_label)
+                    .id("gp_set_btn_about_copy_sys")
+                    .tone(if self.system_info_copied {
+                        ButtonTone::Primary
+                    } else {
+                        ButtonTone::Secondary
+                    })
+                    .size(ButtonSize::Sm)
+                    .icon(
+                        svg()
+                            .path(if self.system_info_copied {
+                                "icons/check.svg"
+                            } else {
+                                "icons/copy.svg"
+                            })
+                            .size(t.scale.icon_sm())
+                            .text_color(if self.system_info_copied {
+                                t.colors.text_on_accent
+                            } else {
+                                t.colors.text_primary
+                            }),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.copy_system_info(cx);
+                    })),
+            )
+            .into_any_element(),
+            self.row_container(
+                "gp_set_row_about_logs",
+                SettingsRow::AboutOpenLogs,
+                cx,
+                t,
+            )
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(t.scale.space_md())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(t.scale.space_xxs())
+                    .child(
+                        div()
+                            .text_size(t.typography.sm())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(t.colors.text_primary)
+                            .child("Game Session Logs"),
+                    )
+                    .child(
+                        div()
+                            .text_size(t.typography.xs())
+                            .text_color(t.colors.text_muted)
+                            .child("Open ~/.cache/dolphin-launcher/ to attach session logs"),
+                    ),
+            )
+            .child(
+                Button::new("Open Folder")
+                    .id("gp_set_btn_about_logs")
+                    .tone(ButtonTone::Secondary)
+                    .size(ButtonSize::Sm)
+                    .icon(
+                        svg()
+                            .path("icons/folder.svg")
+                            .size(t.scale.icon_sm())
+                            .text_color(t.colors.text_primary),
+                    )
+                    .on_click(|_, _, _| {
+                        open_launcher_logs_dir();
+                    }),
+            )
+            .into_any_element(),
+            links_header,
+            self.render_about_link_row(
+                "gp_set_row_about_website",
+                "gp_set_btn_about_website",
+                SettingsRow::AboutWebsite,
+                "Official Website",
+                "dolphinlauncher.vercel.app",
+                "Open Website",
+                "icons/globe.svg",
+                ABOUT_WEBSITE_URL,
+                t,
+                cx,
+            ),
+            self.render_about_link_row(
+                "gp_set_row_about_github",
+                "gp_set_btn_about_github",
+                SettingsRow::AboutGithubRepo,
+                "GitHub Repository",
+                "github.com/budicuy/dolphin-launcher",
+                "Open GitHub",
+                "icons/github.svg",
+                ABOUT_GITHUB_URL,
+                t,
+                cx,
+            ),
+            self.render_about_link_row(
+                "gp_set_row_about_proton",
+                "gp_set_btn_about_proton",
+                SettingsRow::AboutDolphinProton,
+                "Dolphin Proton",
+                "github.com/budicuy/dolphin-proton",
+                "Open Repo",
+                "icons/cpu.svg",
+                ABOUT_PROTON_REPO_URL,
+                t,
+                cx,
+            ),
+        ]
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_about_link_row(
+        &self,
+        row_id: &'static str,
+        btn_id: &'static str,
+        row: SettingsRow,
+        title: &'static str,
+        subtitle: &'static str,
+        button_label: &'static str,
+        icon_path: &'static str,
+        url: &'static str,
+        t: &DesignTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.row_container(row_id, row, cx, t)
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(t.scale.space_md())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(t.scale.space_xxs())
+                    .child(
+                        div()
+                            .text_size(t.typography.sm())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(t.colors.text_primary)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(t.typography.xs())
+                            .text_color(t.colors.text_muted)
+                            .truncate()
+                            .child(subtitle),
+                    ),
+            )
+            .child(
+                Button::new(button_label)
+                    .id(btn_id)
+                    .tone(ButtonTone::Secondary)
+                    .size(ButtonSize::Sm)
+                    .icon(
+                        svg()
+                            .path(icon_path)
+                            .size(t.scale.icon_sm())
+                            .text_color(t.colors.text_primary),
+                    )
+                    .on_click(move |_, _, _| {
+                        open_external_url(url);
+                    }),
+            )
+            .into_any_element()
+    }
+
     fn render_confirm_banner(
         &self,
         id: &'static str,
@@ -3802,6 +4274,7 @@ impl Render for SettingsPanel {
             SettingsCategory::Proton => self.render_proton_category(&t, cx),
             SettingsCategory::Prefixes => self.render_prefixes_category(&t, cx),
             SettingsCategory::Updates => self.render_updates_category(&t, cx),
+            SettingsCategory::About => self.render_about_category(&t, cx),
         };
 
         let mut content = div()
@@ -3876,7 +4349,8 @@ mod tests {
                 SettingsCategory::General
                 | SettingsCategory::Downloads
                 | SettingsCategory::Storage
-                | SettingsCategory::Prefixes => 0,
+                | SettingsCategory::Prefixes
+                | SettingsCategory::About => 0,
             };
             assert_eq!(
                 settings_category_badge_count(cat, &proton, &app_update),
@@ -4162,6 +4636,7 @@ mod tests {
                             SettingsCategory::Proton,
                             SettingsCategory::Prefixes,
                             SettingsCategory::Updates,
+                            SettingsCategory::About,
                         ] {
                             assert!(panel.handle_gamepad_command(
                                 GamepadCommand::Navigate(Direction::Down),
@@ -4177,9 +4652,15 @@ mod tests {
                             window,
                             cx
                         ));
-                        assert_eq!(panel.active_category(), SettingsCategory::Updates);
+                        assert_eq!(panel.active_category(), SettingsCategory::About);
 
-                        // Step back up to Prefixes to verify empty Prefixes stays in Rail
+                        // Step back up to Prefixes (About -> Updates -> Prefixes) to verify empty Prefixes stays in Rail
+                        assert!(panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Up),
+                            window,
+                            cx
+                        ));
+                        assert_eq!(panel.active_category(), SettingsCategory::Updates);
                         assert!(panel.handle_gamepad_command(
                             GamepadCommand::Navigate(Direction::Up),
                             window,

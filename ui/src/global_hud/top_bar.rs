@@ -15,6 +15,8 @@ use gpui::{
 
 /// Official Dolphin Launcher GitHub repository URL opened by the top-bar GitHub icon button.
 pub const GITHUB_REPO_URL: &str = "https://github.com/budicuy/dolphin-launcher";
+/// Official Dolphin Launcher website URL opened by the top-bar Website icon button.
+pub const OFFICIAL_WEBSITE_URL: &str = "https://dolphinlauncher.vercel.app/";
 
 /// Returns `1` when a newer Dolphin Proton build is available, otherwise `0`.
 pub fn proton_update_badge_count(proton: &NativeProtonStatus) -> usize {
@@ -90,6 +92,7 @@ pub fn render_top_right_badges(
     on_toggle_downloads: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     on_toggle_settings: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     on_toggle_notifications: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+    on_open_website: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     on_open_github: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     t: &DesignTokens,
 ) -> AnyElement {
@@ -127,6 +130,14 @@ pub fn render_top_right_badges(
             notification_count,
             None,
             on_toggle_notifications,
+            t,
+        ))
+        .child(render_top_icon_chip(
+            "global-hud-website-chip",
+            "icons/globe.svg",
+            0,
+            None,
+            on_open_website,
             t,
         ))
         .child(render_top_icon_chip(
