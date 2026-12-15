@@ -41,6 +41,8 @@ impl DownloadSlotCoordinator {
     }
 }
 
+pub(crate) type ActiveXxmiBridgeEntry = (Option<u32>, tokio::sync::oneshot::Sender<()>);
+
 pub struct LinuxBackendInner {
     pub(crate) config: LinuxBackendConfig,
     pub(crate) store: LinuxConfigStore,
@@ -50,7 +52,7 @@ pub struct LinuxBackendInner {
     pub(crate) running_installs: std::sync::Mutex<HashMap<InstallId, RunningState>>,
     pub(crate) connectivity: std::sync::Mutex<dolphin_domain::ConnectivityStatus>,
     pub(crate) active_launch_handles: std::sync::Mutex<HashMap<InstallId, RunningProcessSession>>,
-    pub(crate) active_xxmi_bridges: std::sync::Mutex<HashMap<InstallId, tokio::sync::oneshot::Sender<()>>>,
+    pub(crate) active_xxmi_bridges: std::sync::Mutex<HashMap<InstallId, ActiveXxmiBridgeEntry>>,
     pub(crate) queue: Arc<QueueCoordinator>,
     pub(crate) media_cache: media_cache::MediaCacheService,
     pub(crate) manifest_registry: game_manifest::GameManifestRegistry,
@@ -139,12 +141,15 @@ impl LinuxBackendInner {
     }
 
     pub(crate) fn terminate_xxmi_bridge_for_install(&self, install_id: &str) {
-        if let Some(cancel_tx) = self
+        if let Some((pgid_opt, cancel_tx)) = self
             .active_xxmi_bridges
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(install_id)
         {
+            if let Some(pgid) = pgid_opt {
+                crate::ops::launch_ops::kill_process_group_sigkill(pgid);
+            }
             let _ = cancel_tx.send(());
         }
     }

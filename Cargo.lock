@@ -1725,8 +1725,10 @@ dependencies = [
  "dolphin-silver-palace-bridge",
  "dolphin-storage",
  "dolphin-wine-prefix",
+ "dolphin-xxmi-bridge",
  "flate2",
  "hex",
+ "libc",
  "md-5",
  "reqwest",
  "serde",
@@ -1735,6 +1737,7 @@ dependencies = [
  "tar",
  "tempfile",
  "tokio",
+ "zip",
  "zstd",
 ]
 

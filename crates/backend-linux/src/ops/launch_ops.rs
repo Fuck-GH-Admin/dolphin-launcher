@@ -775,18 +775,42 @@ pub(crate) fn resolve_effective_launch_args(
     (resolved, forced_notice)
 }
 
+/// Synchronously sends `SIGKILL` to an entire Unix process group (`-pgid`) so both
+/// `dolphin-proton` and its child `wine`/`dolphin-xxmi-bridge.exe` terminate without
+/// invoking `wineserver -k` (preserving sibling games in a shared prefix).
+pub(crate) fn kill_process_group_sigkill(pgid: u32) {
+    #[cfg(unix)]
+    if let Ok(pid) = i32::try_from(pgid)
+        && pid > 1
+    {
+        // SAFETY: Sending SIGKILL to a validated process group (-pid) created via process_group(0).
+        unsafe {
+            let _ = libc::kill(-pid, libc::SIGKILL);
+        }
+    }
+}
+
 /// Derives `--target <exe>` for `dolphin-xxmi-bridge.exe` from the installed executable's filename
-/// (handling e.g. CN `YuanShen.exe`), falling back to `pkg.default_target_exe()`.
+/// (handling e.g. CN `YuanShen.exe`), mapping known outer launcher stubs (`Wuthering Waves.exe`)
+/// to the real DX11 game binary, and falling back to `pkg.default_target_exe()`.
 pub(crate) fn resolve_xxmi_target_exe(
     executable_path: &Path,
     pkg: dolphin_domain::XxmiPackageId,
 ) -> String {
-    executable_path
+    let raw = executable_path
         .file_name()
         .and_then(|n| n.to_str())
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+        .filter(|s| !s.is_empty());
+    if pkg == dolphin_domain::XxmiPackageId::Wwmi
+        && raw.is_some_and(|n| n.eq_ignore_ascii_case("Wuthering Waves.exe"))
+    {
+        return pkg
+            .default_target_exe()
+            .unwrap_or("Client-Win64-Shipping.exe")
+            .to_string();
+    }
+    raw.map(str::to_string)
         .or_else(|| pkg.default_target_exe().map(str::to_string))
         .unwrap_or_default()
 }
@@ -838,8 +862,12 @@ async fn spawn_xxmi_prelaunch_hook(
             proton_bin.display()
         ))
     })?;
+    let pgid = child.id();
 
     let stdout = child.stdout.take().ok_or_else(|| {
+        if let Some(id) = pgid {
+            kill_process_group_sigkill(id);
+        }
         let _ = child.start_kill();
         BackendError::Runtime("XXMI bridge did not expose stdout pipe".into())
     })?;
@@ -873,11 +901,17 @@ async fn spawn_xxmi_prelaunch_hook(
     match ready_res {
         Ok(Ok(())) => {}
         Ok(Err(err)) => {
+            if let Some(id) = pgid {
+                kill_process_group_sigkill(id);
+            }
             let _ = child.start_kill();
             let _ = child.wait().await;
             return Err(err);
         }
         Err(_) => {
+            if let Some(id) = pgid {
+                kill_process_group_sigkill(id);
+            }
             let _ = child.start_kill();
             let _ = child.wait().await;
             return Err(BackendError::Runtime(
@@ -906,7 +940,7 @@ async fn spawn_xxmi_prelaunch_hook(
                 .active_xxmi_bridges
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .insert(install_id.to_string(), cancel_tx);
+                .insert(install_id.to_string(), (pgid, cancel_tx));
             tokio::spawn(async move {
                 let drain = async {
                     let mut sink = String::new();
@@ -923,6 +957,9 @@ async fn spawn_xxmi_prelaunch_hook(
                         let _ = child.wait().await;
                     } => {}
                     _ = &mut cancel_rx => {
+                        if let Some(id) = pgid {
+                            kill_process_group_sigkill(id);
+                        }
                         let _ = child.start_kill();
                         let _ = child.wait().await;
                     }
@@ -1854,6 +1891,31 @@ mod tests {
             super::resolve_xxmi_target_exe(Path::new(""), dolphin_domain::XxmiPackageId::Srmi),
             "StarRail.exe"
         );
+        assert_eq!(
+            super::resolve_xxmi_target_exe(
+                Path::new("/games/wuwa/Wuthering Waves.exe"),
+                dolphin_domain::XxmiPackageId::Wwmi,
+            ),
+            "Client-Win64-Shipping.exe"
+        );
+    }
+
+    #[test]
+    fn terminate_xxmi_bridge_kills_entire_process_group_synchronously() {
+        use std::os::unix::process::CommandExt;
+
+        let mut cmd = std::process::Command::new("sh");
+        cmd.args(["-c", "sleep 30 & wait"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .process_group(0);
+        let mut child = cmd.spawn().expect("spawn process group");
+        let pgid = child.id();
+
+        super::kill_process_group_sigkill(pgid);
+        let status = child.wait().expect("reap killed child");
+        assert!(!status.success(), "process group must be terminated by SIGKILL");
     }
 
     #[test]

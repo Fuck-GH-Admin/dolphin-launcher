@@ -59,7 +59,10 @@ impl Drop for LinuxBackend {
                 .active_xxmi_bridges
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            for (_, tx) in bridges.drain() {
+            for (_, (pgid_opt, tx)) in bridges.drain() {
+                if let Some(pgid) = pgid_opt {
+                    crate::ops::launch_ops::kill_process_group_sigkill(pgid);
+                }
                 let _ = tx.send(());
             }
         }
