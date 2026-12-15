@@ -3,14 +3,13 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    ObjectFit, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement,
-    Styled, StyledImage, Window, div, img, prelude::FluentBuilder, svg,
+    App, AppContext, ColorExt, Context, Entity, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, ObjectFit, ParentElement, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, StyledImage, Window, div, img, prelude::FluentBuilder, svg,
 };
 use dolphin_backend_api::LauncherBackend;
 use dolphin_components::{
-    Button, ButtonSize, ButtonTone, DesignTokens, PathInput, SurfaceCard, SurfacePadding, ThemeExt,
-    TooltipWrapper,
+    Button, ButtonSize, ButtonTone, DesignTokens, PathInput, ThemeExt, TooltipWrapper,
 };
 use dolphin_gamepad::{Direction, GamepadCommand, InputMode};
 use dolphin_setup_wizard::{SetupSubmitInput, validate_and_build_setup_patch};
@@ -65,17 +64,15 @@ fn setup_focus_targets() -> Vec<SetupFocusTarget> {
     ]
 }
 
-/// First-run onboarding view configuring native `Dolphin Proton` status and install/prefix paths.
+/// First-run onboarding view configuring default install and prefix storage paths.
 pub struct SetupScreen {
     backend: Arc<dyn LauncherBackend>,
-    session: Entity<SessionEntity>,
     focus_handle: FocusHandle,
     scroll_handle: ScrollHandle,
     focused_target_idx: Option<usize>,
     edit_state: TwoStageEditState,
     default_install_dir_input: Entity<PathInput>,
     default_prefix_dir_input: Entity<PathInput>,
-    info_proton: Entity<TooltipWrapper>,
     info_install_dir: Entity<TooltipWrapper>,
     info_prefix_dir: Entity<TooltipWrapper>,
     submitting: bool,
@@ -100,10 +97,6 @@ impl SetupScreen {
             input
         });
 
-        let info_proton = make_setup_info_badge(
-            "Native Arch Linux Dolphin Proton runner for running Windows games directly.",
-            cx,
-        );
         let info_install_dir = make_setup_info_badge(
             "Default folder where new games are downloaded and installed. Keep the default or change it to match your drive.",
             cx,
@@ -119,14 +112,12 @@ impl SetupScreen {
 
         Self {
             backend,
-            session,
             focus_handle: cx.focus_handle(),
             scroll_handle: ScrollHandle::new(),
             focused_target_idx: None,
             edit_state: TwoStageEditState::default(),
             default_install_dir_input,
             default_prefix_dir_input,
-            info_proton,
             info_install_dir,
             info_prefix_dir,
             submitting: false,
@@ -273,20 +264,6 @@ impl Focusable for SetupScreen {
 impl Render for SetupScreen {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *cx.tokens();
-        let sess = self.session.read(cx);
-        let native_proton = sess.native_proton.clone();
-
-        let proton_badge_text = if native_proton.installed {
-            let ver = native_proton.version.as_deref().unwrap_or("Native");
-            format!("Installed ({ver})")
-        } else {
-            "Dolphin Proton not installed".to_string()
-        };
-        let proton_badge_color = if native_proton.installed {
-            t.colors.accent_primary
-        } else {
-            t.colors.warning
-        };
 
         let gamepad_active = current_input_mode(cx) == InputMode::Gamepad;
         let targets = setup_focus_targets();
@@ -297,172 +274,121 @@ impl Render for SetupScreen {
             None
         };
 
+        let logo_w = gpui::Pixels::from(f32::from(t.scale.home_brand_logo_width()) * 0.85);
+        let logo_h = gpui::Pixels::from(f32::from(t.scale.home_brand_logo_height()) * 0.85);
+
+        let hero_header = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(t.scale.space_xs())
+            .child(
+                img("logo/logo-horizontal.png")
+                    .w(logo_w)
+                    .h(logo_h)
+                    .object_fit(ObjectFit::Contain)
+                    .flex_shrink_0(),
+            )
+            .child(
+                div()
+                    .text_center()
+                    .text_size(t.typography.sm())
+                    .text_color(t.colors.text_secondary)
+                    .child("Choose your default storage folders to get started."),
+            );
+
         let card = div()
             .id("setup_screen_card")
             .w(t.scale.modal_max_width())
             .max_w_full()
-            .max_h_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll_handle)
             .p(t.scale.space_xl())
             .rounded(t.radius.xl)
-            .bg(t.colors.bg_surface_elevated)
+            .bg(t.colors.bg_canvas.opacity(0.88))
             .border_1()
-            .border_color(t.colors.border_subtle)
+            .border_color(t.colors.border_strong.opacity(0.65))
+            .shadow_lg()
             .flex()
             .flex_col()
-            .gap(t.scale.space_lg())
+            .gap(t.scale.space_md())
             .child(
                 div()
+                    .p(t.scale.space_md())
+                    .rounded(t.radius.lg)
+                    .bg(t.colors.bg_surface.opacity(0.78))
+                    .border_1()
+                    .border_color(t.colors.border_subtle)
                     .flex()
                     .flex_col()
-                    .gap(t.scale.space_xxs())
+                    .gap(t.scale.space_xs())
                     .child(
                         div()
-                            .text_size(t.typography.lg())
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(t.colors.text_primary)
-                            .child("Welcome to Dolphin Launcher"),
+                            .flex()
+                            .items_center()
+                            .gap(t.scale.space_xs())
+                            .child(
+                                svg()
+                                    .path("icons/folder.svg")
+                                    .size(t.scale.icon_sm())
+                                    .text_color(t.colors.accent_primary)
+                                    .flex_shrink_0(),
+                            )
+                            .child(
+                                div()
+                                    .text_size(t.typography.sm())
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(t.colors.text_primary)
+                                    .child("Game Install Directory"),
+                            )
+                            .child(self.info_install_dir.clone()),
                     )
+                    .child({
+                        self.default_install_dir_input.read(cx).set_focus_rings(
+                            active_target == Some(SetupFocusTarget::InstallDirText),
+                            active_target == Some(SetupFocusTarget::InstallDirBrowse),
+                        );
+                        self.default_install_dir_input.clone()
+                    }),
+            )
+            .child(
+                div()
+                    .p(t.scale.space_md())
+                    .rounded(t.radius.lg)
+                    .bg(t.colors.bg_surface.opacity(0.78))
+                    .border_1()
+                    .border_color(t.colors.border_subtle)
+                    .flex()
+                    .flex_col()
+                    .gap(t.scale.space_xs())
                     .child(
                         div()
-                            .text_size(t.typography.sm())
-                            .text_color(t.colors.text_secondary)
-                            .child("Configure your storage directories and review the Linux runtime before starting."),
-                    ),
-            )
-            .child(
-                SurfaceCard::new().padding(SurfacePadding::Md).child(
-                    div()
-                        .id("setup_native_proton_card")
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(t.scale.space_sm())
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(t.scale.space_sm())
-                                .child(
-                                    div()
-                                        .size(t.scale.control_height_sm())
-                                        .rounded(t.radius.sm)
-                                        .bg(t.colors.accent_soft)
-                                        .border_1()
-                                        .border_color(t.colors.accent_primary)
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(
-                                            svg()
-                                                .path("icons/check.svg")
-                                                .size(t.scale.icon_sm())
-                                                .text_color(t.colors.accent_primary),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap(t.scale.space_xs())
-                                                .child(
-                                                    div()
-                                                        .text_size(t.typography.sm())
-                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                        .text_color(t.colors.text_primary)
-                                                        .child("Dolphin Proton (Native)"),
-                                                )
-                                                .child(self.info_proton.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(t.typography.xs())
-                                                .text_color(proton_badge_color)
-                                                .child(proton_badge_text),
-                                        )
-                                        .when(
-                                            native_proton.health
-                                                == dolphin_domain::ProtonHealth::NotInstalled,
-                                            |col| {
-                                                col.child(
-                                                    div()
-                                                        .id("setup_native_proton_auto_download_hint")
-                                                        .text_size(t.typography.xs())
-                                                        .text_color(t.colors.text_muted)
-                                                        .child("Dolphin Proton will be downloaded automatically next to your chosen prefix folder right after setup completes."),
-                                                )
-                                            },
-                                        ),
-                                ),
-                        ),
-                ),
-            )
-            .child(
-                SurfaceCard::new().padding(SurfacePadding::Md).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(t.scale.space_sm())
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(t.scale.space_xxs())
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(t.scale.space_xs())
-                                        .child(
-                                            div()
-                                                .text_size(t.typography.sm())
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(t.colors.text_primary)
-                                                .child("Game Install Directory (Optional)"),
-                                        )
-                                        .child(self.info_install_dir.clone()),
-                                )
-                                .child({
-                                    self.default_install_dir_input.read(cx).set_focus_rings(
-                                        active_target == Some(SetupFocusTarget::InstallDirText),
-                                        active_target == Some(SetupFocusTarget::InstallDirBrowse),
-                                    );
-                                    self.default_install_dir_input.clone()
-                                }),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(t.scale.space_xxs())
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(t.scale.space_xs())
-                                        .child(
-                                            div()
-                                                .text_size(t.typography.sm())
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(t.colors.text_primary)
-                                                .child("Wine / Proton Prefix Location (Optional)"),
-                                        )
-                                        .child(self.info_prefix_dir.clone()),
-                                )
-                                .child({
-                                    self.default_prefix_dir_input.read(cx).set_focus_rings(
-                                        active_target == Some(SetupFocusTarget::PrefixDirText),
-                                        active_target == Some(SetupFocusTarget::PrefixDirBrowse),
-                                    );
-                                    self.default_prefix_dir_input.clone()
-                                }),
-                        ),
-                ),
+                            .flex()
+                            .items_center()
+                            .gap(t.scale.space_xs())
+                            .child(
+                                svg()
+                                    .path("icons/layers.svg")
+                                    .size(t.scale.icon_sm())
+                                    .text_color(t.colors.accent_primary)
+                                    .flex_shrink_0(),
+                            )
+                            .child(
+                                div()
+                                    .text_size(t.typography.sm())
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(t.colors.text_primary)
+                                    .child("Wine / Proton Prefix Location"),
+                            )
+                            .child(self.info_prefix_dir.clone()),
+                    )
+                    .child({
+                        self.default_prefix_dir_input.read(cx).set_focus_rings(
+                            active_target == Some(SetupFocusTarget::PrefixDirText),
+                            active_target == Some(SetupFocusTarget::PrefixDirBrowse),
+                        );
+                        self.default_prefix_dir_input.clone()
+                    }),
             )
             .children(self.validation_error.as_ref().map(|err| {
                 div()
@@ -473,8 +399,17 @@ impl Render for SetupScreen {
             .child(
                 div()
                     .w_full()
+                    .pt(t.scale.space_xs())
                     .flex()
-                    .justify_end()
+                    .items_center()
+                    .justify_between()
+                    .gap(t.scale.space_md())
+                    .child(
+                        div()
+                            .text_size(t.typography.xs())
+                            .text_color(t.colors.text_muted)
+                            .child("You can change these paths anytime in Settings."),
+                    )
                     .child(
                         div()
                             .rounded(t.radius.md)
@@ -484,9 +419,9 @@ impl Render for SetupScreen {
                             )
                             .child(
                                 Button::primary(if self.submitting {
-                                    "Menyiapkan..."
+                                    "Starting..."
                                 } else {
-                                    "Lanjutkan"
+                                    "Continue"
                                 })
                                 .tone(ButtonTone::Primary)
                                 .size(ButtonSize::Md)
@@ -516,7 +451,18 @@ impl Render for SetupScreen {
                     .size_full()
                     .object_fit(ObjectFit::Cover),
             )
-            .child(div().relative().child(card))
+            .child(
+                div()
+                    .relative()
+                    .max_w_full()
+                    .max_h_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(t.scale.space_lg())
+                    .child(hero_header)
+                    .child(card),
+            )
     }
 }
 
