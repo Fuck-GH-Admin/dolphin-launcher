@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-15
+
+### Added
+- **In-app release changelog history:** Added an always-visible Release Changelog card in **Settings → Dolphin Proton** and **Settings → Launcher Updates** showing the last 5 GitHub Releases in an expandable accordion with formatted notes, a 15-minute local disk cache (refreshed immediately on **Check Update**), and direct links to each GitHub Release page.
+- **Per-game prefix size display:** Added individual data size badges next to each game under **Settings → Prefix Management** (`PER-GAME PREFIX DATA`), summing each game's Wine AppData and non-symlink overlay files.
+
+### Changed
+- **Interface Mode card selector:** Replaced the `Gamepad Mode UI` toggle in **Settings → General & UI** with two icon cards (**Classic Mode** and **Gamepad Mode**) supporting mouse click as well as keyboard/gamepad Left/Right navigation.
+- **Disabled `Stable` update channel:** Marked the `Stable` channel as `Stable · Coming Soon` and disabled switching to it until the first stable release is ready.
+
+### Fixed
+- **Shared prefix size accuracy:** Updated **Prefix Management** to measure only the active Wine prefix (`pfx/`) instead of including the adjacent `shadercache/` directory.
+
 ## [0.10.0] - 2026-12-14
 
 ### Added
@@ -259,7 +272,8 @@ First public beta release of Dolphin Launcher, a native Linux desktop and gamepa
 - Vulkan-capable GPU
 - Wayland or X11 desktop session
 
-[Unreleased]: https://github.com/budicuy/dolphin-launcher/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/budicuy/dolphin-launcher/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/budicuy/dolphin-launcher/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/budicuy/dolphin-launcher/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/budicuy/dolphin-launcher/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/budicuy/dolphin-launcher/compare/v0.7.0...v0.8.0
