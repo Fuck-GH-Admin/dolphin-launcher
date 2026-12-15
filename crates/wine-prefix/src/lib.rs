@@ -442,7 +442,8 @@ pub fn list_prefixes_for_schema(dirs: &LinuxDirs, schema: &ConfigFileSchema) -> 
                 }
             }
             let is_shared = name.eq_ignore_ascii_case("shared") || used_by_install_ids.len() > 1;
-            let size_bytes = calculate_dir_size_bytes(&path);
+            let effective_pfx = resolve_effective_wineprefix(&path);
+            let size_bytes = calculate_dir_size_bytes(&effective_pfx);
             entries.push(PrefixEntryInfo {
                 name,
                 path: path_str,

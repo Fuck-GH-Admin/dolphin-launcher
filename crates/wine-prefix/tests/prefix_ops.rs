@@ -130,7 +130,7 @@ fn test_list_prefixes_for_schema_sorts_shared_first_and_detects_appdata() {
             .join("AppData/LocalLow/miHoYo/ZenlessZoneZero"),
     )
     .expect("orphan zzz appdata");
-    fs::write(legacy_orphan.join("marker.txt"), b"12345").expect("write marker");
+    fs::write(legacy_orphan.join("pfx/marker.txt"), b"12345").expect("write marker");
 
     let mut schema = ConfigFileSchema::for_dirs(&dirs);
     schema.installs.push(PersistedInstall {
@@ -477,6 +477,10 @@ fn list_prefixes_for_schema_excludes_overlays_directory() {
 
     let shared = shared_prefix_path(&dirs.prefixes_dir());
     seed_shared_prefix(&shared, Some("10.0-1"), true);
+    // Shader cache alongside pfx/ must NOT be counted in Prefix Management's prefix size.
+    let sc_dir = shared.join("shadercache");
+    fs::create_dir_all(&sc_dir).expect("create shadercache");
+    fs::write(sc_dir.join("big_shader.bin"), vec![0xCCu8; 64 * 1024]).expect("write shader");
     ensure_game_overlay_prefix(&dirs.prefixes_dir(), &shared, "hsr").expect("create overlay");
 
     // Also create a case-variant directory to ensure case-insensitive exclusion.
@@ -486,6 +490,11 @@ fn list_prefixes_for_schema_excludes_overlays_directory() {
     let entries = list_prefixes_for_schema(&dirs, &schema);
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].name, "SHARED");
+    assert!(
+        entries[0].size_bytes < 32 * 1024,
+        "SHARED prefix size must measure pfx/ only, excluding shadercache/ (got {})",
+        entries[0].size_bytes
+    );
     assert!(entries
         .iter()
         .all(|e| !e.name.eq_ignore_ascii_case(OVERLAYS_DIR_NAME)));

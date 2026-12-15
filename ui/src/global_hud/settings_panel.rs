@@ -1609,7 +1609,7 @@ impl SettingsPanel {
         t: &DesignTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut card = div()
+        div()
             .id(id)
             .flex_1()
             .min_w_0()
@@ -1686,18 +1686,8 @@ impl SettingsPanel {
                             .truncate()
                             .child(subtitle),
                     ),
-            );
-
-        if active {
-            card = card.child(
-                svg()
-                    .path("icons/check.svg")
-                    .size(t.scale.icon_sm())
-                    .text_color(t.colors.accent_primary),
-            );
-        }
-
-        card.into_any_element()
+            )
+            .into_any_element()
     }
 
     fn render_toggle_row(
