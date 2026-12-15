@@ -788,6 +788,8 @@ impl RootShell {
                     }
                     GamepadCommand::OpenContextMenu => {
                         self.global_hud.update(cx, |hud, cx| hud.close_drawer(cx));
+                        self.library_view
+                            .update(cx, |v, cx| v.reset_for_overlay_open(cx));
                         self.navigation.update(cx, |nav, cx| {
                             nav.open_library();
                             cx.notify();
@@ -908,6 +910,8 @@ impl RootShell {
                 true
             }
             GamepadCommand::OpenContextMenu => {
+                self.library_view
+                    .update(cx, |v, cx| v.reset_for_overlay_open(cx));
                 self.navigation.update(cx, |nav, cx| {
                     nav.open_library();
                     cx.notify();
@@ -1195,6 +1199,17 @@ impl Render for RootShell {
                         changed
                     });
                     if !dismissed {
+                        if !this.is_gamepad_mode_ui(cx)
+                            && this.navigation.read(cx).main_view == MainView::Library
+                            && this.library_view.read(cx).is_capturing_back(window, cx)
+                        {
+                            this.library_view.update(cx, |v, cx| {
+                                v.handle_gamepad_command(GamepadCommand::Back, window, cx);
+                            });
+                            this.focus_handle.focus(window, cx);
+                            cx.stop_propagation();
+                            return;
+                        }
                         let can_show_stage = {
                             let lib = this._library.read(cx);
                             !lib.installs.is_empty()

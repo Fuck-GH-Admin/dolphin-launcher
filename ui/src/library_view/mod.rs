@@ -280,7 +280,7 @@ impl LibraryView {
         let search_input = cx.new(|cx| TextInput::new(cx).placeholder("Search games..."));
 
         cx.observe(&search_input, |this, _, cx| {
-            if this.gamepad_overlay_mode {
+            if this.focused_target.is_some() {
                 this.clamp_focus_to_current_items(cx);
             }
             cx.notify();
@@ -288,7 +288,7 @@ impl LibraryView {
         .detach();
 
         cx.observe(&library, |this, _, cx| {
-            if this.gamepad_overlay_mode {
+            if this.focused_target.is_some() {
                 this.clamp_focus_to_current_items(cx);
             }
             cx.notify();
@@ -755,7 +755,7 @@ impl Render for LibraryView {
         }
         self.focus_bounds.borrow_mut().clear();
 
-        let show_focus = self.gamepad_overlay_mode && should_show_focus_ring(cx);
+        let show_focus = should_show_focus_ring(cx);
 
         let mut filter_pills = div().flex().items_center().gap(t.scale.space_xs());
         for (filter, label) in FILTER_OPTIONS {
@@ -807,7 +807,7 @@ impl Render for LibraryView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     crate::play_ui_sfx(cx, UiSfxKind::Move);
                     this.active_filter = filter;
-                    if this.gamepad_overlay_mode {
+                    if this.focused_target.is_some() {
                         this.clamp_focus_to_current_items(cx);
                     }
                     cx.notify();
