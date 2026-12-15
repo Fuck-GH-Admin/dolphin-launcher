@@ -31,7 +31,10 @@ impl GameSettingsModal {
                 };
 
                 let delete_game_files_card = if !is_local_game {
-                    Some(
+                    Some(self.gamepad_focus_ring(
+                        SettingsFocusTarget::DeleteGameFiles,
+                        t,
+                        cx,
                         div()
                             .p(t.scale.space_md())
                             .bg(t.colors.bg_surface)
@@ -47,19 +50,14 @@ impl GameSettingsModal {
                                     .text_color(t.colors.text_primary)
                                     .child("Delete Game Files on Disk"),
                             )
-                            .child(self.gamepad_focus_ring(
-                                SettingsFocusTarget::DeleteGameFiles,
-                                t,
+                            .child(focusable_toggle(
+                                "gs_delete_game_files_toggle",
+                                &self.delete_game_files_toggle_focus,
+                                self.delete_game_files_toggle.clone(),
+                                window,
                                 cx,
-                                focusable_toggle(
-                                    "gs_delete_game_files_toggle",
-                                    &self.delete_game_files_toggle_focus,
-                                    self.delete_game_files_toggle.clone(),
-                                    window,
-                                    cx,
-                                ),
                             )),
-                    )
+                    ))
                 } else {
                     None
                 };
@@ -102,7 +100,10 @@ impl GameSettingsModal {
                             ),
                     )
                     .when_some(delete_game_files_card, |d, card| d.child(card))
-                    .child({
+                    .child(self.gamepad_focus_ring(
+                        SettingsFocusTarget::DeletePrefix,
+                        t,
+                        cx,
                         div()
                             .p(t.scale.space_md())
                             .bg(t.colors.bg_surface)
@@ -123,17 +124,12 @@ impl GameSettingsModal {
                                             .text_color(t.colors.text_primary)
                                             .child("Delete Game Data in Shared Prefix"),
                                     )
-                                    .child(self.gamepad_focus_ring(
-                                        SettingsFocusTarget::DeletePrefix,
-                                        t,
+                                    .child(focusable_toggle(
+                                        "gs_delete_prefix_toggle",
+                                        &self.delete_prefix_toggle_focus,
+                                        self.delete_prefix_toggle.clone(),
+                                        window,
                                         cx,
-                                        focusable_toggle(
-                                            "gs_delete_prefix_toggle",
-                                            &self.delete_prefix_toggle_focus,
-                                            self.delete_prefix_toggle.clone(),
-                                            window,
-                                            cx,
-                                        ),
                                     )),
                             )
                             .child(
@@ -141,9 +137,12 @@ impl GameSettingsModal {
                                     .text_size(t.typography.xs())
                                     .text_color(t.colors.text_muted)
                                     .child("Removes only this game's AppData/config inside the shared prefix. The shared Wine prefix and other games will not be deleted."),
-                            )
-                    })
-                    .child(
+                            ),
+                    ))
+                    .child(self.gamepad_focus_ring(
+                        SettingsFocusTarget::AckToggle,
+                        t,
+                        cx,
                         // Ack toggle
                         div()
                             .p(t.scale.space_md())
@@ -164,19 +163,14 @@ impl GameSettingsModal {
                                     .text_color(t.colors.text_primary)
                                     .child("I understand this action is irreversible and will remove this game."),
                             )
-                            .child(self.gamepad_focus_ring(
-                                SettingsFocusTarget::AckToggle,
-                                t,
+                            .child(focusable_toggle(
+                                "gs_ack_toggle",
+                                &self.ack_toggle_focus,
+                                self.ack_toggle.clone(),
+                                window,
                                 cx,
-                                focusable_toggle(
-                                    "gs_ack_toggle",
-                                    &self.ack_toggle_focus,
-                                    self.ack_toggle.clone(),
-                                    window,
-                                    cx,
-                                ),
                             )),
-                    )
+                    ))
                     .child({
                         // Big Danger Action Button
                         let entity_uninstall = cx.entity().clone();
