@@ -294,6 +294,7 @@ impl GamepadShell {
         cx: &mut Context<Self>,
     ) -> Self {
         let settings_panel = global_hud.read(cx).settings_panel().clone();
+        let overview_scroll = ScrollHandle::new();
         let game_settings_modal = cx.new(|cx| {
             let mut modal = GameSettingsModal::new(
                 Arc::clone(&backend),
@@ -303,6 +304,7 @@ impl GamepadShell {
                 cx,
             );
             modal.set_embedded_mode(true, cx);
+            modal.set_external_scroll(overview_scroll.clone());
             modal
         });
 
@@ -455,7 +457,7 @@ impl GamepadShell {
             focus_anim_gen: 0,
             morph_gen: 0,
             morph_timer_task: None,
-            overview_scroll: ScrollHandle::new(),
+            overview_scroll,
             game_settings_modal,
             library_view,
             library_anim_started_at: None,
@@ -1069,7 +1071,6 @@ impl GamepadShell {
         let active_tab = self.controller.active_detail_tab();
 
         if let GamepadCommand::ScrollY(delta) = cmd
-            && active_tab == GamepadDetailTab::Overview
             && !matches!(self.detail_focus, DetailFocusZone::EmbeddedTabContent)
         {
             let step = cx.global::<DesignTokens>().scale.gamepad_scroll_step();
@@ -1244,6 +1245,7 @@ impl GamepadShell {
                     });
                     if outcome == EmbeddedNavOutcome::ExitTop {
                         self.detail_focus = DetailFocusZone::Tab(active_tab);
+                        self.scroll_overview_to_top();
                         self.play_sfx(Some(UiSfxKind::Move));
                     }
                 }

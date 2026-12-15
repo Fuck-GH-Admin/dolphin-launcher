@@ -117,12 +117,8 @@ pub fn render_detail_view(
     let tab_content: AnyElement =
         if !props.is_installed || props.active_tab == GamepadDetailTab::Overview {
             div()
-                .id("gamepad-detail-overview-scroll")
+                .id("gamepad-detail-overview-content")
                 .w_full()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(props.overview_scroll)
                 .child(render_overview_tab(
                     props.title,
                     props.description,
@@ -133,9 +129,7 @@ pub fn render_detail_view(
                 .into_any_element()
         } else {
             div()
-                .size_full()
-                .flex_1()
-                .min_h_0()
+                .w_full()
                 .child(props.game_settings_modal.clone())
                 .into_any_element()
         };
@@ -338,7 +332,9 @@ pub fn render_detail_view(
     let hero_banner_base = div()
         .id("gamepad-morph-hero-banner")
         .w_full()
-        .when(!is_animating, |this| this.h(relative(0.46)))
+        .when(!is_animating, |this| {
+            this.h(gpui::Pixels::from(hero_target_h))
+        })
         .flex_shrink_0()
         .relative()
         .overflow_hidden()
@@ -390,8 +386,8 @@ pub fn render_detail_view(
     let sheet_inner = div()
         .id("gamepad-detail-sheet-body")
         .w_full()
-        .flex_1()
-        .min_h_0()
+        .when(is_animating, |this| this.flex_1().min_h_0())
+        .when(!is_animating, |this| this.flex_shrink_0())
         .bg(t.colors.bg_canvas)
         .border_t_1()
         .border_color(t.colors.border_subtle)
@@ -634,6 +630,35 @@ pub fn render_detail_view(
 
     let border_col = t.colors.border_gamepad_card_focus;
 
+    if !is_animating {
+        let unified_scroll = div()
+            .id("gamepad-detail-unified-scroll")
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(props.overview_scroll)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(hero_banner_el)
+                    .child(sheet_el),
+            );
+
+        return div()
+            .id("gamepad-detail-morph-shell")
+            .absolute()
+            .inset_0()
+            .overflow_hidden()
+            .bg(t.colors.bg_canvas)
+            .flex()
+            .flex_col()
+            .child(unified_scroll)
+            .into_any_element();
+    }
+
     let shell = div()
         .id("gamepad-detail-morph-shell")
         .absolute()
@@ -641,13 +666,8 @@ pub fn render_detail_view(
         .bg(t.colors.bg_canvas)
         .flex()
         .flex_col()
-        .when(!is_animating, |this| this.inset_0())
         .child(hero_banner_el)
         .child(sheet_el);
-
-    if !is_animating {
-        return shell.into_any_element();
-    }
 
     shell
         .with_animation(

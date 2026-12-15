@@ -140,9 +140,14 @@ pub struct GameSettingsModal {
     pub(crate) ack_toggle_focus: FocusHandle,
     pub(crate) confirm_uninstall_focus: FocusHandle,
     pub(crate) close_button_focus: FocusHandle,
-    pub(crate) save_button_focus: FocusHandle,
     pub(crate) focused_control_idx: Option<usize>,
     pub(crate) body_scroll: ScrollHandle,
+    pub(crate) external_scroll: Option<ScrollHandle>,
+    pub(crate) auto_save_task: Option<gpui::Task<()>>,
+    pub(crate) auto_save_dirty: bool,
+    pub(crate) is_syncing_install: bool,
+    pub(crate) last_synced_exe_path: String,
+    pub(crate) last_synced_toggles: (bool, bool, bool),
     pub(crate) edit_state: TwoStageEditState,
     pub(crate) confirm_overlay_confirm_selected: bool,
     pub(crate) gamepad_focus: Option<SettingsFocusTarget>,
@@ -232,8 +237,8 @@ impl GameSettingsModal {
         let ack_toggle_focus = cx.focus_handle();
         let confirm_uninstall_focus = cx.focus_handle();
         let close_button_focus = cx.focus_handle();
-        let save_button_focus = cx.focus_handle();
 
+        let modal_weak = cx.weak_entity();
         let focus_bounds = new_focus_bounds_map();
         let executable_path_input = cx.new(|cx| {
             let mut input = PathInput::new(false, cx);
@@ -255,24 +260,63 @@ impl GameSettingsModal {
                     );
                 },
             );
+            let weak = modal_weak.clone();
+            input.input.update(cx, |ti, _| {
+                ti.on_change = Some(Box::new(move |_val, _window, cx| {
+                    let _ = weak.update(cx, |modal, cx| {
+                        modal.schedule_auto_save(cx);
+                    });
+                }));
+            });
             input
         });
 
+        let exe_text_entity = executable_path_input.read(cx).input.clone();
+        cx.observe(&exe_text_entity, |this, ti, cx| {
+            if this.is_syncing_install || this.ctrl.install_id.is_empty() {
+                return;
+            }
+            let current = ti.read(cx).text().to_string();
+            if current != this.last_synced_exe_path {
+                this.last_synced_exe_path = current;
+                this.schedule_auto_save(cx);
+            }
+        })
+        .detach();
+
         let launch_args_input = cx.new(|cx| {
+            let weak = modal_weak.clone();
             let mut ti = TextInput::new(cx);
             ti.placeholder = "-high -threads 8".into();
+            ti.on_change = Some(Box::new(move |_val, _window, cx| {
+                let _ = weak.update(cx, |modal, cx| {
+                    modal.schedule_auto_save(cx);
+                });
+            }));
             ti
         });
 
         let env_vars_input = cx.new(|cx| {
+            let weak = modal_weak.clone();
             let mut ti = TextInput::new(cx);
             ti.placeholder = "DXVK_HUD=fps MESA_VK_DEVICE_SELECT=0".into();
+            ti.on_change = Some(Box::new(move |_val, _window, cx| {
+                let _ = weak.update(cx, |modal, cx| {
+                    modal.schedule_auto_save(cx);
+                });
+            }));
             ti
         });
 
         let gamescope_args_input = cx.new(|cx| {
+            let weak = modal_weak.clone();
             let mut ti = TextInput::new(cx);
             ti.placeholder = "-w 1920 -h 1080 -f -r 144".into();
+            ti.on_change = Some(Box::new(move |_val, _window, cx| {
+                let _ = weak.update(cx, |modal, cx| {
+                    modal.schedule_auto_save(cx);
+                });
+            }));
             ti
         });
 
@@ -284,20 +328,28 @@ impl GameSettingsModal {
         let delete_prefix_toggle = cx.new(|_| ToggleSwitch::new(false));
         let ack_toggle = cx.new(|_| ToggleSwitch::new(false));
 
-        for toggle in [
-            &mangohud_toggle,
-            &gamemode_toggle,
-            &gamescope_toggle,
-            &delete_game_files_toggle,
-            &delete_prefix_toggle,
-            &ack_toggle,
-        ] {
+        for toggle in [&mangohud_toggle, &gamemode_toggle, &gamescope_toggle] {
+            cx.observe(toggle, |this, _, cx| {
+                if !this.is_syncing_install && !this.ctrl.install_id.is_empty() {
+                    let current = (
+                        this.mangohud_toggle.read(cx).checked,
+                        this.gamemode_toggle.read(cx).checked,
+                        this.gamescope_toggle.read(cx).checked,
+                    );
+                    if current != this.last_synced_toggles {
+                        this.last_synced_toggles = current;
+                        this.save_settings_silent(cx);
+                    }
+                }
+                cx.notify();
+            })
+            .detach();
+        }
+        for toggle in [&delete_game_files_toggle, &delete_prefix_toggle, &ack_toggle] {
             cx.observe(toggle, |_, _, cx| cx.notify()).detach();
         }
 
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
-
-        let modal_weak = cx.weak_entity();
         let shader_cache_size_dropdown = cx.new(|cx| {
             let mut dd = SelectDropdown::new(
                 SHADER_CACHE_SIZE_OPTIONS_GB.to_vec(),
@@ -333,8 +385,14 @@ impl GameSettingsModal {
         );
 
         let appearance_display_name_input = cx.new(|cx| {
+            let weak = modal_weak.clone();
             let mut ti = TextInput::new(cx);
             ti.placeholder = "Game Display Name".into();
+            ti.on_change = Some(Box::new(move |_val, _window, cx| {
+                let _ = weak.update(cx, |modal, cx| {
+                    modal.schedule_auto_save(cx);
+                });
+            }));
             ti
         });
         let appearance_search_input = cx.new(|cx| {
@@ -363,9 +421,14 @@ impl GameSettingsModal {
             ack_toggle_focus,
             confirm_uninstall_focus,
             close_button_focus,
-            save_button_focus,
             focused_control_idx: None,
             body_scroll: ScrollHandle::new(),
+            external_scroll: None,
+            auto_save_task: None,
+            auto_save_dirty: false,
+            is_syncing_install: false,
+            last_synced_exe_path: String::new(),
+            last_synced_toggles: (false, false, false),
             edit_state: TwoStageEditState::default(),
             confirm_overlay_confirm_selected: false,
             gamepad_focus: None,
@@ -547,6 +610,15 @@ impl GameSettingsModal {
         self.refresh_shader_cache_info(cx);
 
         // 1. Text inputs
+        self.is_syncing_install = true;
+        self.auto_save_task = None;
+        self.auto_save_dirty = false;
+        self.last_synced_exe_path = current_settings.executable_path.clone();
+        self.last_synced_toggles = (
+            current_settings.enable_mangohud,
+            current_settings.enable_gamemode,
+            current_settings.enable_gamescope,
+        );
         self.executable_path_input.update(cx, |pi, cx| {
             pi.set_path(current_settings.executable_path, cx);
         });
@@ -607,6 +679,7 @@ impl GameSettingsModal {
         self.appearance_search_input.update(cx, |ti, cx| {
             ti.set_text(String::new(), cx);
         });
+        self.is_syncing_install = false;
 
         cx.notify();
     }
@@ -645,7 +718,6 @@ impl GameSettingsModal {
         };
         handles.extend(tab_controls);
         handles.push(self.close_button_focus.clone());
-        handles.push(self.save_button_focus.clone());
 
         cycle_modal_focus(
             &mut self.focused_control_idx,
@@ -829,49 +901,27 @@ impl Render for GameSettingsModal {
             GameSettingTab::Uninstall => self.render_uninstall_tab(&t, window, cx).into_any_element(),
         };
 
-        let scrollable_tab_content = div()
-            .id("game_settings_tab_body")
-            .w_full()
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.body_scroll)
-            .child(tab_content);
-
         let mut root = if self.embedded_mode {
             div()
                 .id("game_settings_embedded_root")
                 .relative()
-                .size_full()
-                .flex_1()
-                .min_h_0()
+                .w_full()
                 .flex()
                 .flex_col()
                 .gap(t.scale.space_md())
                 .track_focus(&self.focus_handle)
                 .key_context("game_settings_modal")
-                .child(scrollable_tab_content)
+                .child(tab_content)
         } else {
+            let scrollable_tab_content = div()
+                .id("game_settings_tab_body")
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.body_scroll)
+                .child(tab_content);
             body = body.child(scrollable_tab_content);
-
-            let entity_save = cx.entity().clone();
-            let save_btn = focusable_button(
-                "game_settings_save_btn",
-                &self.save_button_focus,
-                Button::primary("Save Settings")
-                    .size(ButtonSize::Sm)
-                    .tone(ButtonTone::Primary),
-                window,
-                cx,
-                move |_window, cx| {
-                    crate::play_ui_sfx(cx, UiSfxKind::Confirm);
-                    entity_save.update(cx, |this, cx| {
-                        this.save_settings(cx);
-                    });
-                },
-            );
-            let save_gp_focused = self.is_gamepad_target_focused(SettingsFocusTarget::Save, cx);
-            let save_bounds_map = std::rc::Rc::clone(&self.focus_bounds);
 
             let entity_close = cx.entity().clone();
             let close_btn = focusable_button(
@@ -919,28 +969,6 @@ impl Render for GameSettingsModal {
                             );
                         })
                         .child(close_btn),
-                )
-                .child(
-                    div()
-                        .id("game_settings_save_ring")
-                        .rounded(t.radius.md)
-                        .border_2()
-                        .border_color(if save_gp_focused {
-                            t.colors.border_focus
-                        } else {
-                            t.colors.transparent
-                        })
-                        .when(save_gp_focused, |d| {
-                            d.shadow(crate::gamepad::focus_glow_shadow(&t))
-                        })
-                        .on_prepaint(move |info, _window, _cx| {
-                            record_focus_bounds(
-                                &save_bounds_map,
-                                SettingsFocusTarget::Save,
-                                info.bounds,
-                            );
-                        })
-                        .child(save_btn),
                 );
 
             let entity_frame_close = cx.entity().clone();
@@ -1388,58 +1416,18 @@ fn make_info_tooltip(
 }
 
 impl GameSettingsModal {
-    pub(crate) fn render_embedded_save_row(
-        &self,
-        t: &DesignTokens,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        let entity_save = cx.entity().clone();
-        let save_btn = focusable_button(
-            "game_settings_save_btn",
-            &self.save_button_focus,
-            Button::primary("Save Settings")
-                .size(ButtonSize::Sm)
-                .tone(ButtonTone::Primary),
-            window,
-            cx,
-            move |_window, cx| {
-                crate::play_ui_sfx(cx, UiSfxKind::Confirm);
-                entity_save.update(cx, |this, cx| {
-                    this.save_settings(cx);
-                });
-            },
-        );
-        let save_gp_focused = self.is_gamepad_target_focused(SettingsFocusTarget::Save, cx);
-        let save_bounds_map = std::rc::Rc::clone(&self.focus_bounds);
-        div()
-            .w_full()
-            .flex()
-            .items_center()
-            .justify_end()
-            .pt(t.scale.space_xs())
-            .child(
-                div()
-                    .id("game_settings_embedded_save_ring")
-                    .rounded(t.radius.md)
-                    .border_2()
-                    .border_color(if save_gp_focused {
-                        t.colors.border_focus
-                    } else {
-                        t.colors.transparent
-                    })
-                    .when(save_gp_focused, |d| {
-                        d.shadow(crate::gamepad::focus_glow_shadow(t))
-                    })
-                    .on_prepaint(move |info, _window, _cx| {
-                        record_focus_bounds(
-                            &save_bounds_map,
-                            SettingsFocusTarget::Save,
-                            info.bounds,
-                        );
-                    })
-                    .child(save_btn),
-            )
+    /// Attaches an external scroll handle (the unified Detail View scroll container)
+    /// when running in embedded mode so gamepad/keyboard focus scrolling moves the whole page.
+    pub fn set_external_scroll(&mut self, scroll: ScrollHandle) {
+        self.external_scroll = Some(scroll);
+    }
+
+    pub(crate) fn active_scroll_handle(&self) -> &ScrollHandle {
+        if self.embedded_mode {
+            self.external_scroll.as_ref().unwrap_or(&self.body_scroll)
+        } else {
+            &self.body_scroll
+        }
     }
 
     /// Enables or disables embedded sheet mode (used inside Gamepad Mode Detail Sheet).
@@ -1454,6 +1442,7 @@ impl GameSettingsModal {
 
     /// Switches the active settings tab programmatically.
     pub fn set_active_tab(&mut self, tab: GameSettingTab, cx: &mut Context<Self>) {
+        self.flush_auto_save(cx);
         self.ctrl.select_tab(tab);
         if tab == GameSettingTab::Shader {
             self.refresh_shader_cache_info(cx);
@@ -1462,7 +1451,7 @@ impl GameSettingsModal {
             dd.close(cx);
         });
         self.edit_state.reset();
-        self.body_scroll
+        self.active_scroll_handle()
             .set_offset(gpui::Point::new(gpui::Pixels::ZERO, gpui::Pixels::ZERO));
         self.gamepad_focus = None;
         self.pending_scroll_to_focus = false;
@@ -1501,6 +1490,7 @@ impl GameSettingsModal {
             return true;
         }
         if self.edit_state.exit() {
+            self.flush_auto_save(cx);
             cx.notify();
             return true;
         }
@@ -1540,18 +1530,12 @@ impl GameSettingsModal {
                 targets.push(SettingsFocusTarget::ExecutableBrowse);
                 targets.push(SettingsFocusTarget::LaunchArgs);
                 targets.push(SettingsFocusTarget::EnvVars);
-                if embedded_mode {
-                    targets.push(SettingsFocusTarget::Save);
-                }
             }
             GameSettingTab::Compat => {
                 targets.push(SettingsFocusTarget::Mangohud);
                 targets.push(SettingsFocusTarget::Gamemode);
                 targets.push(SettingsFocusTarget::Gamescope);
                 targets.push(SettingsFocusTarget::GamescopeArgs);
-                if embedded_mode {
-                    targets.push(SettingsFocusTarget::Save);
-                }
             }
             GameSettingTab::Shader => {
                 targets.push(SettingsFocusTarget::ShaderSizeDropdown);
@@ -1587,9 +1571,6 @@ impl GameSettingsModal {
                 targets.push(SettingsFocusTarget::AppearanceBgSearch);
                 targets.push(SettingsFocusTarget::AppearanceBgImport);
                 targets.push(SettingsFocusTarget::AppearanceBgClear);
-                if embedded_mode {
-                    targets.push(SettingsFocusTarget::Save);
-                }
             }
             GameSettingTab::Uninstall => {
                 if !is_local_game {
@@ -1602,7 +1583,6 @@ impl GameSettingsModal {
         }
         if !embedded_mode {
             targets.push(SettingsFocusTarget::Close);
-            targets.push(SettingsFocusTarget::Save);
         }
         targets
     }
@@ -1734,11 +1714,13 @@ mod tests {
                 .any(|t| matches!(t, SettingsFocusTarget::Tab(_)))
         );
         assert!(!embedded_targets.contains(&SettingsFocusTarget::Close));
-        assert!(embedded_targets.contains(&SettingsFocusTarget::Save));
+        assert!(!embedded_targets.contains(&SettingsFocusTarget::Save));
 
         for tab in [
+            GameSettingTab::Launch,
             GameSettingTab::Shader,
             GameSettingTab::Manage,
+            GameSettingTab::Appearance,
             GameSettingTab::Uninstall,
         ] {
             let tab_ctrl = GameSettingsController {
@@ -1748,7 +1730,7 @@ mod tests {
             let targets = GameSettingsModal::compute_focus_targets(&tab_ctrl, true, false);
             assert!(
                 !targets.contains(&SettingsFocusTarget::Save),
-                "embedded tab {tab:?} must not include phantom Save target"
+                "embedded tab {tab:?} must not include Save target (auto-save enabled)"
             );
         }
 
@@ -2004,7 +1986,12 @@ mod tests {
                         );
 
                         let base_rows = modal.focus_rows_for_active_tab(cx);
-                        assert_eq!(base_rows.last(), Some(&vec![SettingsFocusTarget::Save]));
+                        assert!(
+                            !base_rows
+                                .iter()
+                                .flatten()
+                                .any(|t| *t == SettingsFocusTarget::Save)
+                        );
                         assert!(base_rows.contains(&vec![SettingsFocusTarget::AppearanceDisplayName]));
                         assert!(base_rows.contains(&vec![
                             SettingsFocusTarget::AppearanceIconSearch,
@@ -2036,7 +2023,7 @@ mod tests {
                         ]));
                         assert_eq!(
                             sgdb_empty_rows.last(),
-                            Some(&vec![SettingsFocusTarget::Save])
+                            Some(&vec![SettingsFocusTarget::AppearanceAddSgdbKey])
                         );
                     })
                     .expect("modal update succeeds");

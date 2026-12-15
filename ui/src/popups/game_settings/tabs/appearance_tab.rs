@@ -345,6 +345,7 @@ impl GameSettingsModal {
         }
 
         self.close_appearance_search(cx);
+        self.save_settings_silent(cx);
     }
 
     pub(crate) fn import_appearance_file(
@@ -405,6 +406,7 @@ impl GameSettingsModal {
                             this.appearance_bg_preview = Some(path_str);
                         }
                     }
+                    this.save_settings_silent(cx);
                     cx.notify();
                 });
             }
@@ -427,13 +429,14 @@ impl GameSettingsModal {
                 self.appearance_bg_preview = None;
             }
         }
+        self.save_settings_silent(cx);
         cx.notify();
     }
 
     pub(crate) fn render_appearance_tab(
         &mut self,
         t: &DesignTokens,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let install_id = self.ctrl.install_id.clone();
@@ -1011,10 +1014,6 @@ impl GameSettingsModal {
             }
 
             container = container.child(picker);
-        }
-
-        if self.embedded_mode {
-            container = container.child(self.render_embedded_save_row(t, window, cx));
         }
 
         container

@@ -183,9 +183,42 @@ impl GameSettingsModal {
     }
 
     pub fn save_settings(&mut self, cx: &mut Context<Self>) {
+        self.save_settings_inner(false, cx);
+    }
+
+    pub fn save_settings_silent(&mut self, cx: &mut Context<Self>) {
+        self.save_settings_inner(true, cx);
+    }
+
+    pub(crate) fn schedule_auto_save(&mut self, cx: &mut Context<Self>) {
+        if self.is_syncing_install || self.ctrl.install_id.is_empty() {
+            return;
+        }
+        self.auto_save_dirty = true;
+        self.auto_save_task = Some(cx.spawn(async move |weak, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(350))
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.flush_auto_save(cx);
+            });
+        }));
+    }
+
+    pub(crate) fn flush_auto_save(&mut self, cx: &mut Context<Self>) {
+        self.auto_save_task = None;
+        if self.auto_save_dirty {
+            self.auto_save_dirty = false;
+            self.save_settings_silent(cx);
+        }
+    }
+
+    fn save_settings_inner(&mut self, silent: bool, cx: &mut Context<Self>) {
         if self.ctrl.install_id.is_empty() {
             return;
         }
+        self.auto_save_task = None;
+        self.auto_save_dirty = false;
 
         let mut patch = build_install_setting_patch(
             self.executable_path_input.read(cx).path(cx),
@@ -238,10 +271,12 @@ impl GameSettingsModal {
                         cx.notify();
                     });
 
-                    session.update(cx, |sess, cx| {
-                        sess.push_toast("Game settings saved successfully.", false);
-                        cx.notify();
-                    });
+                    if !silent {
+                        session.update(cx, |sess, cx| {
+                            sess.push_toast("Game settings saved successfully.", false);
+                            cx.notify();
+                        });
+                    }
                 }
                 Err(err) => {
                     session.update(cx, |sess, cx| {
@@ -476,8 +511,9 @@ impl GameSettingsModal {
         .detach();
     }
 
-    /// Discards unsaved edits and closes the modal returning to `ActivePopup::None`.
+    /// Flushes any pending auto-save and closes the modal returning to `ActivePopup::None`.
     pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.flush_auto_save(cx);
         self.ctrl.is_uninstalling = false;
         self.ctrl.pending_quality_download = None;
         self.ctrl.pending_pack_removal = None;
@@ -580,29 +616,23 @@ impl GameSettingsModal {
         }
         match self.ctrl.active_tab {
             GameSettingTab::Launch => {
+                if self.active_game_id(cx).eq_ignore_ascii_case("wuwa") {
+                    rows.push(vec![SettingsFocusTarget::WuwaQuality(0)]);
+                    rows.push(vec![SettingsFocusTarget::WuwaQuality(1)]);
+                    rows.push(vec![SettingsFocusTarget::WuwaQuality(2)]);
+                }
                 rows.push(vec![
                     SettingsFocusTarget::ExecutableText,
                     SettingsFocusTarget::ExecutableBrowse,
                 ]);
                 rows.push(vec![SettingsFocusTarget::LaunchArgs]);
                 rows.push(vec![SettingsFocusTarget::EnvVars]);
-                if self.embedded_mode {
-                    rows.push(vec![SettingsFocusTarget::Save]);
-                }
-                if self.active_game_id(cx).eq_ignore_ascii_case("wuwa") {
-                    rows.push(vec![SettingsFocusTarget::WuwaQuality(0)]);
-                    rows.push(vec![SettingsFocusTarget::WuwaQuality(1)]);
-                    rows.push(vec![SettingsFocusTarget::WuwaQuality(2)]);
-                }
             }
             GameSettingTab::Compat => {
                 rows.push(vec![SettingsFocusTarget::Mangohud]);
                 rows.push(vec![SettingsFocusTarget::Gamemode]);
                 rows.push(vec![SettingsFocusTarget::Gamescope]);
                 rows.push(vec![SettingsFocusTarget::GamescopeArgs]);
-                if self.embedded_mode {
-                    rows.push(vec![SettingsFocusTarget::Save]);
-                }
             }
             GameSettingTab::Shader => {
                 rows.push(vec![SettingsFocusTarget::ShaderSizeDropdown]);
@@ -690,9 +720,6 @@ impl GameSettingsModal {
                         }
                     }
                 }
-                if self.embedded_mode {
-                    rows.push(vec![SettingsFocusTarget::Save]);
-                }
             }
             GameSettingTab::Uninstall => {
                 if !self.is_active_local_game(cx) {
@@ -704,10 +731,7 @@ impl GameSettingsModal {
             }
         }
         if !self.embedded_mode {
-            rows.push(vec![
-                SettingsFocusTarget::Close,
-                SettingsFocusTarget::Save,
-            ]);
+            rows.push(vec![SettingsFocusTarget::Close]);
         }
         rows
     }
@@ -738,8 +762,10 @@ impl GameSettingsModal {
         };
         self.gamepad_focus = Some(first);
         self.pending_scroll_to_focus = true;
-        self.body_scroll
-            .set_offset(Point::new(Pixels::ZERO, Pixels::ZERO));
+        if !self.embedded_mode {
+            self.body_scroll
+                .set_offset(Point::new(Pixels::ZERO, Pixels::ZERO));
+        }
         self.sync_executable_path_focus_rings(cx);
         cx.notify();
         true
@@ -803,9 +829,9 @@ impl GameSettingsModal {
         let is_first_row = row_idx == Some(0);
         let is_last_row = row_idx.is_some_and(|i| i + 1 == rows.len());
         let handled = crate::gamepad::scroll_rect_into_view(
-            &self.body_scroll,
+            self.active_scroll_handle(),
             rect,
-            is_first_row,
+            is_first_row && !self.embedded_mode,
             is_last_row,
             28.0,
         );
@@ -913,6 +939,7 @@ impl GameSettingsModal {
                     return false;
                 }
                 let prev = matches!(cmd, GamepadCommand::PrevTab);
+                self.flush_auto_save(cx);
                 let next_tab = self.ctrl.step_tab(prev);
                 if next_tab == GameSettingTab::Shader {
                     self.refresh_shader_cache_info(cx);
@@ -921,7 +948,8 @@ impl GameSettingsModal {
                     dd.close(cx);
                 });
                 self.edit_state.reset();
-                self.body_scroll.set_offset(Point::new(Pixels::ZERO, Pixels::ZERO));
+                self.active_scroll_handle()
+                    .set_offset(Point::new(Pixels::ZERO, Pixels::ZERO));
                 let targets = self.focus_targets_for_active_tab(cx);
                 self.gamepad_focus = targets
                     .get(1)
@@ -940,6 +968,7 @@ impl GameSettingsModal {
                     && matches!(dir, Direction::Left | Direction::Right)
                 {
                     let is_left = matches!(dir, Direction::Left);
+                    self.flush_auto_save(cx);
                     let next_tab = self.ctrl.step_tab(is_left);
                     if next_tab == GameSettingTab::Shader {
                         self.refresh_shader_cache_info(cx);
@@ -948,7 +977,7 @@ impl GameSettingsModal {
                         dd.close(cx);
                     });
                     self.edit_state.reset();
-                    self.body_scroll
+                    self.active_scroll_handle()
                         .set_offset(Point::new(Pixels::ZERO, Pixels::ZERO));
                     self.gamepad_focus = Some(SettingsFocusTarget::Tab(next_tab));
                     cx.notify();
@@ -989,11 +1018,12 @@ impl GameSettingsModal {
                 if self.edit_state.exit() {
                     self.focus_handle.focus(window, cx);
                 }
-                self.save_settings(cx);
+                self.save_settings_silent(cx);
                 true
             }
             GamepadCommand::Back => {
                 if self.edit_state.exit() {
+                    self.flush_auto_save(cx);
                     self.focus_handle.focus(window, cx);
                     cx.notify();
                     return true;
@@ -1012,7 +1042,7 @@ impl GameSettingsModal {
             }
             GamepadCommand::ScrollY(delta) => {
                 let step = cx.tokens().scale.gamepad_scroll_step();
-                scroll_handle_by_gamepad(&self.body_scroll, delta, step);
+                scroll_handle_by_gamepad(self.active_scroll_handle(), delta, step);
                 cx.notify();
                 true
             }
@@ -1028,12 +1058,13 @@ impl GameSettingsModal {
     ) {
         match target {
             SettingsFocusTarget::Tab(tab) => {
+                self.flush_auto_save(cx);
                 self.ctrl.select_tab(tab);
                 if tab == GameSettingTab::Shader {
                     self.refresh_shader_cache_info(cx);
                 }
                 self.edit_state.reset();
-                self.body_scroll
+                self.active_scroll_handle()
                     .set_offset(Point::new(Pixels::ZERO, Pixels::ZERO));
                 cx.notify();
             }

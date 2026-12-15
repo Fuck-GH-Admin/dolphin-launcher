@@ -1,4 +1,3 @@
-use gpui::prelude::FluentBuilder;
 use gpui::{Context, ParentElement, Styled, Window, div};
 use dolphin_app_state::format_bytes;
 use dolphin_components::RadioItem;
@@ -12,7 +11,7 @@ impl GameSettingsModal {
     pub(crate) fn render_launch_tab(
         &mut self,
         t: &DesignTokens,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let game_id = {
@@ -31,83 +30,7 @@ impl GameSettingsModal {
                 .unwrap_or_default()
         };
 
-        let mut container = div()
-            .flex()
-            .flex_col()
-            .gap(t.scale.space_md())
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(t.scale.space_xxs())
-                    .child(
-                        div()
-                            .text_size(t.typography.xs())
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(t.colors.text_secondary)
-                            .child("Game Executable Path (.exe)"),
-                    )
-                    .child({
-                        let text_focused = self
-                            .is_gamepad_target_focused(SettingsFocusTarget::ExecutableText, cx);
-                        let browse_focused = self
-                            .is_gamepad_target_focused(SettingsFocusTarget::ExecutableBrowse, cx);
-                        if self.executable_path_input.read(cx).focus_rings()
-                            != (text_focused, browse_focused)
-                        {
-                            self.executable_path_input
-                                .read(cx)
-                                .set_focus_rings(text_focused, browse_focused);
-                            let path_input = self.executable_path_input.clone();
-                            cx.defer(move |cx| {
-                                path_input.update(cx, |_, cx| cx.notify());
-                            });
-                        }
-                        self.executable_path_input.clone()
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(t.scale.space_xxs())
-                    .child(
-                        div()
-                            .text_size(t.typography.xs())
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(t.colors.text_secondary)
-                            .child("Custom Launch Arguments"),
-                    )
-                    .child(self.gamepad_focus_ring(
-                        SettingsFocusTarget::LaunchArgs,
-                        t,
-                        cx,
-                        self.launch_args_input.clone(),
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(t.scale.space_xxs())
-                    .child(
-                        div()
-                            .text_size(t.typography.xs())
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(t.colors.text_secondary)
-                            .child("Environment Variables"),
-                    )
-                    .child(self.gamepad_focus_ring(
-                        SettingsFocusTarget::EnvVars,
-                        t,
-                        cx,
-                        self.env_vars_input.clone(),
-                    )),
-            );
-
-        if self.embedded_mode {
-            container = container.child(self.render_embedded_save_row(t, window, cx));
-        }
+        let mut container = div().flex().flex_col().gap(t.scale.space_md());
 
         if game_id.eq_ignore_ascii_case("wuwa") {
             let active_tier = resolve_active_wuwa_quality(
@@ -187,6 +110,75 @@ impl GameSettingsModal {
         }
 
         container
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(t.scale.space_xxs())
+                    .child(
+                        div()
+                            .text_size(t.typography.xs())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(t.colors.text_secondary)
+                            .child("Game Executable Path (.exe)"),
+                    )
+                    .child({
+                        let text_focused = self
+                            .is_gamepad_target_focused(SettingsFocusTarget::ExecutableText, cx);
+                        let browse_focused = self
+                            .is_gamepad_target_focused(SettingsFocusTarget::ExecutableBrowse, cx);
+                        if self.executable_path_input.read(cx).focus_rings()
+                            != (text_focused, browse_focused)
+                        {
+                            self.executable_path_input
+                                .read(cx)
+                                .set_focus_rings(text_focused, browse_focused);
+                            let path_input = self.executable_path_input.clone();
+                            cx.defer(move |cx| {
+                                path_input.update(cx, |_, cx| cx.notify());
+                            });
+                        }
+                        self.executable_path_input.clone()
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(t.scale.space_xxs())
+                    .child(
+                        div()
+                            .text_size(t.typography.xs())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(t.colors.text_secondary)
+                            .child("Custom Launch Arguments"),
+                    )
+                    .child(self.gamepad_focus_ring(
+                        SettingsFocusTarget::LaunchArgs,
+                        t,
+                        cx,
+                        self.launch_args_input.clone(),
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(t.scale.space_xxs())
+                    .child(
+                        div()
+                            .text_size(t.typography.xs())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(t.colors.text_secondary)
+                            .child("Environment Variables"),
+                    )
+                    .child(self.gamepad_focus_ring(
+                        SettingsFocusTarget::EnvVars,
+                        t,
+                        cx,
+                        self.env_vars_input.clone(),
+                    )),
+            )
     }
 
     pub(crate) fn render_compat_tab(
@@ -305,8 +297,5 @@ impl GameSettingsModal {
                                 self.gamescope_args_input.clone(),
                             )),
                     )
-                    .when(self.embedded_mode, |this| {
-                        this.child(self.render_embedded_save_row(t, window, cx))
-                    })
     }
 }
