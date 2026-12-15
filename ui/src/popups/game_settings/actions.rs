@@ -1342,18 +1342,39 @@ impl GameSettingsModal {
         api: dolphin_domain::GraphicsApi,
         cx: &mut Context<Self>,
     ) {
+        self.select_graphics_api_inner(api, true, cx);
+    }
+
+    /// Invoked from `graphics_api_dropdown.on_select` where `SelectDropdown` is already
+    /// borrowed mutably and has already updated its own `selected_index`.
+    pub(crate) fn select_graphics_api_from_dropdown(
+        &mut self,
+        api: dolphin_domain::GraphicsApi,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_graphics_api_inner(api, false, cx);
+    }
+
+    fn select_graphics_api_inner(
+        &mut self,
+        api: dolphin_domain::GraphicsApi,
+        sync_dropdown: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.ctrl.install_id.is_empty() {
             return;
         }
         let prev_api = self.active_graphics_api;
         self.active_graphics_api = api;
-        let idx = dolphin_domain::GraphicsApi::ALL
-            .iter()
-            .position(|&a| a == api)
-            .unwrap_or(0);
-        self.graphics_api_dropdown.update(cx, |dd, cx| {
-            dd.set_selected_index(Some(idx), cx);
-        });
+        if sync_dropdown {
+            let idx = dolphin_domain::GraphicsApi::ALL
+                .iter()
+                .position(|&a| a == api)
+                .unwrap_or(0);
+            self.graphics_api_dropdown.update(cx, |dd, cx| {
+                dd.set_selected_index(Some(idx), cx);
+            });
+        }
         cx.notify();
 
         let patch = dolphin_domain::InstallSettingPatch {

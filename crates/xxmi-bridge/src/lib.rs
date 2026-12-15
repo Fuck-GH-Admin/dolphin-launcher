@@ -7,7 +7,9 @@ use dolphin_domain::BackendError;
 use sha2::{Digest, Sha256};
 
 /// File name of the materialized Win32 XXMI bridge executable.
-pub const BRIDGE_EXE_NAME: &str = "dolphin-xxmi-bridge.exe";
+/// Must match `loader = XXMI Launcher.exe` in official `d3dx.ini` packages so `d3d11.dll`'s
+/// `DllMain` permits `3dmloader.dll::HookLibrary` to load it cleanly.
+pub const BRIDGE_EXE_NAME: &str = "XXMI Launcher.exe";
 
 /// Stdout line emitted by the bridge once `3dmloader.dll::HookLibrary` has armed the hook.
 pub const HOOK_READY_SIGNAL: &str = "XXMI_HOOK_READY";

@@ -120,6 +120,41 @@ unsafe fn write_stdout(msg: &[u8]) {
     }
 }
 
+unsafe fn write_i32_line(prefix: &[u8], val: i32) {
+    let mut buf = [0u8; 64];
+    let mut pos = 0usize;
+    while pos < prefix.len() && pos < 48 {
+        buf[pos] = prefix[pos];
+        pos += 1;
+    }
+    let mut v = val as i64;
+    if v < 0 {
+        buf[pos] = b'-';
+        pos += 1;
+        v = -v;
+    }
+    let mut digits = [0u8; 16];
+    let mut dlen = 0usize;
+    if v == 0 {
+        digits[0] = b'0';
+        dlen = 1;
+    } else {
+        while v > 0 && dlen < digits.len() {
+            digits[dlen] = b'0' + (v % 10) as u8;
+            dlen += 1;
+            v /= 10;
+        }
+    }
+    while dlen > 0 && pos < 62 {
+        dlen -= 1;
+        buf[pos] = digits[dlen];
+        pos += 1;
+    }
+    buf[pos] = b'\n';
+    pos += 1;
+    unsafe { write_stdout(&buf[..pos]) };
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn mainCRTStartup() -> ! {
     unsafe {
@@ -218,7 +253,7 @@ pub extern "system" fn mainCRTStartup() -> ! {
 
         let hook_rc = hook_library(arg_dll.as_ptr(), &mut hook, &mut mutex);
         if hook_rc != 0 {
-            write_stdout(b"XXMI_ERR:HookLibrary\n");
+            write_i32_line(b"XXMI_ERR:HookLibrary=", hook_rc);
             let _ = unhook_library(&mut hook, &mut mutex);
             FreeLibrary(loader);
             ExitProcess(ERR_HOOK_LIBRARY);

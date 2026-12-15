@@ -368,7 +368,7 @@ impl GameSettingsModal {
                     crate::play_ui_sfx(cx, UiSfxKind::Confirm);
                     let val = *api;
                     let _ = weak.update(cx, |modal, cx| {
-                        modal.select_graphics_api(val, cx);
+                        modal.select_graphics_api_from_dropdown(val, cx);
                     });
                 },
             ));
