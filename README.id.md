@@ -10,6 +10,10 @@
 
 Dolphin Launcher adalah launcher game desktop native untuk Linux yang ditulis dengan Rust dan [GPUI](https://www.gpui.rs/). Kamu bisa mengunduh, memperbarui, memperbaiki, dan menjalankan game PC Windows langsung lewat Dolphin Proton tanpa harus memasang launcher resmi masing-masing game.
 
+| Classic Mode | Gamepad Mode |
+| :---: | :---: |
+| ![Classic Mode](.github/assets/classic-mode.webp) | ![Gamepad Mode](.github/assets/gamepad-mode.webp) |
+
 ## Pemasangan
 
 ### Syarat Sistem
@@ -49,6 +53,13 @@ Dolphin Launcher mendukung 10 game bawaan untuk unduh, update, repair, maupun im
 - Aniimo
 
 Di luar daftar di atas, kamu bisa menambahkan game Windows lain melalui fitur **Add Local Game** (eksperimental: beberapa game mungkin tidak berjalan karena banyak fitur di Dolphin Proton yang dipangkas di luar game yang didukung).
+
+## Laporan Bug & Permintaan Game
+
+Menemukan bug atau ingin mengusulkan game baru? Buka issue langsung di GitHub:
+
+- [Laporkan Bug](https://github.com/budicuy/dolphin-launcher/issues/new?template=bug_report.yml)
+- [Usulkan Game Baru](https://github.com/budicuy/dolphin-launcher/issues/new?template=game_request.yml)
 
 ## Build dari Source & Pengembangan
 
