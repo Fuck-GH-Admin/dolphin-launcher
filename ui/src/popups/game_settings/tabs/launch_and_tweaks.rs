@@ -109,6 +109,61 @@ impl GameSettingsModal {
             );
         }
 
+        if dolphin_domain::supports_graphics_api_switch(&game_id) {
+            let xxmi_forces_dx11 = self.session.read(cx).xxmi.is_game_active(&game_id)
+                && self.active_graphics_api != dolphin_domain::GraphicsApi::Dx11
+                && dolphin_domain::XxmiPackageId::from_game_id(&game_id)
+                    .is_some_and(|pkg| pkg.requires_dx11_enforcement());
+
+            let mut api_card = div()
+                .p(t.scale.space_md())
+                .bg(t.colors.bg_surface)
+                .border_1()
+                .border_color(t.colors.border_subtle)
+                .rounded(t.radius.md)
+                .flex()
+                .flex_col()
+                .gap(t.scale.space_sm())
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(t.scale.space_xxs())
+                        .child(
+                            div()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_size(t.typography.body())
+                                .text_color(t.colors.text_primary)
+                                .child("Graphics API"),
+                        )
+                        .child(
+                            div()
+                                .text_size(t.typography.xs())
+                                .text_color(t.colors.text_muted)
+                                .child("Choose DirectX 11 or DirectX 12 renderer backend for this game."),
+                        ),
+                )
+                .child(self.gamepad_focus_ring(
+                    SettingsFocusTarget::GraphicsApiDropdown,
+                    t,
+                    cx,
+                    self.graphics_api_dropdown.clone(),
+                ));
+
+            if xxmi_forces_dx11 {
+                api_card = api_card.child(
+                    div()
+                        .text_size(t.typography.xs())
+                        .text_color(t.colors.warning)
+                        .child(
+                            "XXMI requires DirectX 11 — DX11 will be used automatically while XXMI is enabled.",
+                        ),
+                );
+            }
+
+            container = container.child(api_card);
+        }
+
         container.child(
             div()
                 .p(t.scale.space_md())

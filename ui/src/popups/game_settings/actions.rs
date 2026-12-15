@@ -530,6 +530,9 @@ impl GameSettingsModal {
         self.shader_cache_size_dropdown.update(cx, |dd, cx| {
             dd.close(cx);
         });
+        self.graphics_api_dropdown.update(cx, |dd, cx| {
+            dd.close(cx);
+        });
         self.navigation.update(cx, |nav, cx| {
             nav.close_popup();
             cx.notify();
@@ -616,10 +619,14 @@ impl GameSettingsModal {
         }
         match self.ctrl.active_tab {
             GameSettingTab::Launch => {
-                if self.active_game_id(cx).eq_ignore_ascii_case("wuwa") {
+                let game_id = self.active_game_id(cx);
+                if game_id.eq_ignore_ascii_case("wuwa") {
                     rows.push(vec![SettingsFocusTarget::WuwaQuality(0)]);
                     rows.push(vec![SettingsFocusTarget::WuwaQuality(1)]);
                     rows.push(vec![SettingsFocusTarget::WuwaQuality(2)]);
+                }
+                if dolphin_domain::supports_graphics_api_switch(&game_id) {
+                    rows.push(vec![SettingsFocusTarget::GraphicsApiDropdown]);
                 }
                 rows.push(vec![SettingsFocusTarget::LaunchArgs]);
                 rows.push(vec![SettingsFocusTarget::EnvVars]);
@@ -787,6 +794,7 @@ impl GameSettingsModal {
     ) -> EmbeddedNavOutcome {
         if self.has_confirmation_overlay()
             || self.shader_cache_size_dropdown.read(cx).is_open()
+            || self.graphics_api_dropdown.read(cx).is_open()
             || self.edit_state.is_editing()
         {
             self.handle_gamepad_command(GamepadCommand::Navigate(dir), window, cx);
@@ -894,6 +902,45 @@ impl GameSettingsModal {
             }
         }
 
+        if self.graphics_api_dropdown.read(cx).is_open() {
+            match cmd {
+                GamepadCommand::Navigate(Direction::Up) => {
+                    self.graphics_api_dropdown.update(cx, |dd, cx| {
+                        dd.move_highlight(-1, cx);
+                    });
+                    return true;
+                }
+                GamepadCommand::Navigate(Direction::Down) => {
+                    self.graphics_api_dropdown.update(cx, |dd, cx| {
+                        dd.move_highlight(1, cx);
+                    });
+                    return true;
+                }
+                GamepadCommand::Navigate(Direction::Left | Direction::Right) => {
+                    return true;
+                }
+                GamepadCommand::Confirm => {
+                    if let Some(selected_api) = self.graphics_api_dropdown.update(cx, |dd, cx| {
+                        let on_select = dd.on_select.take();
+                        let res = dd.confirm_highlighted(window, cx);
+                        dd.on_select = on_select;
+                        res
+                    }) {
+                        self.select_graphics_api(selected_api, cx);
+                    }
+                    return true;
+                }
+                GamepadCommand::Back => {
+                    self.graphics_api_dropdown.update(cx, |dd, cx| {
+                        dd.close(cx);
+                    });
+                    cx.notify();
+                    return true;
+                }
+                _ => return true,
+            }
+        }
+
         if self.shader_cache_size_dropdown.read(cx).is_open() {
             match cmd {
                 GamepadCommand::Navigate(Direction::Up) => {
@@ -947,6 +994,9 @@ impl GameSettingsModal {
                 self.shader_cache_size_dropdown.update(cx, |dd, cx| {
                     dd.close(cx);
                 });
+                self.graphics_api_dropdown.update(cx, |dd, cx| {
+                    dd.close(cx);
+                });
                 self.edit_state.reset();
                 self.active_scroll_handle()
                     .set_offset(Point::new(Pixels::ZERO, Pixels::ZERO));
@@ -974,6 +1024,9 @@ impl GameSettingsModal {
                         self.refresh_shader_cache_info(cx);
                     }
                     self.shader_cache_size_dropdown.update(cx, |dd, cx| {
+                        dd.close(cx);
+                    });
+                    self.graphics_api_dropdown.update(cx, |dd, cx| {
                         dd.close(cx);
                     });
                     self.edit_state.reset();
@@ -1205,6 +1258,12 @@ impl GameSettingsModal {
             SettingsFocusTarget::Save => {
                 self.save_settings(cx);
             }
+            SettingsFocusTarget::GraphicsApiDropdown => {
+                self.graphics_api_dropdown.update(cx, |dd, cx| {
+                    dd.open_menu(cx);
+                });
+                cx.notify();
+            }
             SettingsFocusTarget::ShaderSizeDropdown => {
                 self.shader_cache_size_dropdown.update(cx, |dd, cx| {
                     dd.open_menu(cx);
@@ -1276,6 +1335,73 @@ impl GameSettingsModal {
                 }
             }
         }
+    }
+
+    pub fn select_graphics_api(
+        &mut self,
+        api: dolphin_domain::GraphicsApi,
+        cx: &mut Context<Self>,
+    ) {
+        if self.ctrl.install_id.is_empty() {
+            return;
+        }
+        let prev_api = self.active_graphics_api;
+        self.active_graphics_api = api;
+        let idx = dolphin_domain::GraphicsApi::ALL
+            .iter()
+            .position(|&a| a == api)
+            .unwrap_or(0);
+        self.graphics_api_dropdown.update(cx, |dd, cx| {
+            dd.set_selected_index(Some(idx), cx);
+        });
+        cx.notify();
+
+        let patch = dolphin_domain::InstallSettingPatch {
+            graphics_api: Some(api),
+            ..Default::default()
+        };
+        let backend = Arc::clone(&self.backend);
+        let session = self.session.clone();
+        let library = self.library.clone();
+        let id_for_task = self.ctrl.install_id.clone();
+        let id_for_update = self.ctrl.install_id.clone();
+        let task = cx.background_executor().spawn(async move {
+            backend.update_install_setting(&id_for_task, patch).await
+        });
+        cx.spawn(async move |this, cx| {
+            match task.await {
+                Ok(()) => {
+                    library.update(cx, |lib, cx| {
+                        if let Some(s) = lib.settings.get_mut(&id_for_update) {
+                            s.graphics_api = api;
+                            cx.notify();
+                        }
+                    });
+                }
+                Err(err) => {
+                    let _ = this.update(cx, |modal, cx| {
+                        if modal.ctrl.install_id == id_for_update
+                            && modal.active_graphics_api == api
+                        {
+                            modal.active_graphics_api = prev_api;
+                            let prev_idx = dolphin_domain::GraphicsApi::ALL
+                                .iter()
+                                .position(|&a| a == prev_api)
+                                .unwrap_or(0);
+                            modal.graphics_api_dropdown.update(cx, |dd, cx| {
+                                dd.set_selected_index(Some(prev_idx), cx);
+                            });
+                            cx.notify();
+                        }
+                    });
+                    session.update(cx, |sess, cx| {
+                        sess.push_toast(format!("Failed to save Graphics API: {err}"), true);
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
     }
 
     pub fn select_shader_cache_size(&mut self, size_gb: u8, cx: &mut Context<Self>) {

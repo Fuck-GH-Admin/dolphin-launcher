@@ -49,6 +49,7 @@ pub enum SettingsFocusTarget {
     LaunchArgs,
     EnvVars,
     WuwaQuality(usize),
+    GraphicsApiDropdown,
     // Compatibility tab
     Mangohud,
     Gamemode,
@@ -173,6 +174,8 @@ pub struct GameSettingsModal {
     pub(crate) ack_toggle: Entity<ToggleSwitch>,
 
     // Shader tab controls & tooltips (allocated once in `new()`)
+    pub(crate) graphics_api_dropdown: Entity<SelectDropdown<dolphin_domain::GraphicsApi>>,
+    pub(crate) active_graphics_api: dolphin_domain::GraphicsApi,
     pub(crate) shader_cache_size_dropdown: Entity<SelectDropdown<u8>>,
     pub(crate) shader_size_tooltip: Entity<TooltipWrapper>,
     pub(crate) shader_usage_tooltip: Entity<TooltipWrapper>,
@@ -352,6 +355,25 @@ impl GameSettingsModal {
         }
 
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
+        let graphics_api_dropdown = cx.new(|cx| {
+            let mut dd = SelectDropdown::new(
+                dolphin_domain::GraphicsApi::ALL.to_vec(),
+                |&api| SharedString::from(api.label()),
+                cx,
+            );
+            dd.set_selected_index(Some(0), cx);
+            let weak = modal_weak.clone();
+            dd.on_select = Some(std::rc::Rc::new(
+                move |api: &dolphin_domain::GraphicsApi, _window, cx| {
+                    crate::play_ui_sfx(cx, UiSfxKind::Confirm);
+                    let val = *api;
+                    let _ = weak.update(cx, |modal, cx| {
+                        modal.select_graphics_api(val, cx);
+                    });
+                },
+            ));
+            dd
+        });
         let shader_cache_size_dropdown = cx.new(|cx| {
             let mut dd = SelectDropdown::new(
                 SHADER_CACHE_SIZE_OPTIONS_GB.to_vec(),
@@ -452,6 +474,8 @@ impl GameSettingsModal {
             delete_prefix_toggle,
             ack_toggle,
 
+            graphics_api_dropdown,
+            active_graphics_api: dolphin_domain::GraphicsApi::Auto,
             shader_cache_size_dropdown,
             shader_size_tooltip,
             shader_usage_tooltip,
@@ -488,6 +512,11 @@ impl GameSettingsModal {
     /// Returns the shader cache size dropdown entity (for reactive testing).
     pub fn shader_cache_size_dropdown(&self) -> &Entity<SelectDropdown<u8>> {
         &self.shader_cache_size_dropdown
+    }
+
+    /// Returns the Graphics API dropdown entity (for reactive testing).
+    pub fn graphics_api_dropdown(&self) -> &Entity<SelectDropdown<dolphin_domain::GraphicsApi>> {
+        &self.graphics_api_dropdown
     }
 
     /// Returns the currently loaded shader cache info (for reactive testing).
@@ -601,6 +630,15 @@ impl GameSettingsModal {
             &self.ctrl.installed_optional_packages,
         );
         self.ctrl.pending_quality_download = None;
+        self.active_graphics_api = current_settings.graphics_api;
+        let api_idx = dolphin_domain::GraphicsApi::ALL
+            .iter()
+            .position(|&a| a == self.active_graphics_api)
+            .unwrap_or(0);
+        self.graphics_api_dropdown.update(cx, |dd, cx| {
+            dd.set_selected_index(Some(api_idx), cx);
+            dd.close(cx);
+        });
         self.ctrl.active_shader_cache_size_gb =
             dolphin_domain::normalize_shader_cache_size_gb(current_settings.shader_cache_size_gb);
         let shader_idx = shader_cache_size_index(self.ctrl.active_shader_cache_size_gb);
@@ -1502,6 +1540,9 @@ impl GameSettingsModal {
         self.shader_cache_size_dropdown.update(cx, |dd, cx| {
             dd.close(cx);
         });
+        self.graphics_api_dropdown.update(cx, |dd, cx| {
+            dd.close(cx);
+        });
         self.edit_state.reset();
         self.active_scroll_handle()
             .set_offset(gpui::Point::new(gpui::Pixels::ZERO, gpui::Pixels::ZERO));
@@ -1517,6 +1558,7 @@ impl GameSettingsModal {
             || (self.ctrl.active_tab == GameSettingTab::Appearance
                 && self.appearance_search_kind.is_some())
             || self.shader_cache_size_dropdown.read(cx).is_open()
+            || self.graphics_api_dropdown.read(cx).is_open()
     }
 
     /// Dismisses any active confirmation overlay, open dropdown, text edit state, or
@@ -1536,6 +1578,13 @@ impl GameSettingsModal {
         }
         if self.shader_cache_size_dropdown.read(cx).is_open() {
             self.shader_cache_size_dropdown.update(cx, |dd, cx| {
+                dd.close(cx);
+            });
+            cx.notify();
+            return true;
+        }
+        if self.graphics_api_dropdown.read(cx).is_open() {
+            self.graphics_api_dropdown.update(cx, |dd, cx| {
                 dd.close(cx);
             });
             cx.notify();
@@ -2191,6 +2240,86 @@ mod tests {
                             modal.appearance_search_provider,
                             dolphin_domain::ArtworkProviderKind::SteamStore
                         );
+                    })
+                    .expect("modal update succeeds");
+                });
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+    }
+
+    #[test]
+    fn graphics_api_dropdown_conditional_focus_patch_and_back_capture() {
+        gpui_platform::headless().run(|cx| {
+            cx.spawn(async move |cx| {
+                let (win, _nav, _session, _mock) = cx.update(open_test_modal);
+                cx.update(|cx| {
+                    win.update(cx, |modal, _window, cx| {
+                        // Seed both a supported game (wuwa) and an unsupported game (hsr).
+                        modal.library.update(cx, |lib, _| {
+                            lib.installs.push(dolphin_domain::InstallCard {
+                                id: "wuwa-inst".into(),
+                                game_id: "wuwa".into(),
+                                display_name: "Wuthering Waves".into(),
+                                icon_path: None,
+                                background_image_path: None,
+                                installed_version: "2.0.0".into(),
+                                latest_version: "2.0.0".into(),
+                                sort_order: 0,
+                                is_local_game: false,
+                                has_custom_background: false,
+                                last_played_at: None,
+                            });
+                            lib.installs.push(dolphin_domain::InstallCard {
+                                id: "hsr-inst".into(),
+                                game_id: "hsr".into(),
+                                display_name: "Honkai: Star Rail".into(),
+                                icon_path: None,
+                                background_image_path: None,
+                                installed_version: "3.0.0".into(),
+                                latest_version: "3.0.0".into(),
+                                sort_order: 1,
+                                is_local_game: false,
+                                has_custom_background: false,
+                                last_played_at: None,
+                            });
+                        });
+
+                        // 1. Unsupported game (hsr): GraphicsApiDropdown absent from focus rows.
+                        modal.sync_for_install("hsr-inst", GameSettingTab::Launch, cx);
+                        let hsr_rows = modal.focus_rows_for_active_tab(cx);
+                        assert!(
+                            !hsr_rows
+                                .iter()
+                                .flatten()
+                                .any(|t| *t == SettingsFocusTarget::GraphicsApiDropdown),
+                            "hsr must not include GraphicsApiDropdown"
+                        );
+
+                        // 2. Supported game (wuwa): GraphicsApiDropdown present in focus rows.
+                        modal.sync_for_install("wuwa-inst", GameSettingTab::Launch, cx);
+                        let wuwa_rows = modal.focus_rows_for_active_tab(cx);
+                        assert!(
+                            wuwa_rows
+                                .iter()
+                                .flatten()
+                                .any(|t| *t == SettingsFocusTarget::GraphicsApiDropdown),
+                            "wuwa must include GraphicsApiDropdown"
+                        );
+
+                        // 3. Opening dropdown captures Back; dismiss_back_capture closes it.
+                        modal.graphics_api_dropdown().update(cx, |dd, cx| {
+                            dd.open_menu(cx);
+                        });
+                        assert!(modal.is_capturing_back(cx));
+                        assert!(modal.dismiss_back_capture(cx));
+                        assert!(!modal.graphics_api_dropdown().read(cx).is_open());
+
+                        // 4. Selecting DirectX 11 updates active_graphics_api and dropdown index.
+                        modal.select_graphics_api(dolphin_domain::GraphicsApi::Dx11, cx);
+                        assert_eq!(modal.active_graphics_api, dolphin_domain::GraphicsApi::Dx11);
+                        assert_eq!(modal.graphics_api_dropdown().read(cx).selected_index, Some(1));
                     })
                     .expect("modal update succeeds");
                 });
