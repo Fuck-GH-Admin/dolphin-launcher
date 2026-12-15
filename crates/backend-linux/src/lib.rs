@@ -53,6 +53,16 @@ impl Drop for LinuxBackend {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
         }
+        {
+            let mut bridges = self
+                .inner
+                .active_xxmi_bridges
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for (_, tx) in bridges.drain() {
+                let _ = tx.send(());
+            }
+        }
         let sessions: Vec<(InstallId, RunningProcessSession)> = {
             let mut handles = self
                 .inner
@@ -236,6 +246,7 @@ impl LinuxBackend {
             running_installs: std::sync::Mutex::new(initial_running_installs),
             connectivity: std::sync::Mutex::new(dolphin_domain::ConnectivityStatus::Online),
             active_launch_handles: std::sync::Mutex::new(std::collections::HashMap::new()),
+            active_xxmi_bridges: std::sync::Mutex::new(std::collections::HashMap::new()),
             queue,
             media_cache,
             manifest_registry,

@@ -134,6 +134,7 @@ impl LinuxBackend {
                 };
 
                 if had_session {
+                    inner.terminate_xxmi_bridge_for_install(&install_id);
                     inner.set_install_running_state(&install_id, RunningState::Idle);
                     inner.emit(BackendEvent::info_toast("Game session ended"));
                     return Ok(());
@@ -276,6 +277,7 @@ impl LinuxBackend {
             impl Drop for LaunchStateResetGuard {
                 fn drop(&mut self) {
                     if self.armed {
+                        self.inner.terminate_xxmi_bridge_for_install(&self.install_id);
                         self.inner
                             .set_install_running_state(&self.install_id, RunningState::Idle);
                     }
@@ -287,7 +289,7 @@ impl LinuxBackend {
                 armed: true,
             };
 
-            let (inst, after_launch, allow_downloads_while_playing, default_prefix_dir) = {
+            let (inst, after_launch, allow_downloads_while_playing, default_prefix_dir, xxmi_settings) = {
                 let guard = inner
                     .schema
                     .lock()
@@ -305,9 +307,16 @@ impl LinuxBackend {
                     guard.global.resolved_after_launch(),
                     guard.global.allow_downloads_while_playing,
                     guard.global.default_prefix_dir.clone(),
+                    guard.global.xxmi.to_domain(),
                 )
             };
             let exit_after_launch = after_launch.exits_launcher();
+            let active_xxmi_pkg = dolphin_domain::XxmiPackageId::from_game_id(&inst.game_id)
+                .filter(|&pkg| {
+                    xxmi_settings.is_active_for(&inst.game_id)
+                        && crate::ops::xxmi_ops::is_libs_installed(&inner.config.dirs)
+                        && crate::ops::xxmi_ops::is_package_installed(&inner.config.dirs, pkg)
+                });
 
             let cached_newer = {
                 let lv = inner
@@ -365,7 +374,21 @@ impl LinuxBackend {
             }
             let env_pairs: Vec<(String, String)> = env_map.into_iter().collect();
 
-            let user_args = parse_launch_args(&inst.settings.launch_args)?;
+            let raw_user_args = parse_launch_args(&inst.settings.launch_args)?;
+            let configured_api =
+                dolphin_domain::GraphicsApi::from_str_lossy(&inst.settings.graphics_api);
+            let (user_args, forced_dx11_for_xxmi) = resolve_effective_launch_args(
+                raw_user_args,
+                &inst.game_id,
+                configured_api,
+                active_xxmi_pkg.is_some(),
+            );
+            if forced_dx11_for_xxmi {
+                inner.emit(BackendEvent::info_toast(format!(
+                    "XXMI active for {}: enforcing DirectX 11",
+                    inst.display_name
+                )));
+            }
             let raw_executable = PathBuf::from(&inst.executable_path);
             if !raw_executable.exists() {
                 return Err(BackendError::NotFound(format!(
@@ -508,6 +531,21 @@ impl LinuxBackend {
                 BackendError::Runtime(format!("Overlay prefix preparation task failed: {e}"))
             })??;
 
+            if let Some(xxmi_pkg) = active_xxmi_pkg {
+                let target_exe =
+                    resolve_xxmi_target_exe(Path::new(&inst.executable_path), xxmi_pkg);
+                spawn_xxmi_prelaunch_hook(
+                    &inner,
+                    &inst.id,
+                    xxmi_pkg,
+                    &target_exe,
+                    &proton_path,
+                    &overlay_wineprefix,
+                    after_launch,
+                )
+                .await?;
+            }
+
             let plan = LaunchPlan {
                 executable,
                 working_dir,
@@ -588,6 +626,7 @@ impl LinuxBackend {
                             {
                                 return;
                             }
+                            inner_for_events.terminate_xxmi_bridge_for_install(&exited_install_id);
                             spawn_refresh_install_size_task(
                                 Arc::clone(&inner_for_events),
                                 exited_install_id.clone(),
@@ -695,6 +734,204 @@ impl LinuxBackend {
             Ok(())
         })
     }
+}
+
+/// Policy controlling whether the XXMI bridge process is tracked for cleanup or detached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum XxmiBridgeTrackingPolicy {
+    Detach,
+    TrackAndCleanup,
+}
+
+pub(crate) fn xxmi_bridge_tracking_policy(
+    after_launch: dolphin_domain::AfterLaunchAction,
+) -> XxmiBridgeTrackingPolicy {
+    if after_launch.exits_launcher() {
+        XxmiBridgeTrackingPolicy::Detach
+    } else {
+        XxmiBridgeTrackingPolicy::TrackAndCleanup
+    }
+}
+
+/// Resolves effective game launch args with `GraphicsApi` selection, deduplicating conflicting
+/// manual DX flags, and enforcing DX11 when XXMI is active on `wuwa` or `endfield`.
+/// Returns `(args, forced_dx11_for_xxmi)`.
+pub(crate) fn resolve_effective_launch_args(
+    user_args: Vec<String>,
+    game_id: &str,
+    configured_api: dolphin_domain::GraphicsApi,
+    xxmi_active: bool,
+) -> (Vec<String>, bool) {
+    let enforce_dx11 = xxmi_active
+        && dolphin_domain::XxmiPackageId::from_game_id(game_id)
+            .is_some_and(|pkg| pkg.requires_dx11_enforcement());
+    let effective_api = if enforce_dx11 {
+        dolphin_domain::GraphicsApi::Dx11
+    } else {
+        configured_api
+    };
+    let forced_notice = enforce_dx11 && configured_api != dolphin_domain::GraphicsApi::Dx11;
+    let resolved = dolphin_domain::apply_graphics_api_to_args(user_args, game_id, effective_api);
+    (resolved, forced_notice)
+}
+
+/// Derives `--target <exe>` for `dolphin-xxmi-bridge.exe` from the installed executable's filename
+/// (handling e.g. CN `YuanShen.exe`), falling back to `pkg.default_target_exe()`.
+pub(crate) fn resolve_xxmi_target_exe(
+    executable_path: &Path,
+    pkg: dolphin_domain::XxmiPackageId,
+) -> String {
+    executable_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| pkg.default_target_exe().map(str::to_string))
+        .unwrap_or_default()
+}
+
+async fn spawn_xxmi_prelaunch_hook(
+    inner: &Arc<LinuxBackendInner>,
+    install_id: &str,
+    pkg: dolphin_domain::XxmiPackageId,
+    target_exe: &str,
+    proton_path: &Path,
+    overlay_wineprefix: &Path,
+    after_launch: dolphin_domain::AfterLaunchAction,
+) -> Result<(), BackendError> {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let bin_dir = crate::ops::xxmi_ops::xxmi_bin_dir(&inner.config.dirs);
+    let (bridge_exe, _) = dolphin_xxmi_bridge::materialize_bridge_exe(&bin_dir)?;
+    let loader_dll = crate::ops::xxmi_ops::xxmi_libs_dir(&inner.config.dirs).join("3dmloader.dll");
+    let pkg_d3d11_dll =
+        crate::ops::xxmi_ops::xxmi_package_dir(&inner.config.dirs, pkg).join("d3d11.dll");
+
+    let wine_loader_dll = unix_path_to_wine_z_drive(&loader_dll)?;
+    let wine_d3d11_dll = unix_path_to_wine_z_drive(&pkg_d3d11_dll)?;
+    let bridge_args = dolphin_xxmi_bridge::build_bridge_args(&dolphin_xxmi_bridge::XxmiBridgeParams {
+        wine_loader_dll,
+        wine_d3d11_dll,
+        target_exe: target_exe.to_string(),
+        timeout_secs: 60,
+    })?;
+
+    let proton_bin = proton_path.join("proton");
+    let pfx_dir = overlay_wineprefix.join("pfx");
+    let mut cmd = tokio::process::Command::new(&proton_bin);
+    cmd.arg("runinprefix")
+        .arg(&bridge_exe)
+        .args(&bridge_args)
+        .env("STEAM_COMPAT_DATA_PATH", overlay_wineprefix)
+        .env("WINEPREFIX", &pfx_dir)
+        .env("STEAM_COMPAT_CLIENT_INSTALL_PATH", proton_path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    cmd.process_group(0);
+
+    let mut child = cmd.spawn().map_err(|err| {
+        BackendError::Runtime(format!(
+            "Failed to spawn XXMI bridge via {}: {err}",
+            proton_bin.display()
+        ))
+    })?;
+
+    let stdout = child.stdout.take().ok_or_else(|| {
+        let _ = child.start_kill();
+        BackendError::Runtime("XXMI bridge did not expose stdout pipe".into())
+    })?;
+
+    let mut reader = BufReader::new(stdout);
+    let mut line = String::new();
+    let ready_res = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            line.clear();
+            let n = reader.read_line(&mut line).await.map_err(|e| {
+                BackendError::Runtime(format!("Failed reading XXMI bridge output: {e}"))
+            })?;
+            if n == 0 {
+                return Err(BackendError::Runtime(
+                    "XXMI bridge exited before arming 3dmloader.dll hook".into(),
+                ));
+            }
+            let trimmed = line.trim();
+            if trimmed.contains(dolphin_xxmi_bridge::HOOK_READY_SIGNAL) {
+                return Ok(());
+            }
+            if trimmed.starts_with("XXMI_ERR:") {
+                return Err(BackendError::Runtime(format!(
+                    "XXMI bridge failed to arm hook: {trimmed}"
+                )));
+            }
+        }
+    })
+    .await;
+
+    match ready_res {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => {
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+            return Err(err);
+        }
+        Err(_) => {
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+            return Err(BackendError::Runtime(
+                "Timed out waiting for XXMI 3dmloader.dll hook readiness (10s)".into(),
+            ));
+        }
+    }
+
+    match xxmi_bridge_tracking_policy(after_launch) {
+        XxmiBridgeTrackingPolicy::Detach => {
+            // Drain stdout and let the bridge survive launcher exit until WaitForInjection finishes.
+            tokio::spawn(async move {
+                let mut sink = String::new();
+                while let Ok(n) = reader.read_line(&mut sink).await {
+                    if n == 0 {
+                        break;
+                    }
+                    sink.clear();
+                }
+                let _ = child.wait().await;
+            });
+        }
+        XxmiBridgeTrackingPolicy::TrackAndCleanup => {
+            let (cancel_tx, mut cancel_rx) = tokio::sync::oneshot::channel::<()>();
+            inner
+                .active_xxmi_bridges
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(install_id.to_string(), cancel_tx);
+            tokio::spawn(async move {
+                let drain = async {
+                    let mut sink = String::new();
+                    while let Ok(n) = reader.read_line(&mut sink).await {
+                        if n == 0 {
+                            break;
+                        }
+                        sink.clear();
+                    }
+                };
+                tokio::select! {
+                    _ = async {
+                        drain.await;
+                        let _ = child.wait().await;
+                    } => {}
+                    _ = &mut cancel_rx => {
+                        let _ = child.start_kill();
+                        let _ = child.wait().await;
+                    }
+                }
+            });
+        }
+    }
+
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1560,5 +1797,78 @@ mod tests {
             prepare_silver_palace_bridge(&bridge_dir, &install_root, &custom_exe, &[])
                 .expect("custom exe should not error");
         assert!(custom_res.is_none());
+    }
+
+    #[test]
+    fn resolve_effective_launch_args_applies_graphics_api_and_deduplicates_manual_flags() {
+        let (wuwa_args, forced_wuwa) = super::resolve_effective_launch_args(
+            vec!["-dx12".into(), "-windowed".into()],
+            "wuwa",
+            dolphin_domain::GraphicsApi::Dx11,
+            false,
+        );
+        assert!(!forced_wuwa);
+        assert_eq!(wuwa_args, vec!["-windowed".to_string(), "-dx11".to_string()]);
+
+        let (ef_args, forced_ef) = super::resolve_effective_launch_args(
+            vec!["-force-d3d12".into()],
+            "endfield",
+            dolphin_domain::GraphicsApi::Dx11,
+            false,
+        );
+        assert!(!forced_ef);
+        assert_eq!(ef_args, vec!["-force-d3d11".to_string()]);
+    }
+
+    #[test]
+    fn resolve_effective_launch_args_forces_dx11_when_xxmi_enabled_on_wuwa_and_endfield() {
+        let (wuwa_args, forced_wuwa) = super::resolve_effective_launch_args(
+            vec!["-windowed".into()],
+            "wuwa",
+            dolphin_domain::GraphicsApi::Dx12,
+            true,
+        );
+        assert!(forced_wuwa);
+        assert_eq!(wuwa_args, vec!["-windowed".to_string(), "-dx11".to_string()]);
+
+        let (ef_args, forced_ef) = super::resolve_effective_launch_args(
+            vec![],
+            "endfield",
+            dolphin_domain::GraphicsApi::Dx12,
+            true,
+        );
+        assert!(forced_ef);
+        assert_eq!(ef_args, vec!["-force-d3d11".to_string()]);
+    }
+
+    #[test]
+    fn resolve_xxmi_target_exe_uses_installed_filename_including_yuanshen() {
+        assert_eq!(
+            super::resolve_xxmi_target_exe(
+                Path::new("/games/Genshin/YuanShen.exe"),
+                dolphin_domain::XxmiPackageId::Gimi,
+            ),
+            "YuanShen.exe"
+        );
+        assert_eq!(
+            super::resolve_xxmi_target_exe(Path::new(""), dolphin_domain::XxmiPackageId::Srmi),
+            "StarRail.exe"
+        );
+    }
+
+    #[test]
+    fn xxmi_bridge_lifecycle_detaches_on_exit_launcher_and_tracks_otherwise() {
+        assert_eq!(
+            super::xxmi_bridge_tracking_policy(dolphin_domain::AfterLaunchAction::ExitLauncher),
+            super::XxmiBridgeTrackingPolicy::Detach
+        );
+        assert_eq!(
+            super::xxmi_bridge_tracking_policy(dolphin_domain::AfterLaunchAction::SystemTray),
+            super::XxmiBridgeTrackingPolicy::TrackAndCleanup
+        );
+        assert_eq!(
+            super::xxmi_bridge_tracking_policy(dolphin_domain::AfterLaunchAction::KeepOpen),
+            super::XxmiBridgeTrackingPolicy::TrackAndCleanup
+        );
     }
 }

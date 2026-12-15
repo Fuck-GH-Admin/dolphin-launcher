@@ -50,6 +50,7 @@ pub struct LinuxBackendInner {
     pub(crate) running_installs: std::sync::Mutex<HashMap<InstallId, RunningState>>,
     pub(crate) connectivity: std::sync::Mutex<dolphin_domain::ConnectivityStatus>,
     pub(crate) active_launch_handles: std::sync::Mutex<HashMap<InstallId, RunningProcessSession>>,
+    pub(crate) active_xxmi_bridges: std::sync::Mutex<HashMap<InstallId, tokio::sync::oneshot::Sender<()>>>,
     pub(crate) queue: Arc<QueueCoordinator>,
     pub(crate) media_cache: media_cache::MediaCacheService,
     pub(crate) manifest_registry: game_manifest::GameManifestRegistry,
@@ -135,6 +136,17 @@ impl LinuxBackendInner {
             connectivity,
             running: aggregate,
         });
+    }
+
+    pub(crate) fn terminate_xxmi_bridge_for_install(&self, install_id: &str) {
+        if let Some(cancel_tx) = self
+            .active_xxmi_bridges
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(install_id)
+        {
+            let _ = cancel_tx.send(());
+        }
     }
 
     /// Removes the launch handle for `install_id` only if its `session_token` matches `token`,
