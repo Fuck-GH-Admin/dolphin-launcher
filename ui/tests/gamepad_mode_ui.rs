@@ -1377,23 +1377,16 @@ fn embedded_game_settings_launch_save_position_and_shader_two_rows() {
                         ));
                         assert_eq!(shell.active_detail_tab(), GamepadDetailTab::Launch);
 
-                        // Check Launch tab rows: auto-save enabled, so no Save row
+                        // Check Launch tab rows: auto-save enabled, Executable moved to Manage
                         let launch_rows = shell
                             .game_settings_modal()
                             .read(app)
                             .focus_rows_for_active_tab(app);
-                        assert_eq!(
-                            launch_rows[0],
-                            vec![
-                                SettingsFocusTarget::ExecutableText,
-                                SettingsFocusTarget::ExecutableBrowse,
-                            ]
-                        );
-                        assert_eq!(launch_rows[1], vec![SettingsFocusTarget::LaunchArgs]);
-                        assert_eq!(launch_rows[2], vec![SettingsFocusTarget::EnvVars]);
-                        assert_eq!(launch_rows.len(), 3);
+                        assert_eq!(launch_rows[0], vec![SettingsFocusTarget::LaunchArgs]);
+                        assert_eq!(launch_rows[1], vec![SettingsFocusTarget::EnvVars]);
+                        assert_eq!(launch_rows.len(), 2);
 
-                        // If WuWa install is active, WuwaQuality(0..=2) must be at the VERY TOP before ExecutableText
+                        // If WuWa install is active, WuwaQuality(0..=2) must be at the VERY TOP before LaunchArgs
                         shell.game_settings_modal().update(app, |modal, cx| {
                             let mut wuwa_id = library
                                 .read(cx)
@@ -1428,16 +1421,9 @@ fn embedded_game_settings_launch_save_position_and_shader_two_rows() {
                         assert_eq!(wuwa_rows[0], vec![SettingsFocusTarget::WuwaQuality(0)]);
                         assert_eq!(wuwa_rows[1], vec![SettingsFocusTarget::WuwaQuality(1)]);
                         assert_eq!(wuwa_rows[2], vec![SettingsFocusTarget::WuwaQuality(2)]);
-                        assert_eq!(
-                            wuwa_rows[3],
-                            vec![
-                                SettingsFocusTarget::ExecutableText,
-                                SettingsFocusTarget::ExecutableBrowse,
-                            ]
-                        );
-                        assert_eq!(wuwa_rows[4], vec![SettingsFocusTarget::LaunchArgs]);
-                        assert_eq!(wuwa_rows[5], vec![SettingsFocusTarget::EnvVars]);
-                        assert_eq!(wuwa_rows.len(), 6);
+                        assert_eq!(wuwa_rows[3], vec![SettingsFocusTarget::LaunchArgs]);
+                        assert_eq!(wuwa_rows[4], vec![SettingsFocusTarget::EnvVars]);
+                        assert_eq!(wuwa_rows.len(), 5);
 
                         // Switch to Shader tab: Launch -> Shader (Compatibility hidden)
                         assert!(shell.handle_gamepad_command(

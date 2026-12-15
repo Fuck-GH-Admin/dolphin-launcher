@@ -344,6 +344,58 @@ impl GameSettingsModal {
                             .border_color(t.colors.border_subtle)
                             .rounded(t.radius.md)
                             .flex()
+                            .flex_col()
+                            .gap(t.scale.space_sm())
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(t.scale.space_xxs())
+                                    .child(
+                                        div()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_size(t.typography.body())
+                                            .text_color(t.colors.text_primary)
+                                            .child("Game Executable Path (.exe)"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(t.typography.xs())
+                                            .text_color(t.colors.text_muted)
+                                            .child("Windows executable launched for this installation."),
+                                    ),
+                            )
+                            .child({
+                                let text_focused = self.is_gamepad_target_focused(
+                                    SettingsFocusTarget::ExecutableText,
+                                    cx,
+                                );
+                                let browse_focused = self.is_gamepad_target_focused(
+                                    SettingsFocusTarget::ExecutableBrowse,
+                                    cx,
+                                );
+                                if self.executable_path_input.read(cx).focus_rings()
+                                    != (text_focused, browse_focused)
+                                {
+                                    self.executable_path_input
+                                        .read(cx)
+                                        .set_focus_rings(text_focused, browse_focused);
+                                    let path_input = self.executable_path_input.clone();
+                                    cx.defer(move |cx| {
+                                        path_input.update(cx, |_, cx| cx.notify());
+                                    });
+                                }
+                                self.executable_path_input.clone()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .p(t.scale.space_md())
+                            .bg(t.colors.bg_surface)
+                            .border_1()
+                            .border_color(t.colors.border_subtle)
+                            .rounded(t.radius.md)
+                            .flex()
                             .items_center()
                             .justify_between()
                             .gap(t.scale.space_md())

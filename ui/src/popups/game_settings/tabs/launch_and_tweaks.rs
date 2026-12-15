@@ -109,76 +109,86 @@ impl GameSettingsModal {
             );
         }
 
-        container
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(t.scale.space_xxs())
-                    .child(
-                        div()
-                            .text_size(t.typography.xs())
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(t.colors.text_secondary)
-                            .child("Game Executable Path (.exe)"),
-                    )
-                    .child({
-                        let text_focused = self
-                            .is_gamepad_target_focused(SettingsFocusTarget::ExecutableText, cx);
-                        let browse_focused = self
-                            .is_gamepad_target_focused(SettingsFocusTarget::ExecutableBrowse, cx);
-                        if self.executable_path_input.read(cx).focus_rings()
-                            != (text_focused, browse_focused)
-                        {
-                            self.executable_path_input
-                                .read(cx)
-                                .set_focus_rings(text_focused, browse_focused);
-                            let path_input = self.executable_path_input.clone();
-                            cx.defer(move |cx| {
-                                path_input.update(cx, |_, cx| cx.notify());
-                            });
-                        }
-                        self.executable_path_input.clone()
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(t.scale.space_xxs())
-                    .child(
-                        div()
-                            .text_size(t.typography.xs())
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(t.colors.text_secondary)
-                            .child("Custom Launch Arguments"),
-                    )
-                    .child(self.gamepad_focus_ring(
-                        SettingsFocusTarget::LaunchArgs,
-                        t,
-                        cx,
-                        self.launch_args_input.clone(),
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(t.scale.space_xxs())
-                    .child(
-                        div()
-                            .text_size(t.typography.xs())
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(t.colors.text_secondary)
-                            .child("Environment Variables"),
-                    )
-                    .child(self.gamepad_focus_ring(
-                        SettingsFocusTarget::EnvVars,
-                        t,
-                        cx,
-                        self.env_vars_input.clone(),
-                    )),
-            )
+        container.child(
+            div()
+                .p(t.scale.space_md())
+                .bg(t.colors.bg_surface)
+                .border_1()
+                .border_color(t.colors.border_subtle)
+                .rounded(t.radius.md)
+                .flex()
+                .flex_col()
+                .gap(t.scale.space_md())
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(t.scale.space_xxs())
+                        .child(
+                            div()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_size(t.typography.body())
+                                .text_color(t.colors.text_primary)
+                                .child("Custom Launch Options"),
+                        )
+                        .child(
+                            div()
+                                .text_size(t.typography.xs())
+                                .text_color(t.colors.text_muted)
+                                .child("Optional command-line flags and environment overrides applied when launching this game."),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(t.scale.space_xxs())
+                        .child(
+                            div()
+                                .text_size(t.typography.xs())
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(t.colors.text_secondary)
+                                .child("Custom Launch Arguments"),
+                        )
+                        .child(
+                            div()
+                                .text_size(t.typography.xs())
+                                .text_color(t.colors.text_muted)
+                                .child("Extra flags passed to the game executable (e.g. -dx11, -windowed, -noborder)."),
+                        )
+                        .child(self.gamepad_focus_ring(
+                            SettingsFocusTarget::LaunchArgs,
+                            t,
+                            cx,
+                            self.launch_args_input.clone(),
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(t.scale.space_xxs())
+                        .child(
+                            div()
+                                .text_size(t.typography.xs())
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(t.colors.text_secondary)
+                                .child("Environment Variables"),
+                        )
+                        .child(
+                            div()
+                                .text_size(t.typography.xs())
+                                .text_color(t.colors.text_muted)
+                                .child("Space-separated KEY=VALUE overrides for Proton, DXVK, or Mesa."),
+                        )
+                        .child(self.gamepad_focus_ring(
+                            SettingsFocusTarget::EnvVars,
+                            t,
+                            cx,
+                            self.env_vars_input.clone(),
+                        )),
+                ),
+        )
     }
 
     pub(crate) fn render_compat_tab(

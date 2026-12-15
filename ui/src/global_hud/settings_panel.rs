@@ -6,8 +6,8 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, App, AppContext, ClipboardItem, Context, ElementId, Entity, FocusHandle, Focusable,
     InteractiveElement, IntoElement, ParentElement, PathPromptOptions, Pixels, Render,
-    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, img, relative,
-    svg,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img,
+    relative, svg,
 };
 use dolphin_app_state::format_bytes_compact;
 use dolphin_backend_api::LauncherBackend;
@@ -3686,60 +3686,51 @@ impl SettingsPanel {
             format!("v{}", app_update.current_version)
         };
 
+        let logo_w = gpui::Pixels::from(f32::from(t.scale.home_brand_logo_width()) * 0.72);
+        let logo_h = gpui::Pixels::from(f32::from(t.scale.home_brand_logo_height()) * 0.72);
         let hero_card = div()
             .w_full()
             .flex()
+            .flex_col()
             .items_center()
-            .justify_between()
-            .gap(t.scale.space_md())
-            .p(t.scale.space_md())
+            .justify_center()
+            .gap(t.scale.space_sm())
+            .p(t.scale.space_lg())
             .rounded(t.radius.md)
             .bg(t.colors.bg_surface)
             .border_1()
             .border_color(t.colors.border_subtle)
             .child(
+                img("logo/logo-horizontal.png")
+                    .w(logo_w)
+                    .h(logo_h)
+                    .object_fit(gpui::ObjectFit::Contain)
+                    .flex_shrink_0(),
+            )
+            .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
                     .flex()
+                    .flex_col()
                     .items_center()
-                    .gap(t.scale.space_md())
+                    .gap(t.scale.space_xxs())
                     .child(
-                        img("icons/dolphin-logo.png")
-                            .size(t.scale.top_bar_ring_size())
-                            .flex_shrink_0(),
+                        div()
+                            .text_center()
+                            .text_size(t.typography.xs())
+                            .text_color(t.colors.text_secondary)
+                            .child("Native Linux game launcher built with Rust & GPUI."),
                     )
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(t.scale.space_xxs())
-                            .child(
-                                div()
-                                    .text_size(t.typography.lg())
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(t.colors.text_primary)
-                                    .child("Dolphin Launcher"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(t.typography.xs())
-                                    .text_color(t.colors.text_secondary)
-                                    .child("Native Linux game launcher built with Rust & GPUI."),
-                            )
-                            .child(
-                                div()
-                                    .text_size(t.typography.xs())
-                                    .text_color(t.colors.text_muted)
-                                    .child("Author: budicuy · License: MIT"),
-                            ),
+                            .text_center()
+                            .text_size(t.typography.xs())
+                            .text_color(t.colors.text_muted)
+                            .child("Author: budicuy · License: MIT"),
                     ),
             )
             .child(
                 div()
-                    .px(t.scale.space_xs())
+                    .px(t.scale.space_sm())
                     .py(t.scale.space_xxs())
                     .rounded(t.radius.sm)
                     .bg(t.colors.bg_surface_elevated)

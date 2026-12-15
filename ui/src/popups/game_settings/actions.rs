@@ -621,10 +621,6 @@ impl GameSettingsModal {
                     rows.push(vec![SettingsFocusTarget::WuwaQuality(1)]);
                     rows.push(vec![SettingsFocusTarget::WuwaQuality(2)]);
                 }
-                rows.push(vec![
-                    SettingsFocusTarget::ExecutableText,
-                    SettingsFocusTarget::ExecutableBrowse,
-                ]);
                 rows.push(vec![SettingsFocusTarget::LaunchArgs]);
                 rows.push(vec![SettingsFocusTarget::EnvVars]);
             }
@@ -664,6 +660,10 @@ impl GameSettingsModal {
                         rows.push(vec![SettingsFocusTarget::PackInstall(idx)]);
                     }
                 }
+                rows.push(vec![
+                    SettingsFocusTarget::ExecutableText,
+                    SettingsFocusTarget::ExecutableBrowse,
+                ]);
                 rows.push(vec![SettingsFocusTarget::OpenInstallDir]);
                 rows.push(vec![SettingsFocusTarget::OpenPrefixDir]);
             }

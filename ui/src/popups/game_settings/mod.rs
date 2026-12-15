@@ -287,7 +287,7 @@ impl GameSettingsModal {
         let launch_args_input = cx.new(|cx| {
             let weak = modal_weak.clone();
             let mut ti = TextInput::new(cx);
-            ti.placeholder = "-high -threads 8".into();
+            ti.placeholder = "-dx11 -windowed -noborder".into();
             ti.on_change = Some(Box::new(move |_val, _window, cx| {
                 let _ = weak.update(cx, |modal, cx| {
                     modal.schedule_auto_save(cx);
@@ -689,7 +689,6 @@ impl GameSettingsModal {
         let mut handles: Vec<FocusHandle> = self.tab_focus_handles.to_vec();
         let tab_controls: Vec<FocusHandle> = match self.ctrl.active_tab {
             GameSettingTab::Launch => vec![
-                self.executable_path_input.read(cx).focus_handle(cx),
                 self.launch_args_input.read(cx).focus_handle(cx),
                 self.env_vars_input.read(cx).focus_handle(cx),
             ],
@@ -705,6 +704,7 @@ impl GameSettingsModal {
                 self.shader_clear_cache_focus.clone(),
             ],
             GameSettingTab::Manage => vec![
+                self.executable_path_input.read(cx).focus_handle(cx),
                 self.open_install_dir_focus.clone(),
                 self.open_prefix_dir_focus.clone(),
             ],
@@ -1526,8 +1526,6 @@ impl GameSettingsModal {
         };
         match ctrl.active_tab {
             GameSettingTab::Launch => {
-                targets.push(SettingsFocusTarget::ExecutableText);
-                targets.push(SettingsFocusTarget::ExecutableBrowse);
                 targets.push(SettingsFocusTarget::LaunchArgs);
                 targets.push(SettingsFocusTarget::EnvVars);
             }
@@ -1560,6 +1558,8 @@ impl GameSettingsModal {
                         targets.push(SettingsFocusTarget::PackInstall(idx));
                     }
                 }
+                targets.push(SettingsFocusTarget::ExecutableText);
+                targets.push(SettingsFocusTarget::ExecutableBrowse);
                 targets.push(SettingsFocusTarget::OpenInstallDir);
                 targets.push(SettingsFocusTarget::OpenPrefixDir);
             }
