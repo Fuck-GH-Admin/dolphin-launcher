@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
 
+use gpui::prelude::FluentBuilder;
 use gpui::{
     App, AppContext, Context, ElementId, Entity, InteractiveElement, IntoElement, ObjectFit,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window,
@@ -40,6 +41,14 @@ use crate::shared_actions::{
     trigger_hide_to_tray,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClassicActionTarget {
+    GameSettings,
+    CheckUpdate,
+    HideToTray,
+    Primary,
+}
+
 pub struct HomeOverlaysView {
     backend: Arc<dyn LauncherBackend>,
     navigation: Entity<NavigationEntity>,
@@ -49,6 +58,7 @@ pub struct HomeOverlaysView {
     check_update_tooltip: Entity<TooltipWrapper>,
     check_update: CheckUpdateTracker,
     pending_launches: HashSet<InstallId>,
+    focused_action: ClassicActionTarget,
 }
 
 impl HomeOverlaysView {
@@ -170,7 +180,105 @@ impl HomeOverlaysView {
             check_update_tooltip,
             check_update: CheckUpdateTracker::new(),
             pending_launches: HashSet::new(),
+            focused_action: ClassicActionTarget::Primary,
         }
+    }
+
+    fn available_action_targets(&self, cx: &App) -> Vec<ClassicActionTarget> {
+        let lib = self.library.read(cx);
+        let queue = self.queue.read(cx);
+        let sess = self.session.read(cx);
+        if let Some(card) = lib.active_install() {
+            let action_state = resolve_active_action_state(card, None, None, queue);
+            let mut targets = vec![ClassicActionTarget::GameSettings];
+            if !card.is_local_game {
+                targets.push(ClassicActionTarget::CheckUpdate);
+            }
+            if should_show_hide_to_tray_button(
+                action_state.button_type,
+                sess.running_state,
+                sess.global_settings.after_launch,
+            ) {
+                targets.push(ClassicActionTarget::HideToTray);
+            }
+            targets.push(ClassicActionTarget::Primary);
+            return targets;
+        }
+        vec![ClassicActionTarget::Primary]
+    }
+
+    fn resolved_focused_action(&self, cx: &App) -> ClassicActionTarget {
+        let targets = self.available_action_targets(cx);
+        if targets.contains(&self.focused_action) {
+            self.focused_action
+        } else {
+            ClassicActionTarget::Primary
+        }
+    }
+
+    /// Resets horizontal action focus back to the primary CTA (`Play` / `Download`).
+    pub fn reset_action_focus(&mut self, cx: &mut Context<Self>) {
+        if self.focused_action != ClassicActionTarget::Primary {
+            self.focused_action = ClassicActionTarget::Primary;
+            cx.notify();
+        }
+    }
+
+    /// Moves horizontal focus across the Classic Desktop bottom-right action buttons.
+    pub fn step_action_focus(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
+        let targets = self.available_action_targets(cx);
+        if targets.len() <= 1 {
+            return false;
+        }
+        let current = self.resolved_focused_action(cx);
+        let cur_idx = targets.iter().position(|&t| t == current).unwrap_or(targets.len() - 1);
+        let next_idx = if delta < 0 {
+            cur_idx.saturating_sub(1)
+        } else {
+            (cur_idx + 1).min(targets.len() - 1)
+        };
+        if next_idx != cur_idx {
+            self.focused_action = targets[next_idx];
+            crate::play_ui_sfx(cx, UiSfxKind::Move);
+            cx.notify();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Activates the currently focused action button in Classic Desktop Mode.
+    pub fn activate_focused_action(&mut self, cx: &mut Context<Self>) -> bool {
+        match self.resolved_focused_action(cx) {
+            ClassicActionTarget::GameSettings => self.open_active_game_settings(cx),
+            ClassicActionTarget::CheckUpdate => self.trigger_check_update(cx),
+            ClassicActionTarget::HideToTray => {
+                trigger_hide_to_tray(&self.session, cx);
+                true
+            }
+            ClassicActionTarget::Primary => self.trigger_primary_action(cx),
+        }
+    }
+
+    fn action_focus_wrap(
+        &self,
+        target: ClassicActionTarget,
+        t: &DesignTokens,
+        cx: &App,
+        child: impl IntoElement,
+    ) -> gpui::Div {
+        let focused = crate::gamepad::should_show_focus_ring(cx)
+            && self.resolved_focused_action(cx) == target;
+        div()
+            .rounded(t.radius.md)
+            .border_2()
+            .border_color(if focused {
+                t.colors.border_focus
+            } else {
+                t.colors.transparent
+            })
+            .when(focused, |d| d.shadow(crate::gamepad::focus_glow_shadow(t)))
+            .child(child)
     }
 
     /// Spawns a backend future on GPUI's background executor and reports errors via session toast.
@@ -621,14 +729,24 @@ impl HomeOverlaysView {
                     });
                 });
             }));
-        buttons_row = buttons_row.child(settings_gear_btn);
+        buttons_row = buttons_row.child(self.action_focus_wrap(
+            ClassicActionTarget::GameSettings,
+            &t,
+            cx,
+            settings_gear_btn,
+        ));
         let is_local_game = self
             .library
             .read(cx)
             .active_install()
             .is_some_and(|card| card.is_local_game);
         if !is_local_game {
-            buttons_row = buttons_row.child(self.check_update_tooltip.clone());
+            buttons_row = buttons_row.child(self.action_focus_wrap(
+                ClassicActionTarget::CheckUpdate,
+                &t,
+                cx,
+                self.check_update_tooltip.clone(),
+            ));
         }
 
         let id_primary = install_id;
@@ -670,13 +788,23 @@ impl HomeOverlaysView {
                 },
                 &t,
             );
-            buttons_row = buttons_row.child(hide_tray_btn);
+            buttons_row = buttons_row.child(self.action_focus_wrap(
+                ClassicActionTarget::HideToTray,
+                &t,
+                cx,
+                hide_tray_btn,
+            ));
         }
 
         buttons_row = buttons_row.child(
-            div()
-                .min_w(t.scale.hud_action_btn_min_width())
-                .child(primary_btn),
+            self.action_focus_wrap(
+                ClassicActionTarget::Primary,
+                &t,
+                cx,
+                div()
+                    .min_w(t.scale.hud_action_btn_min_width())
+                    .child(primary_btn),
+            ),
         );
 
         container.child(buttons_row)
@@ -1011,22 +1139,28 @@ impl Render for HomeOverlaysView {
             } else {
                 let nav_dl = self.navigation.clone();
                 let gid_dl = cat_entry.id.clone();
-                render_primary_action_button(
-                    None,
-                    "Download",
-                    ButtonTone::Blue,
-                    None,
-                    false,
-                    PrimaryActionButtonVariant::Classic { full_width: false },
-                    move |_, cx| {
-                        crate::play_ui_sfx(cx, UiSfxKind::Confirm);
-                        let gid = gid_dl.clone();
-                        NavigationEntity::update_and_notify(&nav_dl, cx, |nav| {
-                            nav.open_popup(ActivePopup::DownloadGame { game_id: gid });
-                        });
-                    },
+                self.action_focus_wrap(
+                    ClassicActionTarget::Primary,
                     &t,
+                    cx,
+                    render_primary_action_button(
+                        None,
+                        "Download",
+                        ButtonTone::Blue,
+                        None,
+                        false,
+                        PrimaryActionButtonVariant::Classic { full_width: false },
+                        move |_, cx| {
+                            crate::play_ui_sfx(cx, UiSfxKind::Confirm);
+                            let gid = gid_dl.clone();
+                            NavigationEntity::update_and_notify(&nav_dl, cx, |nav| {
+                                nav.open_popup(ActivePopup::DownloadGame { game_id: gid });
+                            });
+                        },
+                        &t,
+                    ),
                 )
+                .into_any_element()
             };
 
             let bottom_row = div()

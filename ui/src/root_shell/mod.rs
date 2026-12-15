@@ -27,7 +27,9 @@ use crate::gamepad::{
     GamepadInputMode, current_input_mode, set_input_mode, should_switch_to_pointer,
 };
 use crate::gamepad_mode::GamepadShell;
-use crate::gamepad_mode::guide_bar::render_controller_guide_bar;
+use crate::gamepad_mode::guide_bar::{
+    render_classic_home_guide_bar, render_controller_guide_bar,
+};
 use crate::global_hud::top_bar::render_top_scrim;
 use crate::global_hud::{GlobalDrawer, GlobalHud};
 use crate::home_stage::{BackgroundStage, HomeOverlaysView, InstallContextMenu, Sidebar};
@@ -852,14 +854,28 @@ impl RootShell {
         }
 
         match cmd {
-            GamepadCommand::Navigate(Direction::Up | Direction::Left) => {
-                self.sidebar.update(cx, |s, cx| s.select_adjacent_game(-1, cx))
+            GamepadCommand::Navigate(Direction::Up) => {
+                let moved = self.sidebar.update(cx, |s, cx| s.select_adjacent_game(-1, cx));
+                if moved {
+                    self.home_overlays.update(cx, |h, cx| h.reset_action_focus(cx));
+                }
+                moved
             }
-            GamepadCommand::Navigate(Direction::Down | Direction::Right) => {
-                self.sidebar.update(cx, |s, cx| s.select_adjacent_game(1, cx))
+            GamepadCommand::Navigate(Direction::Down) => {
+                let moved = self.sidebar.update(cx, |s, cx| s.select_adjacent_game(1, cx));
+                if moved {
+                    self.home_overlays.update(cx, |h, cx| h.reset_action_focus(cx));
+                }
+                moved
+            }
+            GamepadCommand::Navigate(Direction::Left) => {
+                self.home_overlays.update(cx, |h, cx| h.step_action_focus(-1, cx))
+            }
+            GamepadCommand::Navigate(Direction::Right) => {
+                self.home_overlays.update(cx, |h, cx| h.step_action_focus(1, cx))
             }
             GamepadCommand::Confirm => {
-                self.home_overlays.update(cx, |h, cx| h.trigger_primary_action(cx))
+                self.home_overlays.update(cx, |h, cx| h.activate_focused_action(cx))
             }
             GamepadCommand::Submit => {
                 self.global_hud
@@ -911,6 +927,16 @@ impl RootShell {
         };
 
         let hud_entity = self.global_hud.clone();
+        let on_open_settings = move |_: &mut gpui::Window, cx: &mut App| {
+            hud_entity.update(cx, |hud, cx| {
+                hud.toggle_drawer(GlobalDrawer::Settings, cx);
+            });
+        };
+        let bar = if surface == GamepadSurface::Home {
+            render_classic_home_guide_bar(current_input_mode(cx), on_open_settings, &t)
+        } else {
+            render_controller_guide_bar(surface, current_input_mode(cx), on_open_settings, &t)
+        };
         Some(
             div()
                 .id("classic-controller-guide-bar")
@@ -918,16 +944,7 @@ impl RootShell {
                 .bottom_0()
                 .left_0()
                 .right_0()
-                .child(render_controller_guide_bar(
-                    surface,
-                    current_input_mode(cx),
-                    move |_, cx| {
-                        hud_entity.update(cx, |hud, cx| {
-                            hud.toggle_drawer(GlobalDrawer::Settings, cx);
-                        });
-                    },
-                    &t,
-                ))
+                .child(bar)
                 .into_any_element(),
         )
     }

@@ -140,6 +140,43 @@ pub fn guide_prompts(
     }
 }
 
+/// Returns `(left_prompt, right_prompts)` for Classic Desktop Home Stage
+/// (vertical sidebar game switching + horizontal action button focus).
+pub fn classic_home_guide_prompts(input_mode: InputMode) -> (GuidePrompt, Vec<GuidePrompt>) {
+    match input_mode {
+        InputMode::Gamepad => (
+            GuidePrompt::new(GuideIcon::GpStart, "SETTINGS"),
+            vec![
+                GuidePrompt::new(GuideIcon::GpDpad, "NAVIGATE"),
+                GuidePrompt::new(GuideIcon::GpA, "SELECT"),
+                GuidePrompt::new(GuideIcon::GpSelect, "LIBRARY"),
+                GuidePrompt::new(GuideIcon::GpY, "DOWNLOADS"),
+                GuidePrompt::new(GuideIcon::GpX, "NOTIFS"),
+            ],
+        ),
+        InputMode::Pointer => (
+            GuidePrompt::new(GuideIcon::KeyTab, "SETTINGS"),
+            vec![
+                GuidePrompt::new(GuideIcon::KeyArrows4Way, "NAVIGATE"),
+                GuidePrompt::new(GuideIcon::KeyEnter, "SELECT"),
+                GuidePrompt::new(GuideIcon::KeyL, "LIBRARY"),
+                GuidePrompt::new(GuideIcon::KeyD, "DOWNLOADS"),
+                GuidePrompt::new(GuideIcon::KeyN, "NOTIFS"),
+            ],
+        ),
+    }
+}
+
+/// Renders the persistent bottom guide bar for Classic Desktop Home Stage.
+pub fn render_classic_home_guide_bar(
+    input_mode: InputMode,
+    on_open_settings: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+    t: &DesignTokens,
+) -> AnyElement {
+    let (left_prompt, right_prompts) = classic_home_guide_prompts(input_mode);
+    render_guide_bar_layout(left_prompt, right_prompts, on_open_settings, t)
+}
+
 /// Renders the persistent bottom console controller/keyboard guide bar.
 pub fn render_controller_guide_bar(
     surface: GamepadSurface,
@@ -148,6 +185,15 @@ pub fn render_controller_guide_bar(
     t: &DesignTokens,
 ) -> AnyElement {
     let (left_prompt, right_prompts) = guide_prompts(surface, input_mode);
+    render_guide_bar_layout(left_prompt, right_prompts, on_open_settings, t)
+}
+
+fn render_guide_bar_layout(
+    left_prompt: GuidePrompt,
+    right_prompts: Vec<GuidePrompt>,
+    on_open_settings: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+    t: &DesignTokens,
+) -> AnyElement {
 
     let mut right_row = div().flex().items_center().gap(t.scale.space_lg());
     for prompt in right_prompts {
