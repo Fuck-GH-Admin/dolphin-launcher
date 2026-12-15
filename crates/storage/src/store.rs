@@ -107,6 +107,8 @@ pub struct PersistedGlobalSettings {
     pub ui_sound_effects: bool,
     #[serde(default = "default_startup_video_enabled")]
     pub startup_video_enabled: bool,
+    #[serde(default = "default_show_navigation_guide")]
+    pub show_navigation_guide: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update_channel: Option<PersistedUpdateChannel>,
     #[serde(default = "default_auto_check_updates")]
@@ -120,6 +122,10 @@ fn default_ui_sound_effects() -> bool {
 }
 
 fn default_startup_video_enabled() -> bool {
+    true
+}
+
+fn default_show_navigation_guide() -> bool {
     true
 }
 
@@ -142,6 +148,7 @@ impl Default for PersistedGlobalSettings {
             gamepad_mode_ui: false,
             ui_sound_effects: true,
             startup_video_enabled: true,
+            show_navigation_guide: true,
             update_channel: None,
             auto_check_updates: true,
             steamgriddb_api_key: String::new(),
@@ -164,6 +171,7 @@ impl From<&GlobalSettings> for PersistedGlobalSettings {
             gamepad_mode_ui: s.gamepad_mode_ui,
             ui_sound_effects: s.ui_sound_effects,
             startup_video_enabled: s.startup_video_enabled,
+            show_navigation_guide: s.show_navigation_guide,
             update_channel: Some(s.update_channel.into()),
             auto_check_updates: s.auto_check_updates,
             steamgriddb_api_key: s.steamgriddb_api_key.clone(),
@@ -194,6 +202,7 @@ impl PersistedGlobalSettings {
             gamepad_mode_ui: self.gamepad_mode_ui,
             ui_sound_effects: self.ui_sound_effects,
             startup_video_enabled: self.startup_video_enabled,
+            show_navigation_guide: self.show_navigation_guide,
             update_channel: self
                 .update_channel
                 .map(Into::into)

@@ -75,6 +75,7 @@ pub struct SettingsSyncDiff {
     pub gamepad_mode_ui: Option<bool>,
     pub ui_sound_effects: Option<bool>,
     pub startup_video_enabled: Option<bool>,
+    pub show_navigation_guide: Option<bool>,
     pub update_channel: Option<UpdateChannel>,
     pub auto_check_updates: Option<bool>,
 }
@@ -91,6 +92,7 @@ impl SettingsSyncDiff {
             || self.gamepad_mode_ui.is_some()
             || self.ui_sound_effects.is_some()
             || self.startup_video_enabled.is_some()
+            || self.show_navigation_guide.is_some()
             || self.update_channel.is_some()
             || self.auto_check_updates.is_some()
     }
@@ -120,6 +122,8 @@ pub fn compute_settings_sync_diff(
             .then_some(next.ui_sound_effects),
         startup_video_enabled: (prev.startup_video_enabled != next.startup_video_enabled)
             .then_some(next.startup_video_enabled),
+        show_navigation_guide: (prev.show_navigation_guide != next.show_navigation_guide)
+            .then_some(next.show_navigation_guide),
         update_channel: (prev.update_channel != next.update_channel)
             .then_some(next.update_channel),
         auto_check_updates: (prev.auto_check_updates != next.auto_check_updates)
@@ -322,6 +326,11 @@ impl LauncherSettingsState {
         self.last_synced_settings.startup_video_enabled
     }
 
+    /// Returns whether Navigation Guide Bar is enabled in the last synced baseline.
+    pub fn show_navigation_guide(&self) -> bool {
+        self.last_synced_settings.show_navigation_guide
+    }
+
     /// Updates `gamepad_mode_ui` baseline and returns a patch when changed.
     pub fn set_gamepad_mode_ui(&mut self, enabled: bool) -> Option<GlobalSettingsPatch> {
         if self.last_synced_settings.gamepad_mode_ui == enabled {
@@ -354,6 +363,18 @@ impl LauncherSettingsState {
         self.last_synced_settings.startup_video_enabled = enabled;
         Some(GlobalSettingsPatch {
             startup_video_enabled: Some(enabled),
+            ..Default::default()
+        })
+    }
+
+    /// Updates `show_navigation_guide` baseline and returns a patch when changed.
+    pub fn set_show_navigation_guide(&mut self, enabled: bool) -> Option<GlobalSettingsPatch> {
+        if self.last_synced_settings.show_navigation_guide == enabled {
+            return None;
+        }
+        self.last_synced_settings.show_navigation_guide = enabled;
+        Some(GlobalSettingsPatch {
+            show_navigation_guide: Some(enabled),
             ..Default::default()
         })
     }
@@ -475,6 +496,7 @@ mod tests {
                 gamepad_mode_ui: None,
                 ui_sound_effects: None,
                 startup_video_enabled: None,
+                show_navigation_guide: None,
                 update_channel: None,
                 auto_check_updates: None,
             }

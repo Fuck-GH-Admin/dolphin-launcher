@@ -255,6 +255,7 @@ pub enum SettingsRow {
     GamepadModeUi,
     UiSoundEffects,
     StartupVideo,
+    NavigationGuide,
     AfterLaunch,
     SteamGridDbApiKey,
     SteamGridDbApiHelpLink,
@@ -308,6 +309,7 @@ pub struct SettingsPanel {
     gamepad_mode_ui_toggle: Entity<ToggleSwitch>,
     ui_sound_effects_toggle: Entity<ToggleSwitch>,
     startup_video_toggle: Entity<ToggleSwitch>,
+    navigation_guide_toggle: Entity<ToggleSwitch>,
     steamgriddb_api_key_input: Entity<TextInput>,
     allow_downloads_while_playing_toggle: Entity<ToggleSwitch>,
     auto_check_updates_toggle: Entity<ToggleSwitch>,
@@ -337,6 +339,8 @@ impl SettingsPanel {
             cx.new(|_| ToggleSwitch::new(initial_settings.ui_sound_effects));
         let startup_video_toggle =
             cx.new(|_| ToggleSwitch::new(initial_settings.startup_video_enabled));
+        let navigation_guide_toggle =
+            cx.new(|_| ToggleSwitch::new(initial_settings.show_navigation_guide));
         let steamgriddb_api_key_input = cx.new(|cx| {
             let mut input =
                 TextInput::new(cx).placeholder("Optional — Steam Store works without a key");
@@ -368,6 +372,14 @@ impl SettingsPanel {
             let checked = toggle.read(cx).checked;
             if checked != this.state.last_synced_settings().startup_video_enabled {
                 this.set_startup_video_enabled(checked, cx);
+            }
+        })
+        .detach();
+
+        cx.observe(&navigation_guide_toggle, |this, toggle, cx| {
+            let checked = toggle.read(cx).checked;
+            if checked != this.state.last_synced_settings().show_navigation_guide {
+                this.set_show_navigation_guide(checked, cx);
             }
         })
         .detach();
@@ -410,6 +422,7 @@ impl SettingsPanel {
             gamepad_mode_ui_toggle,
             ui_sound_effects_toggle,
             startup_video_toggle,
+            navigation_guide_toggle,
             steamgriddb_api_key_input,
             allow_downloads_while_playing_toggle,
             auto_check_updates_toggle,
@@ -543,6 +556,7 @@ impl SettingsPanel {
                     SettingsRow::GamepadModeUi,
                     SettingsRow::UiSoundEffects,
                     SettingsRow::StartupVideo,
+                    SettingsRow::NavigationGuide,
                     SettingsRow::AfterLaunch,
                     SettingsRow::SteamGridDbApiKey,
                 ];
@@ -937,6 +951,14 @@ impl SettingsPanel {
                 });
                 self.set_startup_video_enabled(next, cx);
             }
+            SettingsRow::NavigationGuide => {
+                let next = !self.navigation_guide_toggle.read(cx).checked;
+                self.navigation_guide_toggle.update(cx, |t, cx| {
+                    t.checked = next;
+                    cx.notify();
+                });
+                self.set_show_navigation_guide(next, cx);
+            }
             SettingsRow::AfterLaunch => {
                 let options = after_launch_options();
                 let current = self.state.after_launch();
@@ -1107,6 +1129,12 @@ impl SettingsPanel {
                     cx.notify();
                 });
             }
+            if let Some(show_guide) = diff.show_navigation_guide {
+                self.navigation_guide_toggle.update(cx, |t, cx| {
+                    t.checked = show_guide;
+                    cx.notify();
+                });
+            }
             if let Some(auto_check) = diff.auto_check_updates {
                 self.auto_check_updates_toggle.update(cx, |t, cx| {
                     t.checked = auto_check;
@@ -1183,6 +1211,18 @@ impl SettingsPanel {
             cx.notify();
         });
         self.spawn_update_global_settings(patch, "Failed to update startup video setting", cx);
+        cx.notify();
+    }
+
+    fn set_show_navigation_guide(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let Some(patch) = self.state.set_show_navigation_guide(enabled) else {
+            return;
+        };
+        self.session.update(cx, |sess, cx| {
+            sess.global_settings.show_navigation_guide = enabled;
+            cx.notify();
+        });
+        self.spawn_update_global_settings(patch, "Failed to update navigation guide setting", cx);
         cx.notify();
     }
 
@@ -1894,6 +1934,14 @@ impl SettingsPanel {
             "Startup Video",
             "Play intro animation when launching",
             &self.startup_video_toggle,
+            cx,
+        ));
+        items.push(self.render_toggle_row(
+            "gp_set_row_navigation_guide",
+            SettingsRow::NavigationGuide,
+            "Navigation Guide Bar",
+            "Show keyboard and controller button prompts at the bottom",
+            &self.navigation_guide_toggle,
             cx,
         ));
 
@@ -5014,6 +5062,7 @@ mod tests {
                                 SettingsRow::GamepadModeUi,
                                 SettingsRow::UiSoundEffects,
                                 SettingsRow::StartupVideo,
+                                SettingsRow::NavigationGuide,
                                 SettingsRow::AfterLaunch,
                                 SettingsRow::SteamGridDbApiKey,
                                 SettingsRow::SteamGridDbApiHelpLink,
@@ -5285,13 +5334,13 @@ mod tests {
                         assert!(!panel.is_editing_text());
                         assert_eq!(panel.text_input_focus_handles(cx).len(), 1);
 
-                        // Navigate to SteamGridDbApiKey (index 4 in General)
+                        // Navigate to SteamGridDbApiKey (index 5 in General)
                         assert!(panel.handle_gamepad_command(
                             GamepadCommand::Navigate(Direction::Right),
                             window,
                             cx
                         ));
-                        for _ in 0..4 {
+                        for _ in 0..5 {
                             assert!(panel.handle_gamepad_command(
                                 GamepadCommand::Navigate(Direction::Down),
                                 window,

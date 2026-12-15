@@ -2028,6 +2028,7 @@ impl Render for GamepadShell {
                                 overview_vm: &overview_vm,
                                 overview_scroll: &self.overview_scroll,
                                 game_settings_modal: &self.game_settings_modal,
+                                show_guide_bar: sess.global_settings.show_navigation_guide,
                             },
                             move |_, cx| {
                                 cta_entity.update(cx, |this, cx| {
@@ -2150,6 +2151,7 @@ impl Render for GamepadShell {
                                 overview_vm: &overview_vm,
                                 overview_scroll: &self.overview_scroll,
                                 game_settings_modal: &self.game_settings_modal,
+                                show_guide_bar: sess.global_settings.show_navigation_guide,
                             },
                             move |_, cx| {
                                 cta_entity.update(cx, |this, cx| {
@@ -2206,6 +2208,7 @@ impl Render for GamepadShell {
                     }
                 }
             };
+            let show_guide = sess.global_settings.show_navigation_guide;
             root = root.child(
                 div()
                     .id("gamepad-library-overlay")
@@ -2213,7 +2216,11 @@ impl Render for GamepadShell {
                     .top_0()
                     .left_0()
                     .right_0()
-                    .bottom(t.scale.gamepad_guide_bar_height())
+                    .bottom(if show_guide {
+                        t.scale.gamepad_guide_bar_height()
+                    } else {
+                        gpui::Pixels::ZERO
+                    })
                     .bg(t.colors.bg_canvas)
                     .opacity(anim_opacity)
                     .mt(gpui::Pixels::from(translate_y))
@@ -2225,32 +2232,34 @@ impl Render for GamepadShell {
             root = root.child(self.global_hud.clone());
         }
 
-        let guide_settings_entity = cx.entity().clone();
-        // Persistent bottom console controller guide bar painted AFTER drawers so backdrop_blur never blurs it.
-        root = root.child(
-            div()
-                .absolute()
-                .bottom_0()
-                .left_0()
-                .right_0()
-                .child(render_controller_guide_bar(
-                    surface,
-                    current_input_mode(cx),
-                    move |_, cx| {
-                        guide_settings_entity.update(cx, |this, cx| {
-                            if this.is_morphing() {
-                                return;
-                            }
-                            this.global_hud.update(cx, |hud, cx| {
-                                hud.toggle_drawer(GlobalDrawer::Settings, cx);
+        if sess.global_settings.show_navigation_guide {
+            let guide_settings_entity = cx.entity().clone();
+            // Persistent bottom console controller guide bar painted AFTER drawers so backdrop_blur never blurs it.
+            root = root.child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .child(render_controller_guide_bar(
+                        surface,
+                        current_input_mode(cx),
+                        move |_, cx| {
+                            guide_settings_entity.update(cx, |this, cx| {
+                                if this.is_morphing() {
+                                    return;
+                                }
+                                this.global_hud.update(cx, |hud, cx| {
+                                    hud.toggle_drawer(GlobalDrawer::Settings, cx);
+                                });
+                                this.sync_controller_from_global_hud(cx);
+                                cx.notify();
                             });
-                            this.sync_controller_from_global_hud(cx);
-                            cx.notify();
-                        });
-                    },
-                    &t,
-                )),
-        );
+                        },
+                        &t,
+                    )),
+            );
+        }
 
         root
     }

@@ -287,6 +287,9 @@ impl LinuxBackend {
                 if let Some(startup_video_enabled) = patch.startup_video_enabled {
                     guard.global.startup_video_enabled = startup_video_enabled;
                 }
+                if let Some(show_navigation_guide) = patch.show_navigation_guide {
+                    guard.global.show_navigation_guide = show_navigation_guide;
+                }
                 if let Some(update_channel) = patch.update_channel {
                     guard.global.update_channel = Some(update_channel.into());
                 }

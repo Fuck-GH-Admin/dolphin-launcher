@@ -177,10 +177,10 @@ fn root_shell_syncs_replaced_focus_gate_and_dispatches_z_stack() {
                 cx.update(|cx| {
                     assert!(service_gate.is_input_allowed());
 
-                    // Z-stack dispatch: PrevTab opens GlobalHud Downloads drawer, Back closes it
+                    // Z-stack dispatch: CheckUpdate (Y) opens GlobalHud Downloads drawer, Back closes it
                     let _ = window.update(cx, |shell, window, cx| {
                         assert!(shell.dispatch_gamepad_command(
-                            GamepadCommand::PrevTab,
+                            GamepadCommand::CheckUpdate,
                             window,
                             cx
                         ));

@@ -80,6 +80,7 @@ pub struct DetailViewProps<'a> {
     pub overview_vm: &'a OverviewViewModel,
     pub overview_scroll: &'a gpui::ScrollHandle,
     pub game_settings_modal: &'a Entity<GameSettingsModal>,
+    pub show_guide_bar: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -393,7 +394,11 @@ pub fn render_detail_view(
         .border_color(t.colors.border_subtle)
         .px(t.scale.space_xxl())
         .pt(t.scale.space_lg())
-        .pb(t.scale.gamepad_guide_bar_height())
+        .pb(if props.show_guide_bar {
+            t.scale.gamepad_guide_bar_height()
+        } else {
+            t.scale.space_xxl()
+        })
         .flex()
         .flex_col()
         .gap(t.scale.space_md())

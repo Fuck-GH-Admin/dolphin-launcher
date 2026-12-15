@@ -11,7 +11,6 @@ use gpui::{
     Styled, Task, Window, div,
 };
 use dolphin_backend_api::LauncherBackend;
-use dolphin_components::GamepadHintBar;
 use dolphin_components::tokens::{DesignTokens, ThemeExt};
 use dolphin_domain::{ActivePopup, MainView, RunningState};
 use dolphin_game_focus::GameFocusController;
@@ -25,10 +24,10 @@ use dolphin_video_player::VideoOverlayPhase;
 use crate::UiSfxGlobal;
 use crate::entities::{LibraryEntity, NavigationEntity, QueueUiEntity, SessionEntity};
 use crate::gamepad::{
-    GamepadHintContext, GamepadInputMode, build_gamepad_hints, current_input_mode, set_input_mode,
-    should_switch_to_pointer,
+    GamepadInputMode, current_input_mode, set_input_mode, should_switch_to_pointer,
 };
 use crate::gamepad_mode::GamepadShell;
+use crate::gamepad_mode::guide_bar::render_controller_guide_bar;
 use crate::global_hud::top_bar::render_top_scrim;
 use crate::global_hud::{GlobalDrawer, GlobalHud};
 use crate::home_stage::{BackgroundStage, HomeOverlaysView, InstallContextMenu, Sidebar};
@@ -341,6 +340,7 @@ impl RootShell {
             mut last_running_state,
             mut last_gamepad_mode_ui,
             mut last_ui_sfx,
+            mut last_show_navigation_guide,
         ) = {
             let sess = session.read(cx);
             (
@@ -348,16 +348,18 @@ impl RootShell {
                 sess.running_state,
                 sess.global_settings.gamepad_mode_ui,
                 sess.global_settings.ui_sound_effects,
+                sess.global_settings.show_navigation_guide,
             )
         };
         cx.observe(&session, move |this, sess_entity, cx| {
-            let (setup_completed, running_state, gamepad_mode_ui, ui_sfx) = {
+            let (setup_completed, running_state, gamepad_mode_ui, ui_sfx, show_navigation_guide) = {
                 let sess = sess_entity.read(cx);
                 (
                     sess.global_settings.setup_completed,
                     sess.running_state,
                     sess.global_settings.gamepad_mode_ui,
                     sess.global_settings.ui_sound_effects,
+                    sess.global_settings.show_navigation_guide,
                 )
             };
             if let Some(focus_active) = game_focus.sync_running_state(running_state) {
@@ -382,9 +384,14 @@ impl RootShell {
                     gamepad_shell_for_sess.update(cx, |shell, cx| shell.reset_overlays(cx));
                 }
             }
+            let guide_toggled = show_navigation_guide != last_show_navigation_guide;
+            if guide_toggled {
+                last_show_navigation_guide = show_navigation_guide;
+            }
             if setup_completed != last_setup_completed
                 || running_state != last_running_state
                 || gamepad_toggled
+                || guide_toggled
             {
                 last_setup_completed = setup_completed;
                 last_running_state = running_state;
@@ -739,6 +746,41 @@ impl RootShell {
         }
 
         if self.global_hud.read(cx).is_drawer_open() {
+            let hud_busy = {
+                let hud = self.global_hud.read(cx);
+                hud.is_editing_text(cx) || hud.has_inline_confirmation(cx)
+            };
+            if !hud_busy {
+                match cmd {
+                    GamepadCommand::Submit => {
+                        self.global_hud.update(cx, |hud, cx| {
+                            hud.toggle_drawer(GlobalDrawer::Settings, cx);
+                        });
+                        return true;
+                    }
+                    GamepadCommand::CheckUpdate => {
+                        self.global_hud.update(cx, |hud, cx| {
+                            hud.toggle_drawer(GlobalDrawer::Downloads, cx);
+                        });
+                        return true;
+                    }
+                    GamepadCommand::OpenSettings => {
+                        self.global_hud.update(cx, |hud, cx| {
+                            hud.toggle_drawer(GlobalDrawer::Notifications, cx);
+                        });
+                        return true;
+                    }
+                    GamepadCommand::OpenContextMenu => {
+                        self.global_hud.update(cx, |hud, cx| hud.close_drawer(cx));
+                        self.navigation.update(cx, |nav, cx| {
+                            nav.open_library();
+                            cx.notify();
+                        });
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
             let handled = self
                 .global_hud
                 .update(cx, |hud, cx| hud.handle_gamepad_command(cmd, window, cx));
@@ -755,118 +797,137 @@ impl RootShell {
                 .update(cx, |menu, cx| menu.handle_gamepad_command(cmd, window, cx));
         }
 
+        if self.navigation.read(cx).main_view == MainView::Library {
+            let library_capturing = self.library_view.read(cx).is_capturing_back(window, cx);
+            if !library_capturing {
+                match cmd {
+                    GamepadCommand::Back | GamepadCommand::OpenContextMenu => {
+                        self.navigation.update(cx, |nav, cx| {
+                            nav.show_game_stage();
+                            cx.notify();
+                        });
+                        return true;
+                    }
+                    GamepadCommand::Submit => {
+                        self.global_hud
+                            .update(cx, |hud, cx| hud.open_drawer(GlobalDrawer::Settings, cx));
+                        return true;
+                    }
+                    GamepadCommand::CheckUpdate => {
+                        self.global_hud
+                            .update(cx, |hud, cx| hud.open_drawer(GlobalDrawer::Downloads, cx));
+                        return true;
+                    }
+                    GamepadCommand::OpenSettings => {
+                        self.global_hud.update(cx, |hud, cx| {
+                            hud.open_drawer(GlobalDrawer::Notifications, cx);
+                        });
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+            let outcome = self
+                .library_view
+                .update(cx, |v, cx| v.handle_gamepad_command(cmd, window, cx));
+            if let Some((install_id, game_id)) = outcome.selected_game {
+                if let Some(id) = install_id {
+                    let backend = Arc::clone(&self._backend);
+                    cx.spawn(async move |_, _| {
+                        let _ = backend.select_install(&id).await;
+                    })
+                    .detach();
+                } else {
+                    self._library.update(cx, |lib, cx| {
+                        lib.select_catalog_game(game_id);
+                        cx.notify();
+                    });
+                }
+                self.navigation.update(cx, |nav, cx| {
+                    nav.show_game_stage();
+                    cx.notify();
+                });
+            }
+            return true;
+        }
+
         match cmd {
-            GamepadCommand::Navigate(Direction::Up) => {
+            GamepadCommand::Navigate(Direction::Up | Direction::Left) => {
                 self.sidebar.update(cx, |s, cx| s.select_adjacent_game(-1, cx))
             }
-            GamepadCommand::Navigate(Direction::Down) => {
+            GamepadCommand::Navigate(Direction::Down | Direction::Right) => {
                 self.sidebar.update(cx, |s, cx| s.select_adjacent_game(1, cx))
             }
             GamepadCommand::Confirm => {
                 self.home_overlays.update(cx, |h, cx| h.trigger_primary_action(cx))
             }
-            GamepadCommand::OpenSettings => {
-                self.home_overlays
-                    .update(cx, |h, cx| h.open_active_game_settings(cx))
-            }
-            GamepadCommand::CheckUpdate => {
-                self.home_overlays.update(cx, |h, cx| h.trigger_check_update(cx))
-            }
-            GamepadCommand::PrevTab => {
+            GamepadCommand::Submit => {
                 self.global_hud
-                    .update(cx, |hud, cx| hud.open_drawer(GlobalDrawer::Downloads, cx));
+                    .update(cx, |hud, cx| hud.toggle_drawer(GlobalDrawer::Settings, cx));
                 true
             }
-            GamepadCommand::NextTab => {
+            GamepadCommand::CheckUpdate => {
                 self.global_hud
-                    .update(cx, |hud, cx| hud.open_drawer(GlobalDrawer::Settings, cx));
+                    .update(cx, |hud, cx| hud.toggle_drawer(GlobalDrawer::Downloads, cx));
+                true
+            }
+            GamepadCommand::OpenSettings => {
+                self.global_hud.update(cx, |hud, cx| {
+                    hud.toggle_drawer(GlobalDrawer::Notifications, cx);
+                });
                 true
             }
             GamepadCommand::OpenContextMenu => {
-                let active_install = self._library.read(cx).active_install().cloned();
-                if let Some(install) = active_install {
-                    let anchor_y = cx.tokens().scale.space_xl();
-                    self.install_context_menu.update(cx, |menu, cx| {
-                        menu.set_target(Some(install.id), anchor_y, cx);
-                    });
-                    self.navigation.update(cx, |nav, cx| {
-                        nav.set_context_menu(true);
-                        cx.notify();
-                    });
-                    true
-                } else {
-                    false
-                }
+                self.navigation.update(cx, |nav, cx| {
+                    nav.open_library();
+                    cx.notify();
+                });
+                true
             }
             GamepadCommand::Back => false,
             _ => false,
         }
     }
 
-    fn build_hint_bar(&self, cx: &App) -> Option<AnyElement> {
-        if self.displayed_gamepad_mode || current_input_mode(cx) != InputMode::Gamepad {
+    fn render_classic_guide_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.displayed_gamepad_mode
+            || !self._session.read(cx).global_settings.show_navigation_guide
+        {
             return None;
         }
 
         let t = *cx.tokens();
-        let setup_completed = self._session.read(cx).global_settings.setup_completed;
         let drawer_open = self.global_hud.read(cx).is_drawer_open();
         let nav = self.navigation.read(cx);
-        let has_dialog = !nav.dialog_queue.is_empty();
-        let popup = nav.popup.clone();
-        let context_menu_open = nav.context_menu_open;
-        let has_installed_game = self._library.read(cx).active_install().is_some();
-
-        let hints = if !setup_completed {
-            let editing_text = self.setup_screen.read(cx).is_editing_text();
-            build_gamepad_hints(GamepadHintContext::SetupScreen { editing_text })
-        } else if has_dialog {
-            build_gamepad_hints(GamepadHintContext::DialogOverlay)
+        let has_blocking = !nav.dialog_queue.is_empty()
+            || nav.popup != ActivePopup::None
+            || nav.context_menu_open;
+        let surface = if drawer_open || has_blocking {
+            GamepadSurface::SettingsDrawer
+        } else if nav.main_view == MainView::Library {
+            GamepadSurface::LibraryOverlay
         } else {
-            match popup {
-                ActivePopup::GameSettings { .. } => {
-                    let gs = self.game_settings_modal.read(cx);
-                    if gs.has_confirmation_overlay() {
-                        build_gamepad_hints(GamepadHintContext::GameSettingsConfirm)
-                    } else {
-                        let editing_text = gs.is_editing_text();
-                        build_gamepad_hints(GamepadHintContext::GameSettings { editing_text })
-                    }
-                }
-                ActivePopup::DownloadGame { .. } => {
-                    let editing_text = self.download_game_modal.read(cx).is_editing_text();
-                    build_gamepad_hints(GamepadHintContext::DownloadWizard { editing_text })
-                }
-                ActivePopup::AddLocalGame | ActivePopup::None => {
-                    if drawer_open {
-                        let hud = self.global_hud.read(cx);
-                        build_gamepad_hints(GamepadHintContext::GlobalDrawer {
-                            editing_text: hud.is_editing_text(cx),
-                            has_inline_confirm: hud.has_inline_confirmation(cx),
-                        })
-                    } else if context_menu_open {
-                        build_gamepad_hints(GamepadHintContext::ContextMenu)
-                    } else {
-                        let primary_label = self.home_overlays.read(cx).primary_cta_label(cx);
-                        build_gamepad_hints(GamepadHintContext::HomeStage {
-                            has_installed_game,
-                            primary_label: &primary_label,
-                        })
-                    }
-                }
-            }
+            GamepadSurface::Home
         };
 
+        let hud_entity = self.global_hud.clone();
         Some(
             div()
-                .id("gamepad_hint_bar_overlay")
+                .id("classic-controller-guide-bar")
                 .absolute()
-                .bottom(t.scale.gamepad_hint_bar_bottom())
+                .bottom_0()
                 .left_0()
                 .right_0()
-                .flex()
-                .justify_center()
-                .child(GamepadHintBar::new(hints))
+                .child(render_controller_guide_bar(
+                    surface,
+                    current_input_mode(cx),
+                    move |_, cx| {
+                        hud_entity.update(cx, |hud, cx| {
+                            hud.toggle_drawer(GlobalDrawer::Settings, cx);
+                        });
+                    },
+                    &t,
+                ))
                 .into_any_element(),
         )
     }
@@ -929,7 +990,7 @@ impl Render for RootShell {
         });
 
         if !self._session.read(cx).global_settings.setup_completed {
-            let mut setup_root = div()
+            let setup_root = div()
                 .id("dolphin_root_shell_setup")
                 .size_full()
                 .relative()
@@ -957,10 +1018,6 @@ impl Render for RootShell {
                 }))
                 .child(self.background_stage.clone())
                 .child(self.setup_screen.clone());
-
-            if let Some(hint_bar) = self.build_hint_bar(cx) {
-                setup_root = setup_root.child(hint_bar);
-            }
 
             return setup_root.into_any_element();
         }
@@ -1122,6 +1179,59 @@ impl Render for RootShell {
                             });
                         }
                     }
+                    return;
+                }
+
+                // Unified keyboard navigation for Classic Desktop Mode (mirrors Gamepad Mode shortcuts)
+                if !this.is_gamepad_mode_ui(cx) {
+                    let has_modifiers = event.keystroke.modifiers.control
+                        || event.keystroke.modifiers.alt
+                        || event.keystroke.modifiers.platform;
+                    let (has_dialog, active_popup, context_menu_open, main_view) = {
+                        let nav = this.navigation.read(cx);
+                        (
+                            !nav.dialog_queue.is_empty(),
+                            nav.popup.clone(),
+                            nav.context_menu_open,
+                            nav.main_view,
+                        )
+                    };
+                    let drawer_open = this.global_hud.read(cx).is_drawer_open();
+                    let hud_editing = drawer_open && this.global_hud.read(cx).is_editing_text(cx);
+                    let hud_confirming =
+                        drawer_open && this.global_hud.read(cx).has_inline_confirmation(cx);
+                    let lib_editing = main_view == MainView::Library
+                        && !drawer_open
+                        && this.library_view.read(cx).is_capturing_back(window, cx);
+                    if !has_modifiers
+                        && !has_dialog
+                        && active_popup == ActivePopup::None
+                        && !context_menu_open
+                        && !hud_editing
+                        && !lib_editing
+                    {
+                        let cmd = match event.keystroke.key.as_str() {
+                            "tab" if !hud_confirming => Some(GamepadCommand::Submit),
+                            "d" if !hud_confirming => Some(GamepadCommand::CheckUpdate),
+                            "n" if !hud_confirming => Some(GamepadCommand::OpenSettings),
+                            "l" if !hud_confirming => Some(GamepadCommand::OpenContextMenu),
+                            "up" => Some(GamepadCommand::Navigate(Direction::Up)),
+                            "down" => Some(GamepadCommand::Navigate(Direction::Down)),
+                            "left" => Some(GamepadCommand::Navigate(Direction::Left)),
+                            "right" => Some(GamepadCommand::Navigate(Direction::Right)),
+                            "enter" => Some(GamepadCommand::Confirm),
+                            _ => None,
+                        };
+                        if let Some(cmd) = cmd {
+                            // Keep Pointer input mode so keyboard prompts remain visible
+                            let prev_mode = current_input_mode(cx);
+                            this.dispatch_gamepad_command(cmd, window, cx);
+                            if prev_mode == InputMode::Pointer {
+                                set_input_mode(InputMode::Pointer, None, cx);
+                            }
+                            cx.stop_propagation();
+                        }
+                    }
                 }
             }));
 
@@ -1183,6 +1293,12 @@ impl Render for RootShell {
         }
 
         // Layer 1 (Classic Mode): HomeStage or LibraryView
+        let show_guide = self._session.read(cx).global_settings.show_navigation_guide;
+        let guide_bottom = if show_guide {
+            t.scale.gamepad_guide_bar_height()
+        } else {
+            gpui::Pixels::ZERO
+        };
         let main_view = self.navigation.read(cx).main_view;
         let home_stage_child = if main_view == MainView::Library {
             self.library_view.clone().into_any_element()
@@ -1191,15 +1307,25 @@ impl Render for RootShell {
         };
         let home_stage = div()
             .id("home_stage_layer")
-            .size_full()
             .absolute()
-            .inset_0()
+            .top_0()
+            .left_0()
+            .right_0()
+            .bottom(guide_bottom)
             .pl(t.scale.sidebar_width())
             .child(home_stage_child);
         root = root.child(home_stage);
 
         // Layer 1b: Persistent Sidebar Dock Rail
-        root = root.child(self.sidebar.clone());
+        root = root.child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .bottom(guide_bottom)
+                .w(t.scale.sidebar_width())
+                .child(self.sidebar.clone()),
+        );
 
         // Layer 1c: Context Menu
         if context_menu_open {
@@ -1228,9 +1354,9 @@ impl Render for RootShell {
             root = root.child(self.dialog_overlay.clone());
         }
 
-        // Layer 5: Hint Bar & Video Overlay
-        if let Some(hint_bar) = self.build_hint_bar(cx) {
-            root = root.child(hint_bar);
+        // Layer 5: Unified Navigation Guide Bar & Video Overlay
+        if let Some(guide_bar) = self.render_classic_guide_bar(cx) {
+            root = root.child(guide_bar);
         }
 
         if let Some(overlay) = self.video_overlay.render(&t) {
