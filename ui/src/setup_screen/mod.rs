@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use gpui::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
-    div, prelude::FluentBuilder, svg,
+    ObjectFit, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement,
+    Styled, StyledImage, Window, div, img, prelude::FluentBuilder, svg,
 };
 use dolphin_backend_api::LauncherBackend;
 use dolphin_components::{
@@ -501,13 +501,22 @@ impl Render for SetupScreen {
         div()
             .id("setup_screen_root")
             .track_focus(&self.focus_handle)
+            .relative()
+            .overflow_hidden()
             .size_full()
             .flex()
             .items_center()
             .justify_center()
             .p(t.scale.space_xl())
-            .bg(t.colors.transparent)
-            .child(card)
+            .bg(t.colors.bg_canvas)
+            .child(
+                img("backgrounds/setup-wall.jpg")
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Cover),
+            )
+            .child(div().relative().child(card))
     }
 }
 
