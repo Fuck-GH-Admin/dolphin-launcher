@@ -214,10 +214,10 @@ impl SettingsRow {
     fn is_horizontal_control(&self) -> bool {
         matches!(
             self,
-            Self::AfterLaunch
+            Self::GamepadModeUi
+                | Self::AfterLaunch
                 | Self::DownloadWorkers
                 | Self::SpeedLimit
-                | Self::UpdateChannel
         )
     }
 }
@@ -809,15 +809,20 @@ impl SettingsPanel {
                 let next = step_speed_limit_kbps(current, delta);
                 self.set_speed_limit_kbps(next, cx);
             }
+            SettingsRow::GamepadModeUi => {
+                let next = delta > 0;
+                if self.gamepad_mode_ui_toggle.read(cx).checked != next {
+                    self.gamepad_mode_ui_toggle.update(cx, |t, cx| {
+                        t.checked = next;
+                        cx.notify();
+                    });
+                    self.set_gamepad_mode_ui(next, cx);
+                }
+            }
             SettingsRow::UpdateChannel => {
-                let current = self.state.update_channel();
-                let next = if delta < 0 {
-                    UpdateChannel::Beta
-                } else {
-                    UpdateChannel::Stable
-                };
-                if next != current {
-                    self.set_update_channel(next, cx);
+                // Stable channel is Coming Soon; keep channel on Beta.
+                if self.state.update_channel() != UpdateChannel::Beta {
+                    self.set_update_channel(UpdateChannel::Beta, cx);
                 }
             }
             _ => {}
@@ -917,11 +922,10 @@ impl SettingsPanel {
                 self.repair_proton(cx);
             }
             SettingsRow::UpdateChannel => {
-                let next = match self.state.update_channel() {
-                    UpdateChannel::Beta => UpdateChannel::Stable,
-                    UpdateChannel::Stable => UpdateChannel::Beta,
-                };
-                self.set_update_channel(next, cx);
+                // Stable channel is Coming Soon; ensure channel stays on Beta.
+                if self.state.update_channel() != UpdateChannel::Beta {
+                    self.set_update_channel(UpdateChannel::Beta, cx);
+                }
             }
             SettingsRow::AutoCheckUpdates => {
                 let next = !self.auto_check_updates_toggle.read(cx).checked;
@@ -1593,6 +1597,109 @@ impl SettingsPanel {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn render_interface_mode_card(
+        &self,
+        id: &'static str,
+        icon_path: &'static str,
+        title: &'static str,
+        subtitle: &'static str,
+        active: bool,
+        target_gamepad_mode: bool,
+        t: &DesignTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut card = div()
+            .id(id)
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(t.scale.space_sm())
+            .p(t.scale.space_sm())
+            .rounded(t.radius.md)
+            .bg(if active {
+                t.colors.bg_surface_elevated
+            } else {
+                t.colors.bg_input
+            })
+            .border_1()
+            .border_color(if active {
+                t.colors.accent_primary
+            } else {
+                t.colors.border_subtle
+            })
+            .cursor_pointer()
+            .hover(|s| s.bg(t.colors.bg_surface_elevated))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if this.gamepad_mode_ui_toggle.read(cx).checked != target_gamepad_mode {
+                    this.gamepad_mode_ui_toggle.update(cx, |t, cx| {
+                        t.checked = target_gamepad_mode;
+                        cx.notify();
+                    });
+                    this.set_gamepad_mode_ui(target_gamepad_mode, cx);
+                }
+            }))
+            .child(
+                div()
+                    .p(t.scale.space_xs())
+                    .flex_shrink_0()
+                    .rounded(t.radius.sm)
+                    .bg(if active {
+                        t.colors.accent_primary
+                    } else {
+                        t.colors.bg_surface
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        svg()
+                            .path(icon_path)
+                            .size(t.scale.icon_md())
+                            .text_color(if active {
+                                t.colors.text_on_accent
+                            } else {
+                                t.colors.text_secondary
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(t.scale.space_xxs())
+                    .child(
+                        div()
+                            .text_size(t.typography.sm())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(t.colors.text_primary)
+                            .truncate()
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(t.typography.xs())
+                            .text_color(t.colors.text_muted)
+                            .truncate()
+                            .child(subtitle),
+                    ),
+            );
+
+        if active {
+            card = card.child(
+                svg()
+                    .path("icons/check.svg")
+                    .size(t.scale.icon_sm())
+                    .text_color(t.colors.accent_primary),
+            );
+        }
+
+        card.into_any_element()
+    }
+
     fn render_toggle_row(
         &self,
         id: impl Into<ElementId>,
@@ -1635,14 +1742,64 @@ impl SettingsPanel {
 
     fn render_general_category(&self, t: &DesignTokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut items = Vec::new();
-        items.push(self.render_toggle_row(
-            "gp_set_row_gamepad_mode_ui",
-            SettingsRow::GamepadModeUi,
-            "Gamepad Mode UI",
-            "Full-screen console carousel layout",
-            &self.gamepad_mode_ui_toggle,
-            cx,
-        ));
+        let gamepad_active = self.gamepad_mode_ui_toggle.read(cx).checked;
+        items.push(
+            self.row_container(
+                "gp_set_row_gamepad_mode_ui",
+                SettingsRow::GamepadModeUi,
+                cx,
+                t,
+            )
+            .flex()
+            .flex_col()
+            .gap(t.scale.space_sm())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(t.scale.space_xxs())
+                    .child(
+                        div()
+                            .text_size(t.typography.sm())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(t.colors.text_primary)
+                            .child("Interface Mode"),
+                    )
+                    .child(
+                        div()
+                            .text_size(t.typography.xs())
+                            .text_color(t.colors.text_muted)
+                            .child("Switch between desktop sidebar and full-screen controller layout"),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .gap(t.scale.space_sm())
+                    .child(self.render_interface_mode_card(
+                        "gp_set_mode_card_classic",
+                        "icons/monitor.svg",
+                        "Classic Mode",
+                        "Desktop sidebar & mouse",
+                        !gamepad_active,
+                        false,
+                        t,
+                        cx,
+                    ))
+                    .child(self.render_interface_mode_card(
+                        "gp_set_mode_card_gamepad",
+                        "icons/gamepad.svg",
+                        "Gamepad Mode",
+                        "Full-screen carousel",
+                        gamepad_active,
+                        true,
+                        t,
+                        cx,
+                    )),
+            )
+            .into_any_element(),
+        );
         items.push(self.render_toggle_row(
             "gp_set_row_ui_sfx",
             SettingsRow::UiSoundEffects,
@@ -3229,22 +3386,28 @@ impl SettingsPanel {
             .flex()
             .items_center()
             .gap(t.scale.space_xxs());
-        for channel in [UpdateChannel::Beta, UpdateChannel::Stable] {
-            let active = active_channel == channel;
-            channel_pill = channel_pill.child(
-                Button::new(channel.label())
-                    .id(format!("gp_set_update_channel_{}", channel.as_str()))
-                    .tone(if active {
+        let beta_active = active_channel == UpdateChannel::Beta;
+        channel_pill = channel_pill
+            .child(
+                Button::new(UpdateChannel::Beta.label())
+                    .id("gp_set_update_channel_beta")
+                    .tone(if beta_active {
                         ButtonTone::Primary
                     } else {
                         ButtonTone::Ghost
                     })
                     .size(ButtonSize::Sm)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_update_channel(channel, cx);
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.set_update_channel(UpdateChannel::Beta, cx);
                     })),
+            )
+            .child(
+                Button::new("Stable · Coming Soon")
+                    .id("gp_set_update_channel_stable")
+                    .tone(ButtonTone::Ghost)
+                    .size(ButtonSize::Sm)
+                    .disabled(true),
             );
-        }
 
         let install_label = Self::app_update_install_label(&app_update);
         let install_primary = install_enabled;
@@ -3279,7 +3442,7 @@ impl SettingsPanel {
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child("Beta or Stable releases"),
+                            .child("Beta is active now · Stable channel is coming soon"),
                     ),
             )
             .child(channel_pill)
@@ -4563,7 +4726,7 @@ mod tests {
                             }
                         ));
 
-                        // Enter Content -> UpdateChannel -> Right cycles from default Beta to Stable
+                        // Enter Content -> UpdateChannel -> Right does NOT switch to disabled Stable (Coming Soon)
                         assert!(panel.handle_gamepad_command(
                             GamepadCommand::Navigate(Direction::Right),
                             window,
@@ -4573,14 +4736,14 @@ mod tests {
                             panel.focused_row.as_ref(),
                             Some(&SettingsRow::UpdateChannel)
                         );
-                        assert!(panel.handle_gamepad_command(
+                        let _ = panel.handle_gamepad_command(
                             GamepadCommand::Navigate(Direction::Right),
                             window,
                             cx
-                        ));
+                        );
                         assert_eq!(
                             session.read(cx).global_settings.update_channel,
-                            UpdateChannel::Stable
+                            UpdateChannel::Beta
                         );
 
                         // Down -> AutoCheckUpdates -> Confirm toggles OFF
@@ -4629,10 +4792,10 @@ mod tests {
 
                 let patches = backend.recorded_patches();
                 assert!(
-                    patches
+                    !patches
                         .iter()
                         .any(|p| p.update_channel == Some(UpdateChannel::Stable)),
-                    "expected update_channel: Some(Stable), got {patches:?}"
+                    "Stable channel is Coming Soon and must not be patched, got {patches:?}"
                 );
                 assert!(
                     patches.iter().any(|p| p.auto_check_updates == Some(false)),

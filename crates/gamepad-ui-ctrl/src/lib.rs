@@ -37,10 +37,9 @@ pub enum GamepadDetailTab {
 }
 
 impl GamepadDetailTab {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::Overview,
         Self::Launch,
-        Self::Compatibility,
         Self::Shader,
         Self::Manage,
         Self::Appearance,
@@ -659,19 +658,19 @@ mod tests {
 
     #[test]
     fn detail_tab_all_includes_appearance_between_manage_and_uninstall() {
-        assert_eq!(GamepadDetailTab::ALL.len(), 7);
+        assert_eq!(GamepadDetailTab::ALL.len(), 6);
         assert_eq!(
             GamepadDetailTab::ALL,
             [
                 GamepadDetailTab::Overview,
                 GamepadDetailTab::Launch,
-                GamepadDetailTab::Compatibility,
                 GamepadDetailTab::Shader,
                 GamepadDetailTab::Manage,
                 GamepadDetailTab::Appearance,
                 GamepadDetailTab::Uninstall,
             ]
         );
+        assert!(!GamepadDetailTab::ALL.contains(&GamepadDetailTab::Compatibility));
         assert_eq!(GamepadDetailTab::Appearance.label(), "APPEARANCE");
 
         // Verify stepping through GamepadDetailTab::ALL via D-Pad Right/Left + set_detail_tab

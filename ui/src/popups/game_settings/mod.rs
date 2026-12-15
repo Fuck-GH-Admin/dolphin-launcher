@@ -1621,11 +1621,10 @@ mod tests {
         assert!(edit_state.is_editing());
         assert_eq!(ctrl.active_tab, GameSettingTab::Launch);
 
-        assert_eq!(ctrl.step_tab(false), GameSettingTab::Compat);
+        assert_eq!(ctrl.step_tab(false), GameSettingTab::Shader);
         edit_state.reset();
         assert!(!edit_state.is_editing());
 
-        assert_eq!(ctrl.step_tab(false), GameSettingTab::Shader);
         assert_eq!(ctrl.step_tab(false), GameSettingTab::Manage);
         assert_eq!(ctrl.step_tab(false), GameSettingTab::Appearance);
         assert_eq!(ctrl.step_tab(false), GameSettingTab::Uninstall);
