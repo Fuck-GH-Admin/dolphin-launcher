@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Experimental XXMI Mod Loader (`Settings → XXMI Mods`):** Added opt-in (default OFF) 3DMigoto/XXMI mod loader management with official GitHub package downloads for **XXMI Core Libraries** (`SpectrumQT/XXMI-Libs-Package`) and 6 game importers (**GIMI**, **SRMI**, **ZZMI**, **WWMI**, **HIMI**, **EFMI**).
+- **Single-Session Win32 GUI Wrapper (`XXMI Launcher.exe`):** Added an embedded `#![no_std]` Win32 PE64 wrapper (`crates/xxmi-bridge`) that injects XXMI inside the game's Proton session (`WH_CBT` `HookLibrary` for ZZZ, HSR, Genshin, HI3, and Wuthering Waves; `3dmloader.dll::Inject` for Arknights: Endfield) while keeping all game installation directories 100% untouched.
+- **No Reload Mod Manager (NRMM) Integration:** Added Download, Launch, manual Update check, and an opt-in **Auto-launch NRMM with XXMI** toggle in **Settings → XXMI Mods** for `Aglglg/No-Reload-Mod-Manager` (Linux `.AppImage`).
+- **Automatic NRMM Mods Path Sync:** Automatically merges installed XXMI `Mods/` directories into `~/.local/share/no_reload_mod_manager/shared_preferences.json` (`flutter.modsPathGenshin`, `flutter.modsPathHsr`, `flutter.modsPathZzz`, `flutter.modsPathWuwa`, `flutter.modsPathEndfield2`) without overwriting existing user preferences.
+- **Manual XXMI & NRMM Update Checks:** Added a single manual **Check Update** action (no startup auto-check) that checks XXMI Core Libraries, NRMM, and all 6 game importers in parallel, activating per-item **Update** buttons only when a newer release exists while preserving `Mods/`, `ShaderFixes/`, and `d3dx_user.ini`.
+- **Per-Game Graphics API Selector (`DirectX 11` / `DirectX 12`):** Added a conditional **Graphics API** dropdown under **Game Settings → Launch** for supported titles (**Wuthering Waves**, **Arknights: Endfield**, **Neverness to Everness**, **Silver Palace**, **Aniimo**) with automatic DirectX 11 enforcement when XXMI is active on Wuthering Waves or Arknights: Endfield.
+- **Experimental Warning Banner:** Added a prominent **Experimental Feature** warning callout at the top of **Settings → XXMI Mods** informing users that XXMI on Linux/Proton is experimental and may encounter bugs or crashes.
+
+### Fixed
+- **Dolphin-Proton GameRule Forwarding under XXMI:** Forwarded per-game Dolphin-Proton environment variables and Steam Shim settings (`STUB_WINTRUST`, `jsproxy=n,b`, `WINE_DISABLE_VULKAN_OPWR`, `WINE_ENABLE_TIMEOUT_FIX`, `KRSDKExternal.exe=d`, `SteamGameId=3513350`, Steam Shim policy) when launching through `XXMI Launcher.exe` so anti-cheat and compatibility fixes remain active.
+- **NRMM Wayland Compatibility & Process Hygiene:** Forced `GDK_BACKEND=x11` when `DISPLAY` is available so NRMM's System Tray unhide and `Alt+W` hotkey work on Wayland desktops, added single-instance socket detection to prevent duplicate spawns, and reaped child processes to avoid `<defunct>` zombies.
+- **Graphics API Dropdown Re-Entrancy:** Fixed a GPUI entity re-entrancy panic when selecting an option from the **Graphics API** dropdown.
+
 ## [0.12.0] - 2026-12-15
 
 ### Added
