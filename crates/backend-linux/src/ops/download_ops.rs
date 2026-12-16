@@ -1179,6 +1179,7 @@ pub(crate) async fn run_nte_runtime_sync_step(
                         speed_bps: 0,
                         net_bps: 0,
                         disk_bps: 0,
+                        phase: Some("Syncing runtime".into()),
                     },
                     &|e| inner_for_progress.emit(e),
                 );
@@ -1241,6 +1242,7 @@ pub(crate) async fn run_endfield_runtime_sync_step(
                         speed_bps: 0,
                         net_bps: 0,
                         disk_bps: 0,
+                        phase: Some("Syncing runtime".into()),
                     },
                     &|e| inner_for_progress.emit(e),
                 );

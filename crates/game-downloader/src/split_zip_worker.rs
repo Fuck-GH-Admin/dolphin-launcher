@@ -358,7 +358,7 @@ pub(super) async fn run_split_zip_job(
     }
 
     if release.unpacked_size_bytes > 0 {
-        tracker.reset_phase(release.unpacked_size_bytes);
+        tracker.reset_phase_with_label(release.unpacked_size_bytes, Some("Extracting archive"));
     }
 
     let install_dir_c = install_dir.to_path_buf();

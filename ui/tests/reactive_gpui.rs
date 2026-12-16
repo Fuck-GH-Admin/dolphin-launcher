@@ -746,6 +746,7 @@ fn headless_gpui_reactivity_focus_and_theme_suite() {
                             speed_bps: 256,
                             net_bps: 256,
                             disk_bps: 256,
+                            phase: None,
                         });
                         cx.notify();
                     });
@@ -863,6 +864,7 @@ fn headless_gpui_reactivity_focus_and_theme_suite() {
                             speed_bps: 256,
                             net_bps: 256,
                             disk_bps: 256,
+                            phase: None,
                         });
                         cx.notify();
                     });

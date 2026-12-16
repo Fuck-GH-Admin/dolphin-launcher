@@ -160,6 +160,7 @@ fn dispatcher_routes_events_strictly_to_affected_stores() {
         speed_bps: 120_000,
         net_bps: 120_000,
         disk_bps: 120_000,
+        phase: None,
     };
     let target = dispatch_backend_event_sync(
         BackendEvent::JobProgress(sample.clone()),
@@ -335,6 +336,7 @@ fn queue_update_snapshot_prunes_finished_job_progress_and_toasts_are_bounded() {
         speed_bps: 10,
         net_bps: 10,
         disk_bps: 10,
+        phase: None,
     });
     queue.record_progress(JobProgressSample {
         job_id: "job-active".into(),
@@ -344,6 +346,7 @@ fn queue_update_snapshot_prunes_finished_job_progress_and_toasts_are_bounded() {
         speed_bps: 10,
         net_bps: 10,
         disk_bps: 10,
+        phase: None,
     });
 
     queue.update_snapshot(QueueSnapshot {
@@ -385,6 +388,7 @@ fn record_progress_records_separate_net_and_disk_telemetry_without_halving() {
         speed_bps: 800_000_000,
         net_bps: 0,
         disk_bps: 800_000_000,
+        phase: None,
     });
     assert_eq!(
         queue.telemetry_samples().back(),
@@ -412,6 +416,7 @@ fn record_progress_records_separate_net_and_disk_telemetry_without_halving() {
         speed_bps: 14_000_000,
         net_bps: 14_000_000,
         disk_bps: 28_000_000,
+        phase: None,
     });
     assert_eq!(
         queue.telemetry_samples().back(),

@@ -46,6 +46,8 @@ pub struct JobProgressSample {
     pub speed_bps: u64,
     pub net_bps: u64,
     pub disk_bps: u64,
+    /// Optional human-readable phase label (e.g. `"Verifying local files"`, `"Downloading update"`).
+    pub phase: Option<String>,
 }
 
 /// Bandwidth and disk I/O throughput sample for chart rendering.

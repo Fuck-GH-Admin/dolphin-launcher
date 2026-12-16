@@ -243,6 +243,7 @@ mod tests {
             speed_bps: 120_000,
             net_bps: 120_000,
             disk_bps: 120_000,
+            phase: None,
         };
         let target = dispatch_backend_event_sync(
             BackendEvent::JobProgress(sample.clone()),

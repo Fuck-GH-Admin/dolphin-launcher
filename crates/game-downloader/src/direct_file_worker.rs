@@ -21,17 +21,19 @@ pub(super) async fn process_direct_file(
     rate_limiter: Option<&SharedRateLimiter>,
     state: &Arc<Mutex<PersistedDownloadState>>,
     tracker: &Arc<ProgressTracker>,
+    skip_existing_target_check: bool,
 ) -> Result<Option<String>, BackendError> {
     let rel = validate_safe_relative_path(&file_plan.dest)?;
     let target_path = install_dir.join(&rel);
-    if file_matches_size_and_md5_with_progress(
-        &target_path,
-        file_plan.size,
-        &file_plan.md5,
-        Some(Arc::clone(tracker)),
-        true,
-    )
-    .await
+    if !skip_existing_target_check
+        && file_matches_size_and_md5_with_progress(
+            &target_path,
+            file_plan.size,
+            &file_plan.md5,
+            Some(Arc::clone(tracker)),
+            true,
+        )
+        .await
     {
         tracker.maybe_emit(false);
         return Ok(Some(rel.to_string_lossy().into_owned()));

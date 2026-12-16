@@ -625,6 +625,11 @@ impl HomeOverlaysView {
                 _ => t.colors.accent_primary,
             };
 
+            let title_readout = match action_state.active_job_phase.as_deref() {
+                Some(phase) if !phase.is_empty() => format!("{job_title} · {phase}"),
+                _ => job_title.clone(),
+            };
+
             let mut telemetry_pill = div()
                 .id("action_bar_live_telemetry")
                 .min_w(t.scale.hud_telemetry_min_width())
@@ -648,7 +653,7 @@ impl HomeOverlaysView {
                                 .text_size(t.typography.xs())
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(t.colors.text_primary)
-                                .child(job_title.clone()),
+                                .child(title_readout),
                         )
                         .child(
                             div()

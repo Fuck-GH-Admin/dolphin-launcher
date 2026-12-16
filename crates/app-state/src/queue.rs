@@ -55,16 +55,25 @@ impl QueueState {
     }
 
     /// Records a progress sample for a specific job, updates telemetry, and returns
-    /// `true` if enough time has passed (~80ms throttle) to trigger a UI render.
+    /// `true` if enough time has passed (~80ms throttle) or the job phase changed.
     pub fn record_progress(&mut self, sample: JobProgressSample) -> bool {
         self.push_telemetry(TelemetrySample {
             net_bps: sample.net_bps,
             disk_bps: sample.disk_bps,
         });
 
+        let phase_changed = self
+            .progress_by_job_id
+            .get(&sample.job_id)
+            .is_some_and(|prev| prev.phase != sample.phase);
+
         self.progress_by_job_id.insert(sample.job_id.clone(), sample);
 
         let now = Instant::now();
+        if phase_changed {
+            self.last_progress_tick = Some(now);
+            return true;
+        }
         match self.last_progress_tick {
             Some(last) if now.duration_since(last) < PROGRESS_THROTTLE_INTERVAL => false,
             _ => {
@@ -103,6 +112,13 @@ impl QueueState {
             .get(job_id)
             .map(|sample| sample.progress)
             .unwrap_or(fallback)
+    }
+
+    /// Returns live phase label for `job_id` if present (e.g. `"Verifying local files"`).
+    pub fn live_phase_for(&self, job_id: &str) -> Option<&str> {
+        self.progress_by_job_id
+            .get(job_id)
+            .and_then(|sample| sample.phase.as_deref())
     }
 
     /// Returns live `(progress, bytes_downloaded, total_bytes, speed_bps)` for `job`.
@@ -199,6 +215,7 @@ mod tests {
             speed_bps: 10,
             net_bps: 10,
             disk_bps: 10,
+            phase: None,
         });
         queue.record_progress(JobProgressSample {
             job_id: "job-active".into(),
@@ -208,6 +225,7 @@ mod tests {
             speed_bps: 10,
             net_bps: 10,
             disk_bps: 10,
+            phase: None,
         });
 
         queue.update_snapshot(QueueSnapshot {
@@ -240,6 +258,7 @@ mod tests {
             speed_bps: 800_000_000,
             net_bps: 0,
             disk_bps: 800_000_000,
+            phase: Some("Verifying local files".into()),
         });
         assert_eq!(
             queue.telemetry_samples().back(),
@@ -267,6 +286,7 @@ mod tests {
             speed_bps: 14_000_000,
             net_bps: 14_000_000,
             disk_bps: 28_000_000,
+            phase: Some("Downloading update".into()),
         });
         assert_eq!(
             queue.telemetry_samples().back(),
@@ -314,6 +334,7 @@ mod tests {
             speed_bps: 100,
             net_bps: 100,
             disk_bps: 200,
+            phase: None,
         });
         let len_before = queue.telemetry_samples().len();
 
@@ -357,5 +378,43 @@ mod tests {
                 disk_bps: 0,
             })
         );
+    }
+
+    #[test]
+    fn record_progress_bypasses_throttle_when_phase_changes() {
+        let mut queue = QueueState::default();
+        assert!(queue.record_progress(JobProgressSample {
+            job_id: "job-phase".into(),
+            progress: 0.95,
+            bytes_downloaded: 950,
+            total_bytes: 1000,
+            speed_bps: 500,
+            net_bps: 0,
+            disk_bps: 500,
+            phase: Some("Verifying local files".into()),
+        }));
+        // Same phase immediately after -> throttled
+        assert!(!queue.record_progress(JobProgressSample {
+            job_id: "job-phase".into(),
+            progress: 1.0,
+            bytes_downloaded: 1000,
+            total_bytes: 1000,
+            speed_bps: 500,
+            net_bps: 0,
+            disk_bps: 500,
+            phase: Some("Verifying local files".into()),
+        }));
+        // Phase transition immediately after -> bypasses 80ms throttle
+        assert!(queue.record_progress(JobProgressSample {
+            job_id: "job-phase".into(),
+            progress: 0.0,
+            bytes_downloaded: 0,
+            total_bytes: 200,
+            speed_bps: 0,
+            net_bps: 0,
+            disk_bps: 0,
+            phase: Some("Downloading update".into()),
+        }));
+        assert_eq!(queue.live_phase_for("job-phase"), Some("Downloading update"));
     }
 }

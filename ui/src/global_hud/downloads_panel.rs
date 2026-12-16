@@ -402,7 +402,8 @@ impl Render for DownloadsPanel {
                 .iter()
                 .map(|job| {
                     let (progress, bytes, total, speed) = q.live_stats_for(job);
-                    (job.clone(), progress, bytes, total, speed)
+                    let phase = q.live_phase_for(&job.id).map(str::to_string);
+                    (job.clone(), phase, progress, bytes, total, speed)
                 })
                 .collect();
             (q.snapshot.clone(), samples, live_running)
@@ -508,13 +509,29 @@ impl Render for DownloadsPanel {
                     ),
             );
 
-        for (idx, (job, progress, bytes, total, speed)) in live_running.into_iter().enumerate() {
+        for (idx, (job, phase, progress, bytes, total, speed)) in live_running.into_iter().enumerate() {
             let remaining = total.saturating_sub(bytes);
             let eta_text = format_eta(remaining, speed);
             let pct = (progress.clamp(0.0, 1.0) * 100.0).round() as u8;
             let pause_id = job.id.clone();
             let cancel_id = job.id.clone();
             let icon = self.resolve_icon_path(&job, cx);
+            let stats_line = match phase.as_deref() {
+                Some(p) if !p.is_empty() => format!(
+                    "{p} · {} / {} · {} · ETA {}",
+                    format_bytes(bytes),
+                    format_bytes(total),
+                    format_speed(speed),
+                    eta_text
+                ),
+                _ => format!(
+                    "{} / {} · {} · ETA {}",
+                    format_bytes(bytes),
+                    format_bytes(total),
+                    format_speed(speed),
+                    eta_text
+                ),
+            };
 
             root = root.child(
                 div()
@@ -559,13 +576,7 @@ impl Render for DownloadsPanel {
                                                     .font_family(t.typography.font_mono)
                                                     .text_size(t.typography.xs())
                                                     .text_color(t.colors.text_secondary)
-                                                    .child(format!(
-                                                        "{} / {} · {} · ETA {}",
-                                                        format_bytes(bytes),
-                                                        format_bytes(total),
-                                                        format_speed(speed),
-                                                        eta_text
-                                                    )),
+                                                    .child(stats_line),
                                             ),
                                     ),
                             )

@@ -103,6 +103,7 @@ pub(super) async fn download_bytes_cancellable(
     Err(last_err.unwrap_or_else(|| BackendError::Network(format!("GET {url} failed"))))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn process_sophon_asset(
     http: &reqwest::Client,
     install_dir: &Path,
@@ -111,6 +112,7 @@ pub(super) async fn process_sophon_asset(
     rate_limiter: Option<&SharedRateLimiter>,
     state: &Arc<Mutex<PersistedDownloadState>>,
     tracker: &Arc<ProgressTracker>,
+    skip_existing_target_check: bool,
 ) -> Result<Option<String>, BackendError> {
     let rel = validate_safe_relative_path(&asset.relative_path)?;
     let target_path = install_dir.join(&rel);
@@ -121,14 +123,15 @@ pub(super) async fn process_sophon_asset(
         return Ok(None);
     }
 
-    if file_matches_size_and_md5_with_progress(
-        &target_path,
-        asset.asset_size,
-        &asset.asset_md5,
-        Some(Arc::clone(tracker)),
-        true,
-    )
-    .await
+    if !skip_existing_target_check
+        && file_matches_size_and_md5_with_progress(
+            &target_path,
+            asset.asset_size,
+            &asset.asset_md5,
+            Some(Arc::clone(tracker)),
+            true,
+        )
+        .await
     {
         tracker.maybe_emit(false);
         return Ok(Some(rel.to_string_lossy().into_owned()));

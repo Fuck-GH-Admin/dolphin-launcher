@@ -1634,3 +1634,625 @@ async fn test_pack_install_merges_into_existing_manifest_without_touching_core()
     assert_eq!(updated.selected_components, vec!["en-us", "ja-jp"]);
     assert_eq!(updated.managed_files, vec!["core.bin", "pack_jp.pck"]);
 }
+
+#[tokio::test]
+async fn test_two_phase_update_direct_files_reports_only_delta_bytes_in_phase2() {
+    use dolphin_domain::{BackendEvent, JobProgressSample};
+    use std::sync::Mutex;
+
+    let tmp = tempdir().unwrap();
+    let install_dir = tmp.path().join("wuwa");
+    let state_dir = tmp.path().join("downloads");
+    std::fs::create_dir_all(&install_dir).unwrap();
+
+    let keep_bytes: Vec<u8> = (0..100_000usize).map(|i| (i % 251) as u8).collect();
+    let changed_bytes: Vec<u8> = (0..20_000usize).map(|i| ((i + 7) % 241) as u8).collect();
+    let new_bytes: Vec<u8> = (0..10_000usize).map(|i| ((i + 13) % 239) as u8).collect();
+    let full_total = (keep_bytes.len() + changed_bytes.len() + new_bytes.len()) as u64;
+    let delta_total = (changed_bytes.len() + new_bytes.len()) as u64;
+
+    // Pre-populate disk: keep.pak matches, changed.pak has stale content, new.pak missing.
+    std::fs::write(install_dir.join("keep.pak"), &keep_bytes).unwrap();
+    std::fs::write(install_dir.join("changed.pak"), vec![0xEEu8; changed_bytes.len()]).unwrap();
+
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_srv = Arc::clone(&hits);
+    let changed_srv = Arc::new(changed_bytes.clone());
+    let new_srv = Arc::new(new_bytes.clone());
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://{addr}");
+    let srv = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let hits_c = Arc::clone(&hits_srv);
+            let ch_c = Arc::clone(&changed_srv);
+            let nw_c = Arc::clone(&new_srv);
+            tokio::spawn(async move {
+                let mut buf = [0u8; 1024];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                hits_c.fetch_add(1, Ordering::SeqCst);
+                let body: &[u8] = if req.contains("GET /changed.pak") {
+                    &ch_c
+                } else if req.contains("GET /new.pak") {
+                    &nw_c
+                } else {
+                    panic!("unexpected request for already-matching file: {req}");
+                };
+                let hdr = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = sock.write_all(hdr.as_bytes()).await;
+                let _ = sock.write_all(body).await;
+            });
+        }
+    });
+
+    let plan = DownloadPlan::DirectFiles(DirectFileRelease {
+        version: "2.1.0".into(),
+        cdn_base_urls: vec![base_url],
+        headers: Vec::new(),
+        total_size_bytes: full_total,
+        files: vec![
+            DirectFileEntry {
+                dest: "keep.pak".into(),
+                url_rel_path: "keep.pak".into(),
+                source_offset: None,
+                size: keep_bytes.len() as u64,
+                md5: md5_hex(&keep_bytes),
+            },
+            DirectFileEntry {
+                dest: "changed.pak".into(),
+                url_rel_path: "changed.pak".into(),
+                source_offset: None,
+                size: changed_bytes.len() as u64,
+                md5: md5_hex(&changed_bytes),
+            },
+            DirectFileEntry {
+                dest: "new.pak".into(),
+                url_rel_path: "new.pak".into(),
+                source_offset: None,
+                size: new_bytes.len() as u64,
+                md5: md5_hex(&new_bytes),
+            },
+        ],
+    });
+
+    let samples: Arc<Mutex<Vec<JobProgressSample>>> = Arc::new(Mutex::new(Vec::new()));
+    let samples_cb = Arc::clone(&samples);
+    let out = run_game_download_job(
+        reqwest::Client::new(),
+        &state_dir,
+        plan,
+        GameDownloadMode::Update,
+        "inst-two-phase-direct",
+        "wuwa",
+        &[],
+        &install_dir,
+        "job-two-phase-direct",
+        2,
+        0,
+        Arc::new(JobControl::default()),
+        move |ev| {
+            if let BackendEvent::JobProgress(s) = ev {
+                samples_cb.lock().unwrap().push(s);
+            }
+        },
+    )
+    .await
+    .expect("two-phase direct update succeeds");
+    srv.abort();
+
+    assert!(matches!(out, DownloadJobOutcome::Completed { .. }));
+    assert_eq!(hits.load(Ordering::SeqCst), 2, "only delta files should hit HTTP");
+    assert_eq!(std::fs::read(install_dir.join("keep.pak")).unwrap(), keep_bytes);
+    assert_eq!(std::fs::read(install_dir.join("changed.pak")).unwrap(), changed_bytes);
+    assert_eq!(std::fs::read(install_dir.join("new.pak")).unwrap(), new_bytes);
+
+    let collected = samples.lock().unwrap();
+    let verify_samples: Vec<_> = collected
+        .iter()
+        .filter(|s| s.phase.as_deref() == Some("Verifying local files"))
+        .collect();
+    let dl_samples: Vec<_> = collected
+        .iter()
+        .filter(|s| s.phase.as_deref() == Some("Downloading update"))
+        .collect();
+
+    assert!(!verify_samples.is_empty(), "expected Phase 1 verifying samples: {collected:?}");
+    assert!(
+        verify_samples.iter().all(|s| s.total_bytes == full_total && s.net_bps == 0),
+        "Phase 1 must track full manifest size with 0 net_bps: {verify_samples:?}"
+    );
+    assert!(!dl_samples.is_empty(), "expected Phase 2 downloading samples: {collected:?}");
+    assert!(
+        dl_samples.iter().all(|s| s.total_bytes == delta_total),
+        "Phase 2 must report ONLY delta_total ({delta_total}), never full_total ({full_total}): {dl_samples:?}"
+    );
+    assert_eq!(dl_samples.last().unwrap().bytes_downloaded, delta_total);
+}
+
+#[tokio::test]
+async fn test_two_phase_update_sophon_reports_only_delta_bytes_in_phase2() {
+    use dolphin_domain::{BackendEvent, JobProgressSample};
+    use std::sync::Mutex;
+
+    let tmp = tempdir().unwrap();
+    let install_dir = tmp.path().join("zzz");
+    let state_dir = tmp.path().join("downloads");
+    std::fs::create_dir_all(&install_dir).unwrap();
+
+    let keep_bytes: Vec<u8> = (0..80_000usize).map(|i| (i % 251) as u8).collect();
+    let patch_bytes: Vec<u8> = (0..16_000usize).map(|i| ((i + 5) % 233) as u8).collect();
+    let full_total = (keep_bytes.len() + patch_bytes.len()) as u64;
+    let delta_total = patch_bytes.len() as u64;
+
+    std::fs::write(install_dir.join("unchanged.bin"), &keep_bytes).unwrap();
+
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_srv = Arc::clone(&hits);
+    let patch_srv = Arc::new(patch_bytes.clone());
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let chunk_prefix = format!("http://{addr}/chunks");
+    let srv = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let hits_c = Arc::clone(&hits_srv);
+            let p_c = Arc::clone(&patch_srv);
+            tokio::spawn(async move {
+                let mut buf = [0u8; 1024];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                assert!(req.contains("/chunks/patch_chunk_0"), "unexpected sophon chunk: {req}");
+                hits_c.fetch_add(1, Ordering::SeqCst);
+                let hdr = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    p_c.len()
+                );
+                let _ = sock.write_all(hdr.as_bytes()).await;
+                let _ = sock.write_all(&p_c).await;
+            });
+        }
+    });
+
+    let plan = DownloadPlan::Sophon(SophonResolvedRelease {
+        version: "1.7.0".into(),
+        download_size_bytes: full_total,
+        required_disk_bytes: full_total,
+        optional_packages: Vec::new(),
+        assets: vec![
+            SophonAssetPlan {
+                relative_path: "unchanged.bin".into(),
+                asset_size: keep_bytes.len() as u64,
+                asset_md5: md5_hex(&keep_bytes),
+                is_dir: false,
+                compressed: false,
+                chunk_url_prefix: chunk_prefix.clone(),
+                chunks: vec![SophonChunkPlan {
+                    chunk_name: "keep_chunk_0".into(),
+                    offset: 0,
+                    compressed_size: keep_bytes.len() as u64,
+                    uncompressed_size: keep_bytes.len() as u64,
+                    chunk_compressed_md5: String::new(),
+                    chunk_decompressed_md5: md5_hex(&keep_bytes),
+                }],
+            },
+            SophonAssetPlan {
+                relative_path: "patch.bin".into(),
+                asset_size: patch_bytes.len() as u64,
+                asset_md5: md5_hex(&patch_bytes),
+                is_dir: false,
+                compressed: false,
+                chunk_url_prefix: chunk_prefix,
+                chunks: vec![SophonChunkPlan {
+                    chunk_name: "patch_chunk_0".into(),
+                    offset: 0,
+                    compressed_size: patch_bytes.len() as u64,
+                    uncompressed_size: patch_bytes.len() as u64,
+                    chunk_compressed_md5: String::new(),
+                    chunk_decompressed_md5: md5_hex(&patch_bytes),
+                }],
+            },
+        ],
+    });
+
+    let samples: Arc<Mutex<Vec<JobProgressSample>>> = Arc::new(Mutex::new(Vec::new()));
+    let samples_cb = Arc::clone(&samples);
+    let out = run_game_download_job(
+        reqwest::Client::new(),
+        &state_dir,
+        plan,
+        GameDownloadMode::Update,
+        "inst-two-phase-sophon",
+        "zzz",
+        &[],
+        &install_dir,
+        "job-two-phase-sophon",
+        2,
+        0,
+        Arc::new(JobControl::default()),
+        move |ev| {
+            if let BackendEvent::JobProgress(s) = ev {
+                samples_cb.lock().unwrap().push(s);
+            }
+        },
+    )
+    .await
+    .expect("two-phase sophon update succeeds");
+    srv.abort();
+
+    assert!(matches!(out, DownloadJobOutcome::Completed { .. }));
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    assert_eq!(std::fs::read(install_dir.join("patch.bin")).unwrap(), patch_bytes);
+
+    let collected = samples.lock().unwrap();
+    let dl_samples: Vec<_> = collected
+        .iter()
+        .filter(|s| s.phase.as_deref() == Some("Downloading update"))
+        .collect();
+    assert!(!dl_samples.is_empty(), "expected Phase 2 samples: {collected:?}");
+    assert!(
+        dl_samples.iter().all(|s| s.total_bytes == delta_total),
+        "Sophon Phase 2 must report ONLY delta_total ({delta_total}): {dl_samples:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_two_phase_update_all_matching_skips_phase2_with_zero_http() {
+    use dolphin_domain::{BackendEvent, JobProgressSample};
+    use std::sync::Mutex;
+
+    let tmp = tempdir().unwrap();
+    let install_dir = tmp.path().join("uptodate");
+    let state_dir = tmp.path().join("downloads");
+    std::fs::create_dir_all(&install_dir).unwrap();
+
+    let payload: Vec<u8> = (0..64_000usize).map(|i| (i % 197) as u8).collect();
+    std::fs::write(install_dir.join("ok.pak"), &payload).unwrap();
+
+    let plan = DownloadPlan::DirectFiles(DirectFileRelease {
+        version: "1.0.1".into(),
+        cdn_base_urls: vec!["http://127.0.0.1:1".into()],
+        headers: Vec::new(),
+        total_size_bytes: payload.len() as u64,
+        files: vec![DirectFileEntry {
+            dest: "ok.pak".into(),
+            url_rel_path: "ok.pak".into(),
+            source_offset: None,
+            size: payload.len() as u64,
+            md5: md5_hex(&payload),
+        }],
+    });
+
+    let samples: Arc<Mutex<Vec<JobProgressSample>>> = Arc::new(Mutex::new(Vec::new()));
+    let samples_cb = Arc::clone(&samples);
+    let out = run_game_download_job(
+        reqwest::Client::new(),
+        &state_dir,
+        plan,
+        GameDownloadMode::Update,
+        "inst-all-ok",
+        "wuwa",
+        &[],
+        &install_dir,
+        "job-all-ok",
+        2,
+        0,
+        Arc::new(JobControl::default()),
+        move |ev| {
+            if let BackendEvent::JobProgress(s) = ev {
+                samples_cb.lock().unwrap().push(s);
+            }
+        },
+    )
+    .await
+    .expect("all-matching update completes without touching network");
+
+    assert!(matches!(out, DownloadJobOutcome::Completed { .. }));
+    let collected = samples.lock().unwrap();
+    assert!(
+        collected.iter().all(|s| s.phase.as_deref() == Some("Verifying local files")),
+        "all-matching update must never enter Downloading update phase: {collected:?}"
+    );
+    assert_eq!(collected.last().unwrap().progress, 1.0);
+}
+
+#[tokio::test]
+async fn test_two_phase_update_pause_and_resume_during_phase1_completes_cleanly() {
+    use dolphin_domain::BackendEvent;
+
+    let tmp = tempdir().unwrap();
+    let install_dir = tmp.path().join("pause_p1");
+    let state_dir = tmp.path().join("downloads");
+    std::fs::create_dir_all(&install_dir).unwrap();
+
+    let keep_bytes: Vec<u8> = (0..262_144usize).map(|i| (i % 251) as u8).collect();
+    let delta_bytes: Vec<u8> = (0..32_768usize).map(|i| ((i + 11) % 241) as u8).collect();
+    std::fs::write(install_dir.join("keep.pak"), &keep_bytes).unwrap();
+
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_srv = Arc::clone(&hits);
+    let delta_srv = Arc::new(delta_bytes.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://{addr}");
+    let srv = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let hits_c = Arc::clone(&hits_srv);
+            let d_c = Arc::clone(&delta_srv);
+            tokio::spawn(async move {
+                let mut buf = [0u8; 1024];
+                let _ = sock.read(&mut buf).await;
+                hits_c.fetch_add(1, Ordering::SeqCst);
+                let hdr = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    d_c.len()
+                );
+                let _ = sock.write_all(hdr.as_bytes()).await;
+                let _ = sock.write_all(&d_c).await;
+            });
+        }
+    });
+
+    let make_plan = || {
+        DownloadPlan::DirectFiles(DirectFileRelease {
+            version: "2.2.0".into(),
+            cdn_base_urls: vec![base_url.clone()],
+            headers: Vec::new(),
+            total_size_bytes: (keep_bytes.len() + delta_bytes.len()) as u64,
+            files: vec![
+                DirectFileEntry {
+                    dest: "keep.pak".into(),
+                    url_rel_path: "keep.pak".into(),
+                    source_offset: None,
+                    size: keep_bytes.len() as u64,
+                    md5: md5_hex(&keep_bytes),
+                },
+                DirectFileEntry {
+                    dest: "delta.pak".into(),
+                    url_rel_path: "delta.pak".into(),
+                    source_offset: None,
+                    size: delta_bytes.len() as u64,
+                    md5: md5_hex(&delta_bytes),
+                },
+            ],
+        })
+    };
+
+    // Pause as soon as Phase 1 emits its first Verifying progress event.
+    let ctrl_pause = Arc::new(JobControl::default());
+    let ctrl_cb = Arc::clone(&ctrl_pause);
+    let out1 = run_game_download_job(
+        reqwest::Client::new(),
+        &state_dir,
+        make_plan(),
+        GameDownloadMode::Update,
+        "inst-pause-p1",
+        "wuwa",
+        &[],
+        &install_dir,
+        "job-pause-p1",
+        1,
+        0,
+        ctrl_pause,
+        move |ev| {
+            if let BackendEvent::JobProgress(s) = ev
+                && s.phase.as_deref() == Some("Verifying local files")
+            {
+                ctrl_cb.set_paused(true);
+            }
+        },
+    )
+    .await
+    .expect("pausing during Phase 1 returns Ok(Paused)");
+
+    assert_eq!(out1, DownloadJobOutcome::Paused);
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "must not hit HTTP when paused in Phase 1");
+    assert_eq!(std::fs::read(install_dir.join("keep.pak")).unwrap(), keep_bytes);
+
+    // Resume cleanly and finish update.
+    let out2 = run_game_download_job(
+        reqwest::Client::new(),
+        &state_dir,
+        make_plan(),
+        GameDownloadMode::Update,
+        "inst-pause-p1",
+        "wuwa",
+        &[],
+        &install_dir,
+        "job-pause-p1",
+        2,
+        0,
+        Arc::new(JobControl::default()),
+        |_| {},
+    )
+    .await
+    .expect("resuming after Phase 1 pause succeeds");
+    srv.abort();
+
+    assert!(matches!(out2, DownloadJobOutcome::Completed { .. }));
+    assert_eq!(hits.load(Ordering::SeqCst), 1, "only delta.pak should be downloaded");
+    assert_eq!(std::fs::read(install_dir.join("keep.pak")).unwrap(), keep_bytes);
+    assert_eq!(std::fs::read(install_dir.join("delta.pak")).unwrap(), delta_bytes);
+}
+
+#[tokio::test]
+async fn test_two_phase_update_cancel_during_phase1_preserves_existing_game_files() {
+    use dolphin_domain::BackendEvent;
+
+    let tmp = tempdir().unwrap();
+    let install_dir = tmp.path().join("cancel_p1");
+    let state_dir = tmp.path().join("downloads");
+    std::fs::create_dir_all(&install_dir).unwrap();
+
+    let keep_bytes: Vec<u8> = (0..131_072usize).map(|i| (i % 233) as u8).collect();
+    let old_changed = vec![0xABu8; 32_768];
+    std::fs::write(install_dir.join("keep.pak"), &keep_bytes).unwrap();
+    std::fs::write(install_dir.join("changed.pak"), &old_changed).unwrap();
+
+    let plan = DownloadPlan::DirectFiles(DirectFileRelease {
+        version: "2.3.0".into(),
+        cdn_base_urls: vec!["http://127.0.0.1:1".into()],
+        headers: Vec::new(),
+        total_size_bytes: (keep_bytes.len() + old_changed.len()) as u64,
+        files: vec![
+            DirectFileEntry {
+                dest: "keep.pak".into(),
+                url_rel_path: "keep.pak".into(),
+                source_offset: None,
+                size: keep_bytes.len() as u64,
+                md5: md5_hex(&keep_bytes),
+            },
+            DirectFileEntry {
+                dest: "changed.pak".into(),
+                url_rel_path: "changed.pak".into(),
+                source_offset: None,
+                size: old_changed.len() as u64,
+                md5: md5_hex(&[0xCDu8; 32_768]),
+            },
+        ],
+    });
+
+    let ctrl_cancel = Arc::new(JobControl::default());
+    let ctrl_cb = Arc::clone(&ctrl_cancel);
+    let out = run_game_download_job(
+        reqwest::Client::new(),
+        &state_dir,
+        plan,
+        GameDownloadMode::Update,
+        "inst-cancel-p1",
+        "wuwa",
+        &[],
+        &install_dir,
+        "job-cancel-p1",
+        1,
+        0,
+        ctrl_cancel,
+        move |ev| {
+            if let BackendEvent::JobProgress(s) = ev
+                && s.phase.as_deref() == Some("Verifying local files")
+            {
+                ctrl_cb.cancel();
+            }
+        },
+    )
+    .await
+    .expect("cancelling during Phase 1 returns Ok(Cancelled)");
+
+    assert_eq!(out, DownloadJobOutcome::Cancelled);
+    assert_eq!(std::fs::read(install_dir.join("keep.pak")).unwrap(), keep_bytes);
+    assert_eq!(std::fs::read(install_dir.join("changed.pak")).unwrap(), old_changed);
+}
+
+#[tokio::test]
+async fn test_two_phase_update_resumes_hxpart_in_phase2_with_delta_total_only() {
+    use dolphin_domain::{BackendEvent, JobProgressSample};
+    use std::sync::Mutex;
+
+    let tmp = tempdir().unwrap();
+    let install_dir = tmp.path().join("resume_p2");
+    let state_dir = tmp.path().join("downloads");
+    std::fs::create_dir_all(&install_dir).unwrap();
+
+    let keep_bytes: Vec<u8> = (0..200_000usize).map(|i| (i % 251) as u8).collect();
+    let delta_bytes: Vec<u8> = (0..64_000usize).map(|i| ((i + 3) % 239) as u8).collect();
+    let resume_offset = 32_000usize;
+
+    // keep.pak already complete; delta.pak.hxpart half-downloaded from a previous paused Phase 2.
+    std::fs::write(install_dir.join("keep.pak"), &keep_bytes).unwrap();
+    std::fs::write(install_dir.join("delta.pak.hxpart"), &delta_bytes[..resume_offset]).unwrap();
+
+    let delta_len = delta_bytes.len();
+    let remaining = Arc::new(delta_bytes[resume_offset..].to_vec());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://{addr}");
+    let rem_srv = Arc::clone(&remaining);
+    let srv = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let rem = Arc::clone(&rem_srv);
+            tokio::spawn(async move {
+                let mut buf = [0u8; 2048];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                assert!(
+                    req.contains("range: bytes=32000-") || req.contains("Range: bytes=32000-"),
+                    "expected Range resume header for delta.pak.hxpart, got:\n{req}"
+                );
+                let hdr = format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes 32000-{}/{}\r\nConnection: close\r\n\r\n",
+                    rem.len(),
+                    delta_len - 1,
+                    delta_len
+                );
+                let _ = sock.write_all(hdr.as_bytes()).await;
+                let _ = sock.write_all(&rem).await;
+            });
+        }
+    });
+
+    let plan = DownloadPlan::DirectFiles(DirectFileRelease {
+        version: "2.4.0".into(),
+        cdn_base_urls: vec![base_url],
+        headers: Vec::new(),
+        total_size_bytes: (keep_bytes.len() + delta_bytes.len()) as u64,
+        files: vec![
+            DirectFileEntry {
+                dest: "keep.pak".into(),
+                url_rel_path: "keep.pak".into(),
+                source_offset: None,
+                size: keep_bytes.len() as u64,
+                md5: md5_hex(&keep_bytes),
+            },
+            DirectFileEntry {
+                dest: "delta.pak".into(),
+                url_rel_path: "delta.pak".into(),
+                source_offset: None,
+                size: delta_bytes.len() as u64,
+                md5: md5_hex(&delta_bytes),
+            },
+        ],
+    });
+
+    let samples: Arc<Mutex<Vec<JobProgressSample>>> = Arc::new(Mutex::new(Vec::new()));
+    let samples_cb = Arc::clone(&samples);
+    let out = run_game_download_job(
+        reqwest::Client::new(),
+        &state_dir,
+        plan,
+        GameDownloadMode::Update,
+        "inst-resume-p2",
+        "wuwa",
+        &[],
+        &install_dir,
+        "job-resume-p2",
+        2,
+        0,
+        Arc::new(JobControl::default()),
+        move |ev| {
+            if let BackendEvent::JobProgress(s) = ev {
+                samples_cb.lock().unwrap().push(s);
+            }
+        },
+    )
+    .await
+    .expect("resuming hxpart in Phase 2 succeeds");
+    srv.abort();
+
+    assert!(matches!(out, DownloadJobOutcome::Completed { .. }));
+    assert_eq!(std::fs::read(install_dir.join("delta.pak")).unwrap(), delta_bytes);
+
+    let collected = samples.lock().unwrap();
+    let dl_samples: Vec<_> = collected
+        .iter()
+        .filter(|s| s.phase.as_deref() == Some("Downloading update"))
+        .collect();
+    assert!(!dl_samples.is_empty());
+    assert!(
+        dl_samples.iter().all(|s| s.total_bytes == delta_bytes.len() as u64),
+        "Phase 2 resumed total_bytes must equal delta size only: {dl_samples:?}"
+    );
+}

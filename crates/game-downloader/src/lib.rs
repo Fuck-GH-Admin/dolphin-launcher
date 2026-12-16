@@ -40,6 +40,24 @@ impl GameDownloadMode {
             Self::PackRepair => "Repair Pack",
         }
     }
+
+    /// Returns `true` when existing local files should be verified in Phase 1 before
+    /// downloading only the changed/missing delta in Phase 2.
+    pub fn uses_two_phase_delta(&self) -> bool {
+        matches!(
+            self,
+            Self::Update | Self::VerifyRepair | Self::VerifyCoreOnly | Self::PackRepair
+        )
+    }
+
+    /// Returns the Phase 2 download label for two-phase delta operations.
+    pub fn phase2_download_label(&self) -> &'static str {
+        match self {
+            Self::Update => "Downloading update",
+            Self::VerifyRepair | Self::VerifyCoreOnly | Self::PackRepair => "Downloading repairs",
+            Self::FreshInstall | Self::PackInstall => "Downloading",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -132,7 +150,7 @@ pub use disk_and_hash::{
     available_disk_bytes, disk_space_for_path, load_incomplete_download_states,
     remove_download_state,
 };
-use disk_and_hash::{save_state, state_file_path};
+use disk_and_hash::{save_state, scan_file_matches_size_and_md5, state_file_path};
 pub use pool_and_limiter::{SharedRateLimiter, WorkerPermit, WorkerPool};
 use sophon_worker::process_sophon_asset;
 
@@ -194,6 +212,7 @@ pub(crate) struct ProgressTracker {
     cum_done_active: AtomicU64,
     cum_net: AtomicU64,
     cum_disk: AtomicU64,
+    phase: Mutex<Option<String>>,
     on_event: Arc<dyn Fn(BackendEvent) + Send + Sync>,
     meter: Mutex<ProgressMeter>,
 }
@@ -222,6 +241,7 @@ impl ProgressTracker {
             cum_done_active: AtomicU64::new(0),
             cum_net: AtomicU64::new(0),
             cum_disk: AtomicU64::new(0),
+            phase: Mutex::new(None),
             on_event,
             meter: Mutex::new(ProgressMeter {
                 last_emit: now - Self::THROTTLE,
@@ -348,6 +368,24 @@ impl ProgressTracker {
         Some((downloaded, speed_bps, net_bps, disk_bps))
     }
 
+    /// Updates the current human-readable phase label attached to emitted progress samples.
+    pub(crate) fn set_phase(&self, phase: Option<&str>) {
+        let mut guard = self.phase.lock().unwrap_or_else(|p| p.into_inner());
+        *guard = phase.map(str::to_string);
+    }
+
+    fn current_phase(&self) -> Option<String> {
+        self.phase.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    /// Resets progress counters and updates the phase total and phase label when transitioning
+    /// between multi-phase operations (e.g. Verifying local files -> Downloading update, or
+    /// SplitZip download -> extract), keeping throughput anchors aligned.
+    pub(crate) fn reset_phase_with_label(&self, new_total_bytes: u64, phase: Option<&str>) {
+        self.set_phase(phase);
+        self.reset_phase(new_total_bytes);
+    }
+
     /// Resets progress counters and updates the phase total when transitioning between
     /// multi-phase operations (e.g. SplitZip download -> extract), keeping throughput anchors aligned.
     pub(crate) fn reset_phase(&self, new_total_bytes: u64) {
@@ -391,6 +429,7 @@ impl ProgressTracker {
             speed_bps,
             net_bps,
             disk_bps,
+            phase: self.current_phase(),
         }));
     }
 
@@ -408,6 +447,7 @@ impl ProgressTracker {
             speed_bps,
             net_bps,
             disk_bps,
+            phase: self.current_phase(),
         }));
     }
 }
@@ -516,8 +556,88 @@ pub async fn run_game_download_job_with_shared(
     let is_archive_7z = matches!(plan, DownloadPlan::Archive7z(_));
     match plan {
         DownloadPlan::Sophon(rel) => {
+            let assets_to_download = if mode.uses_two_phase_delta() {
+                // Phase 1: Verify existing local files so Phase 2 only shows delta download bytes.
+                let scan_total: u64 = rel
+                    .assets
+                    .iter()
+                    .filter(|a| !a.is_dir)
+                    .fold(0u64, |acc, a| acc.saturating_add(a.asset_size));
+                if scan_total > 0 {
+                    tracker.reset_phase_with_label(scan_total, Some("Verifying local files"));
+                } else {
+                    tracker.set_phase(Some("Verifying local files"));
+                    tracker.maybe_emit(true);
+                }
+
+                let mut scan_handles = Vec::with_capacity(rel.assets.len());
+                for asset in rel.assets {
+                    if ctrl.is_cancelled() || ctrl.is_paused() {
+                        break;
+                    }
+                    let permit = worker_pool.acquire().await;
+                    let dir_c = install_dir.to_path_buf();
+                    let ctrl_c = Arc::clone(&ctrl);
+                    let tr_c = Arc::clone(&tracker);
+                    scan_handles.push(tokio::spawn(async move {
+                        let _permit = permit;
+                        let rel_path = validate_safe_relative_path(&asset.relative_path)?;
+                        let target_path = dir_c.join(&rel_path);
+                        if asset.is_dir {
+                            tokio::fs::create_dir_all(&target_path)
+                                .await
+                                .map_err(|e| BackendError::Io(e.to_string()))?;
+                            return Ok::<_, BackendError>((None, None));
+                        }
+                        let matched = scan_file_matches_size_and_md5(
+                            &target_path,
+                            asset.asset_size,
+                            &asset.asset_md5,
+                            ctrl_c,
+                            tr_c,
+                        )
+                        .await;
+                        match matched {
+                            None => Ok((None, None)),
+                            Some(true) => Ok((Some(rel_path.to_string_lossy().into_owned()), None)),
+                            Some(false) => Ok((None, Some(asset))),
+                        }
+                    }));
+                }
+
+                let mut delta_assets = Vec::new();
+                for h in scan_handles {
+                    let (matched_rel, needs_dl) = h
+                        .await
+                        .map_err(|e| BackendError::Runtime(format!("Verify task panicked: {e}")))??;
+                    if let Some(rel_path) = matched_rel {
+                        managed_files.push(rel_path);
+                    }
+                    if let Some(asset) = needs_dl {
+                        delta_assets.push(asset);
+                    }
+                }
+
+                if ctrl.is_cancelled() || ctrl.is_paused() {
+                    Vec::new()
+                } else if delta_assets.is_empty() {
+                    tracker.maybe_emit(true);
+                    Vec::new()
+                } else {
+                    tracker.maybe_emit(true);
+                    let delta_bytes: u64 = delta_assets
+                        .iter()
+                        .fold(0u64, |acc, a| acc.saturating_add(a.asset_size));
+                    tracker.reset_phase_with_label(delta_bytes, Some(mode.phase2_download_label()));
+                    delta_assets
+                }
+            } else {
+                rel.assets
+            };
+
+            let skip_existing = mode.uses_two_phase_delta();
             let mut handles = Vec::new();
-            for asset in rel.assets {
+            for asset in assets_to_download {
                 if ctrl.is_cancelled() || ctrl.is_paused() {
                     break;
                 }
@@ -539,6 +659,7 @@ pub async fn run_game_download_job_with_shared(
                         rl_c.as_deref(),
                         &st_c,
                         &tr_c,
+                        skip_existing,
                     )
                     .await;
                     tr_c.maybe_emit(false);
@@ -557,8 +678,83 @@ pub async fn run_game_download_job_with_shared(
         }
         DownloadPlan::DirectFiles(rel) => {
             let rel = Arc::new(rel);
+            let indices_to_download: Vec<usize> = if mode.uses_two_phase_delta() {
+                // Phase 1: Verify existing local files so Phase 2 only shows delta download bytes.
+                let scan_total: u64 = rel
+                    .files
+                    .iter()
+                    .fold(0u64, |acc, f| acc.saturating_add(f.size));
+                if scan_total > 0 {
+                    tracker.reset_phase_with_label(scan_total, Some("Verifying local files"));
+                } else {
+                    tracker.set_phase(Some("Verifying local files"));
+                    tracker.maybe_emit(true);
+                }
+
+                let mut scan_handles = Vec::with_capacity(rel.files.len());
+                for idx in 0..rel.files.len() {
+                    if ctrl.is_cancelled() || ctrl.is_paused() {
+                        break;
+                    }
+                    let permit = worker_pool.acquire().await;
+                    let dir_c = install_dir.to_path_buf();
+                    let rel_c = Arc::clone(&rel);
+                    let ctrl_c = Arc::clone(&ctrl);
+                    let tr_c = Arc::clone(&tracker);
+                    scan_handles.push(tokio::spawn(async move {
+                        let _permit = permit;
+                        let entry = &rel_c.files[idx];
+                        let rel_path = validate_safe_relative_path(&entry.dest)?;
+                        let target_path = dir_c.join(&rel_path);
+                        let matched = scan_file_matches_size_and_md5(
+                            &target_path,
+                            entry.size,
+                            &entry.md5,
+                            ctrl_c,
+                            tr_c,
+                        )
+                        .await;
+                        match matched {
+                            None => Ok::<_, BackendError>((None, None)),
+                            Some(true) => Ok((Some(rel_path.to_string_lossy().into_owned()), None)),
+                            Some(false) => Ok((None, Some(idx))),
+                        }
+                    }));
+                }
+
+                let mut delta_indices = Vec::new();
+                for h in scan_handles {
+                    let (matched_rel, needs_dl) = h
+                        .await
+                        .map_err(|e| BackendError::Runtime(format!("Verify task panicked: {e}")))??;
+                    if let Some(rel_path) = matched_rel {
+                        managed_files.push(rel_path);
+                    }
+                    if let Some(idx) = needs_dl {
+                        delta_indices.push(idx);
+                    }
+                }
+
+                if ctrl.is_cancelled() || ctrl.is_paused() {
+                    Vec::new()
+                } else if delta_indices.is_empty() {
+                    tracker.maybe_emit(true);
+                    Vec::new()
+                } else {
+                    tracker.maybe_emit(true);
+                    let delta_bytes: u64 = delta_indices
+                        .iter()
+                        .fold(0u64, |acc, &i| acc.saturating_add(rel.files[i].size));
+                    tracker.reset_phase_with_label(delta_bytes, Some(mode.phase2_download_label()));
+                    delta_indices
+                }
+            } else {
+                (0..rel.files.len()).collect()
+            };
+
+            let skip_existing = mode.uses_two_phase_delta();
             let mut handles = Vec::new();
-            for idx in 0..rel.files.len() {
+            for idx in indices_to_download {
                 if ctrl.is_cancelled() || ctrl.is_paused() {
                     break;
                 }
@@ -582,6 +778,7 @@ pub async fn run_game_download_job_with_shared(
                         rl_c.as_deref(),
                         &st_c,
                         &tr_c,
+                        skip_existing,
                     )
                     .await;
                     tr_c.maybe_emit(false);

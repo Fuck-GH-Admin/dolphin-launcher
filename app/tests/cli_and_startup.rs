@@ -138,6 +138,7 @@ fn hydrate_store_states_clears_stale_queue_telemetry_progress_and_library_detail
         speed_bps: 250_000,
         net_bps: 250_000,
         disk_bps: 250_000,
+        phase: None,
     });
     queue.push_telemetry(TelemetrySample {
         net_bps: 250_000,

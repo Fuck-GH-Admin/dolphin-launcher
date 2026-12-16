@@ -306,8 +306,7 @@ fn extract_7z_blocking(
         unpacked_size_hint
     };
     if extract_total > 0 {
-        tracker.reset_phase(extract_total);
-        tracker.maybe_emit(true);
+        tracker.reset_phase_with_label(extract_total, Some("Extracting archive"));
     }
 
     let mut managed_files: Vec<String> = Vec::new();

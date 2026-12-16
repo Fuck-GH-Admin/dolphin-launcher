@@ -44,8 +44,11 @@ impl Render for DownloadGameModal {
             .flex()
             .items_center()
             .justify_between()
+            .gap(t.scale.space_md())
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .gap(t.scale.space_xxs())
@@ -63,13 +66,15 @@ impl Render for DownloadGameModal {
                             .child("Point to your existing game folder to skip downloading game archives."),
                     ),
             )
-            .child(focusable_toggle(
-                "download_existing_install_toggle",
-                &self.existing_install_toggle_focus,
-                self.existing_install_toggle.clone(),
-                window,
-                cx,
-            ));
+            .child(
+                div().flex_shrink_0().child(focusable_toggle(
+                    "download_existing_install_toggle",
+                    &self.existing_install_toggle_focus,
+                    self.existing_install_toggle.clone(),
+                    window,
+                    cx,
+                )),
+            );
 
         body = body.child(existing_card);
 
@@ -174,8 +179,11 @@ impl Render for DownloadGameModal {
                     .flex()
                     .items_center()
                     .justify_between()
+                    .gap(t.scale.space_md())
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_col()
                             .gap(t.scale.space_xxs())
@@ -193,13 +201,15 @@ impl Render for DownloadGameModal {
                                     .child("Verify files and sync the latest version (including selected optional packs) right after import."),
                             ),
                     )
-                    .child(focusable_toggle(
-                        "download_verify_on_import_toggle",
-                        &self.verify_on_import_toggle_focus,
-                        self.verify_on_import_toggle.clone(),
-                        window,
-                        cx,
-                    )),
+                    .child(
+                        div().flex_shrink_0().child(focusable_toggle(
+                            "download_verify_on_import_toggle",
+                            &self.verify_on_import_toggle_focus,
+                            self.verify_on_import_toggle.clone(),
+                            window,
+                            cx,
+                        )),
+                    ),
             );
 
             let show_override = self.import_state.show_executable_override();

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use dolphin_domain::BackendError;
+use dolphin_queue_engine::JobControl;
 use dolphin_storage::atomic_write_bytes;
 use md5::{Digest, Md5};
 
@@ -180,4 +181,87 @@ pub(super) async fn file_matches_size_and_md5_with_progress(
         t.maybe_emit(true);
     }
     matched
+}
+
+fn compute_file_md5_cancellable(
+    path: PathBuf,
+    ctrl: Arc<JobControl>,
+    tracker: Arc<ProgressTracker>,
+) -> Option<std::io::Result<String>> {
+    const REPORT_BATCH_BYTES: u64 = 1024 * 1024;
+    let mut f = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) => return Some(Err(e)),
+    };
+    let mut hasher = Md5::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut batch = 0u64;
+    loop {
+        if ctrl.is_cancelled() || ctrl.is_paused() {
+            return None;
+        }
+        let n = match f.read(&mut buf) {
+            Ok(n) => n,
+            Err(e) => return Some(Err(e)),
+        };
+        if n == 0 {
+            if batch > 0 {
+                tracker.add_verify_disk(batch, true);
+                tracker.maybe_emit(false);
+            }
+            break;
+        }
+        hasher.update(&buf[..n]);
+        batch += n as u64;
+        if batch >= REPORT_BATCH_BYTES {
+            tracker.add_verify_disk(batch, true);
+            tracker.maybe_emit(false);
+            batch = 0;
+        }
+    }
+    Some(Ok(hex::encode(hasher.finalize())))
+}
+
+/// Checks whether `path` matches `expected_size` and `expected_md5` during a Phase 1 local
+/// verification scan. Missing or wrong-size files advance verification progress without inflating
+/// `disk_bps`, MD5 mismatches do NOT roll back Phase 1 progress, and pause/cancel aborts promptly.
+pub(super) async fn scan_file_matches_size_and_md5(
+    path: &Path,
+    expected_size: u64,
+    expected_md5: &str,
+    ctrl: Arc<JobControl>,
+    tracker: Arc<ProgressTracker>,
+) -> Option<bool> {
+    if ctrl.is_cancelled() || ctrl.is_paused() {
+        return None;
+    }
+    let Ok(meta) = tokio::fs::metadata(path).await else {
+        tracker.add_resumed_offset(expected_size);
+        tracker.maybe_emit(false);
+        return Some(false);
+    };
+    if !meta.is_file() || meta.len() != expected_size || expected_md5.trim().is_empty() {
+        tracker.add_resumed_offset(expected_size);
+        tracker.maybe_emit(false);
+        return Some(false);
+    }
+    let path_owned = path.to_path_buf();
+    let expected = expected_md5.to_ascii_lowercase();
+    let tracker_c = Arc::clone(&tracker);
+    let ctrl_c = Arc::clone(&ctrl);
+    let Ok(res) = tokio::task::spawn_blocking(move || {
+        compute_file_md5_cancellable(path_owned, ctrl_c, tracker_c)
+    })
+    .await
+    else {
+        return Some(false);
+    };
+    match res {
+        None => None,
+        Some(Ok(actual)) => {
+            tracker.maybe_emit(false);
+            Some(actual == expected)
+        }
+        Some(Err(_)) => Some(false),
+    }
 }

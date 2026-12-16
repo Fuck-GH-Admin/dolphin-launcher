@@ -231,6 +231,7 @@ pub struct ActiveActionState {
     pub button_type: ButtonType,
     pub active_job_id: Option<JobId>,
     pub active_job_title: Option<String>,
+    pub active_job_phase: Option<String>,
     pub progress: Option<f32>,
     pub bytes_downloaded: u64,
     pub total_bytes: u64,
@@ -309,38 +310,50 @@ pub fn resolve_active_action_state(
         .iter()
         .any(|id| id == matched_install_id || id == install_id);
 
-    let (active_job_id, active_job_title, progress, bytes_downloaded, total_bytes, speed_bps) =
-        if let Some(job) = running_job {
-            let (prog, dl, total, speed) = queue.live_stats_for(job);
-            (
-                Some(job.id.clone()),
-                Some(job.title.clone()),
-                Some(prog),
-                dl,
-                total,
-                Some(speed),
-            )
-        } else if let Some(job) = queued_job {
-            (
-                Some(job.id.clone()),
-                Some(job.title.clone()),
-                Some(job.progress),
-                job.bytes_downloaded,
-                job.total_bytes,
-                None,
-            )
-        } else if let Some(job) = paused_job {
-            (
-                Some(job.id.clone()),
-                Some(job.title.clone()),
-                Some(job.progress),
-                job.bytes_downloaded,
-                job.total_bytes,
-                None,
-            )
-        } else {
-            (None, None, None, 0, 0, None)
-        };
+    let (
+        active_job_id,
+        active_job_title,
+        active_job_phase,
+        progress,
+        bytes_downloaded,
+        total_bytes,
+        speed_bps,
+    ) = if let Some(job) = running_job {
+        let (prog, dl, total, speed) = queue.live_stats_for(job);
+        let phase = queue.live_phase_for(&job.id).map(str::to_string);
+        (
+            Some(job.id.clone()),
+            Some(job.title.clone()),
+            phase,
+            Some(prog),
+            dl,
+            total,
+            Some(speed),
+        )
+    } else if let Some(job) = queued_job {
+        (
+            Some(job.id.clone()),
+            Some(job.title.clone()),
+            None,
+            Some(job.progress),
+            job.bytes_downloaded,
+            job.total_bytes,
+            None,
+        )
+    } else if let Some(job) = paused_job {
+        let phase = queue.live_phase_for(&job.id).map(str::to_string);
+        (
+            Some(job.id.clone()),
+            Some(job.title.clone()),
+            phase,
+            Some(job.progress),
+            job.bytes_downloaded,
+            job.total_bytes,
+            None,
+        )
+    } else {
+        (None, None, None, None, 0, 0, None)
+    };
 
     let installed_ver = details
         .map(|d| d.version.as_str())
@@ -365,6 +378,7 @@ pub fn resolve_active_action_state(
         button_type,
         active_job_id,
         active_job_title,
+        active_job_phase,
         progress,
         bytes_downloaded,
         total_bytes,
@@ -573,6 +587,7 @@ mod tests {
             speed_bps: 85_000_000,
             net_bps: 85_000_000,
             disk_bps: 85_000_000,
+            phase: Some("Downloading update".into()),
         });
 
         let details = InstallDetails {
