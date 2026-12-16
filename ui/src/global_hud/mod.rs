@@ -618,11 +618,11 @@ impl Render for GlobalHud {
 
 /// Renders the full-window blurred Dolphin HUD preview lightbox above all drawers and modals.
 pub fn render_hud_preview_lightbox(
-    global_hud: Entity<GlobalHud>,
+    on_close: impl Fn(&mut Window, &mut App) + Clone + 'static,
     t: &DesignTokens,
 ) -> gpui::AnyElement {
-    let hud_close = global_hud.clone();
-    let hud_close_btn = global_hud;
+    let on_close_backdrop = on_close.clone();
+    let on_close_btn = on_close;
     div()
         .id("global-hud-preview-lightbox-backdrop")
         .absolute()
@@ -636,9 +636,9 @@ pub fn render_hud_preview_lightbox(
         .p(t.scale.space_xl())
         .cursor_pointer()
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(move |_, _, cx| {
+        .on_click(move |_, window, cx| {
             cx.stop_propagation();
-            hud_close.update(cx, |this, cx| this.close_hud_preview_lightbox(cx));
+            on_close_backdrop(window, cx);
         })
         .child(
             div()
@@ -691,11 +691,9 @@ pub fn render_hud_preview_lightbox(
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .on_click(move |_, _, cx| {
+                                .on_click(move |_, window, cx| {
                                     cx.stop_propagation();
-                                    hud_close_btn.update(cx, |this, cx| {
-                                        this.close_hud_preview_lightbox(cx);
-                                    });
+                                    on_close_btn(window, cx);
                                 })
                                 .child(
                                     gpui::svg()

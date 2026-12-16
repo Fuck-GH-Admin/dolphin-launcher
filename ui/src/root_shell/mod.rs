@@ -1354,8 +1354,17 @@ impl Render for RootShell {
             }
 
             if self.global_hud.read(cx).is_hud_preview_lightbox_open(cx) {
+                let shell = cx.entity();
                 root = root.child(crate::global_hud::render_hud_preview_lightbox(
-                    self.global_hud.clone(),
+                    move |window, cx| {
+                        shell.update(cx, |this, cx| {
+                            this.global_hud
+                                .update(cx, |hud, cx| hud.close_hud_preview_lightbox(cx));
+                            let overlay = this.last_active_overlay.clone();
+                            this.focus_active_overlay(&overlay, window, cx);
+                            cx.notify();
+                        });
+                    },
                     &t,
                 ));
             }
@@ -1440,8 +1449,17 @@ impl Render for RootShell {
         }
 
         if self.global_hud.read(cx).is_hud_preview_lightbox_open(cx) {
+            let shell = cx.entity();
             root = root.child(crate::global_hud::render_hud_preview_lightbox(
-                self.global_hud.clone(),
+                move |window, cx| {
+                    shell.update(cx, |this, cx| {
+                        this.global_hud
+                            .update(cx, |hud, cx| hud.close_hud_preview_lightbox(cx));
+                        let overlay = this.last_active_overlay.clone();
+                        this.focus_active_overlay(&overlay, window, cx);
+                        cx.notify();
+                    });
+                },
                 &t,
             ));
         }
