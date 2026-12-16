@@ -447,12 +447,30 @@ impl RootShell {
                 this.global_hud
                     .update(cx, |hud, cx| hud.open_settings_at_steamgriddb(cx));
             }
+            let open_hud_settings =
+                nav_entity.update(cx, |nav, _| nav.take_open_dolphin_hud_settings());
+            if open_hud_settings {
+                this.global_hud
+                    .update(cx, |hud, cx| hud.open_settings_at_dolphin_hud(cx));
+            }
+            let open_hud_lightbox =
+                nav_entity.update(cx, |nav, _| nav.take_open_hud_preview_lightbox());
+            if open_hud_lightbox {
+                this.global_hud
+                    .update(cx, |hud, cx| hud.open_hud_preview_lightbox(cx));
+            }
             cx.notify();
         })
         .detach();
 
         // 3. Observe queue for reactive download progress ring, counters, and telemetry
         cx.observe(&queue, |_this, _, cx| {
+            cx.notify();
+        })
+        .detach();
+
+        // 4. Observe GlobalHud so closing drawers/lightboxes restores keyboard focus cleanly
+        cx.observe(&global_hud, |_this, _, cx| {
             cx.notify();
         })
         .detach();
@@ -1152,6 +1170,14 @@ impl Render for RootShell {
                     cx.notify();
                 }
                 if event.keystroke.key == "escape" {
+                    if this.global_hud.read(cx).is_hud_preview_lightbox_open(cx) {
+                        this.global_hud
+                            .update(cx, |hud, cx| hud.close_hud_preview_lightbox(cx));
+                        let overlay = this.last_active_overlay.clone();
+                        this.focus_active_overlay(&overlay, window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
                     let (has_dialog, active_popup) = {
                         let nav = this.navigation.read(cx);
                         (!nav.dialog_queue.is_empty(), nav.popup.clone())
@@ -1327,6 +1353,23 @@ impl Render for RootShell {
                 root = root.child(self.dialog_overlay.clone());
             }
 
+            if self.global_hud.read(cx).is_hud_preview_lightbox_open(cx) {
+                let shell = cx.entity();
+                root = root.child(crate::global_hud::render_hud_preview_lightbox(
+                    t.scale.gamepad_guide_bar_height(),
+                    move |window, cx| {
+                        shell.update(cx, |this, cx| {
+                            this.global_hud
+                                .update(cx, |hud, cx| hud.close_hud_preview_lightbox(cx));
+                            let overlay = this.last_active_overlay.clone();
+                            this.focus_active_overlay(&overlay, window, cx);
+                            cx.notify();
+                        });
+                    },
+                    &t,
+                ));
+            }
+
             if let Some(overlay) = self.video_overlay.render(&t) {
                 root = root.child(overlay);
             }
@@ -1401,7 +1444,24 @@ impl Render for RootShell {
             root = root.child(self.dialog_overlay.clone());
         }
 
-        // Layer 5: Unified Navigation Guide Bar & Video Overlay
+        // Layer 5: Preview Lightbox (above modals, above guide bar inset), Guide Bar & Video Overlay
+        if self.global_hud.read(cx).is_hud_preview_lightbox_open(cx) {
+            let shell = cx.entity();
+            root = root.child(crate::global_hud::render_hud_preview_lightbox(
+                guide_bottom,
+                move |window, cx| {
+                    shell.update(cx, |this, cx| {
+                        this.global_hud
+                            .update(cx, |hud, cx| hud.close_hud_preview_lightbox(cx));
+                        let overlay = this.last_active_overlay.clone();
+                        this.focus_active_overlay(&overlay, window, cx);
+                        cx.notify();
+                    });
+                },
+                &t,
+            ));
+        }
+
         if let Some(guide_bar) = self.render_classic_guide_bar(cx) {
             root = root.child(guide_bar);
         }

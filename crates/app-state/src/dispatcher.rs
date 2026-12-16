@@ -120,6 +120,10 @@ pub fn dispatch_backend_event_sync(
             session.set_native_proton(status);
             DispatchTarget::Session
         }
+        BackendEvent::DolphinHudUpdated(status) => {
+            session.set_dolphin_hud(status);
+            DispatchTarget::Session
+        }
         BackendEvent::AppUpdateUpdated(status) => {
             session.set_app_update(status);
             DispatchTarget::Session
@@ -466,6 +470,24 @@ mod tests {
             DispatchTarget::Session
         );
         assert_eq!(session.native_proton, proton_status);
+
+        let hud_status = dolphin_domain::DolphinHudStatus {
+            installed: true,
+            version: Some("v0.1.0".into()),
+            path: Some("/data/dolphin-hud/current".into()),
+            health: dolphin_domain::DolphinHudHealth::Healthy,
+            ..Default::default()
+        };
+        assert_eq!(
+            dispatch_backend_event_sync(
+                BackendEvent::DolphinHudUpdated(hud_status.clone()),
+                &mut library,
+                &mut queue,
+                &mut session,
+            ),
+            DispatchTarget::Session
+        );
+        assert_eq!(session.dolphin_hud, hud_status);
 
         let updated_global = dolphin_domain::GlobalSettings {
             locale: "id_ID".into(),

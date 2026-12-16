@@ -373,6 +373,26 @@ impl LinuxBackend {
             if active_xxmi_pkg.is_some() {
                 apply_xxmi_proton_game_rule_env(&inst.game_id, &mut env_map);
             }
+            if inst.settings.dolphin_hud {
+                let hud_status = crate::ops::hud_ops::probe_dolphin_hud_for_settings(
+                    &inner.config.dirs,
+                    crate::ops::proton_ops::current_exe_dir().as_deref(),
+                );
+                if hud_status.health == dolphin_domain::DolphinHudHealth::Healthy
+                    && let Some(hud_path_str) = hud_status.path.as_deref()
+                {
+                    let hud_dir = PathBuf::from(hud_path_str);
+                    let lib_so = hud_dir.join(crate::ops::hud_ops::HUD_LIB_FILENAME);
+                    apply_dolphin_hud_env_vars(
+                        &mut env_map,
+                        &hud_dir,
+                        &lib_so,
+                        std::env::var("LD_PRELOAD").ok().as_deref(),
+                        std::env::var("VK_ADD_IMPLICIT_LAYER_PATH").ok().as_deref(),
+                    );
+                    crate::ops::hud_ops::sync_user_vulkan_implicit_layer_manifest(&lib_so);
+                }
+            }
             let env_pairs: Vec<(String, String)> = env_map.into_iter().collect();
 
             let raw_user_args = parse_launch_args(&inst.settings.launch_args)?;
@@ -1379,6 +1399,58 @@ pub(crate) fn prepare_silver_palace_bridge(
     }))
 }
 
+/// Applies managed Dolphin HUD launch environment variables (`DOLPHIN_HUD=1`,
+/// deduplicated `LD_PRELOAD` with managed `libdolphin_hud.so` prepended, and
+/// colon-appended `VK_ADD_IMPLICIT_LAYER_PATH`).
+pub(crate) fn apply_dolphin_hud_env_vars(
+    env_map: &mut BTreeMap<String, String>,
+    hud_dir: &Path,
+    lib_so_path: &Path,
+    inherited_ld_preload: Option<&str>,
+    inherited_vk_layer_path: Option<&str>,
+) {
+    env_map.insert("DOLPHIN_HUD".to_string(), "1".to_string());
+
+    let hud_dir_str = hud_dir.to_string_lossy().into_owned();
+    let existing_vk = env_map
+        .get("VK_ADD_IMPLICIT_LAYER_PATH")
+        .map(String::as_str)
+        .or(inherited_vk_layer_path)
+        .unwrap_or_default();
+    let mut vk_parts: Vec<String> = existing_vk
+        .split(':')
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != hud_dir_str)
+        .map(str::to_string)
+        .collect();
+    vk_parts.push(hud_dir_str);
+    env_map.insert("VK_ADD_IMPLICIT_LAYER_PATH".to_string(), vk_parts.join(":"));
+
+    let lib_so_str = lib_so_path.to_string_lossy().into_owned();
+    let existing_preload = env_map
+        .get("LD_PRELOAD")
+        .map(String::as_str)
+        .or(inherited_ld_preload)
+        .unwrap_or_default();
+    let mut preload_parts: Vec<String> = Vec::new();
+    preload_parts.push(lib_so_str);
+    for entry in existing_preload.split([':', ' ', '\t']) {
+        let trimmed = entry.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let is_dolphin_hud_so = Path::new(trimmed)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n == crate::ops::hud_ops::HUD_LIB_FILENAME);
+        if is_dolphin_hud_so || preload_parts.iter().any(|p| p == trimmed) {
+            continue;
+        }
+        preload_parts.push(trimmed.to_string());
+    }
+    env_map.insert("LD_PRELOAD".to_string(), preload_parts.join(":"));
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -1937,5 +2009,68 @@ mod tests {
         assert!(ef_args.iter().any(|a| a == "--use-inject"));
         assert!(ef_args.iter().any(|a| a.ends_with(r"\efmi\3dmigoto.dll")));
         assert!(efmi_dir.join("3dmigoto.dll").is_file());
+    }
+
+    #[test]
+    fn apply_dolphin_hud_env_vars_sets_clean_env_and_deduplicates_stale_preload() {
+        let mut env_map = std::collections::BTreeMap::new();
+        env_map.insert(
+            "LD_PRELOAD".to_string(),
+            "/home/user/.local/lib/dolphin-hud/libdolphin_hud.so:/usr/lib/libgamemodeauto.so.0"
+                .to_string(),
+        );
+        env_map.insert(
+            "VK_ADD_IMPLICIT_LAYER_PATH".to_string(),
+            "/opt/layers".to_string(),
+        );
+
+        let hud_dir = Path::new("/data/dolphin-hud/current");
+        let lib_so = hud_dir.join("libdolphin_hud.so");
+        super::apply_dolphin_hud_env_vars(&mut env_map, hud_dir, &lib_so, None, None);
+
+        assert_eq!(env_map.get("DOLPHIN_HUD").map(String::as_str), Some("1"));
+        assert_eq!(
+            env_map.get("LD_PRELOAD").map(String::as_str),
+            Some("/data/dolphin-hud/current/libdolphin_hud.so:/usr/lib/libgamemodeauto.so.0")
+        );
+        assert_eq!(
+            env_map.get("VK_ADD_IMPLICIT_LAYER_PATH").map(String::as_str),
+            Some("/opt/layers:/data/dolphin-hud/current")
+        );
+
+        // Calling a second time must remain idempotent with zero duplicates
+        super::apply_dolphin_hud_env_vars(&mut env_map, hud_dir, &lib_so, None, None);
+        assert_eq!(
+            env_map.get("LD_PRELOAD").map(String::as_str),
+            Some("/data/dolphin-hud/current/libdolphin_hud.so:/usr/lib/libgamemodeauto.so.0")
+        );
+        assert_eq!(
+            env_map.get("VK_ADD_IMPLICIT_LAYER_PATH").map(String::as_str),
+            Some("/opt/layers:/data/dolphin-hud/current")
+        );
+    }
+
+    #[test]
+    fn apply_dolphin_hud_env_vars_preserves_inherited_process_preload() {
+        let mut env_map = std::collections::BTreeMap::new();
+        let hud_dir = Path::new("/data/dolphin-hud/current");
+        let lib_so = hud_dir.join("libdolphin_hud.so");
+        super::apply_dolphin_hud_env_vars(
+            &mut env_map,
+            hud_dir,
+            &lib_so,
+            Some("/usr/lib/libfoo.so:/old/libdolphin_hud.so"),
+            Some("/etc/vulkan/implicit_layer.d"),
+        );
+
+        assert_eq!(env_map.get("DOLPHIN_HUD").map(String::as_str), Some("1"));
+        assert_eq!(
+            env_map.get("LD_PRELOAD").map(String::as_str),
+            Some("/data/dolphin-hud/current/libdolphin_hud.so:/usr/lib/libfoo.so")
+        );
+        assert_eq!(
+            env_map.get("VK_ADD_IMPLICIT_LAYER_PATH").map(String::as_str),
+            Some("/etc/vulkan/implicit_layer.d:/data/dolphin-hud/current")
+        );
     }
 }

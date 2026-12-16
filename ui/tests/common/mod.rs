@@ -121,6 +121,7 @@ impl LauncherBackend for StubBackend {
                 path: Some("/usr/share/dolphin-proton".into()),
                 ..Default::default()
             },
+            dolphin_hud: dolphin_domain::DolphinHudStatus::default(),
             app_update: dolphin_domain::AppUpdateStatus::default(),
             catalog: builtin_catalog_entries(),
             install_settings: self

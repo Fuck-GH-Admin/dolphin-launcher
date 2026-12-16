@@ -9,8 +9,8 @@ use std::pin::Pin;
 
 use dolphin_domain::{
     AppUpdateStatus, ArtworkCandidate, ArtworkImageOption, ArtworkProviderKind, ArtworkSearchKind,
-    BackendError, BackendEvent, BootstrapSnapshot, CreateInstallRequest, ExternalTarget,
-    GameAction, GamePreflightInfo, GlobalSettingsPatch, InstallDetails, InstallId,
+    BackendError, BackendEvent, BootstrapSnapshot, CreateInstallRequest, DolphinHudStatus,
+    ExternalTarget, GameAction, GamePreflightInfo, GlobalSettingsPatch, InstallDetails, InstallId,
     InstallSettingPatch, NativeProtonStatus, OptionalPackAction, QueueCommand, ShaderCacheInfo,
     UninstallOptions, VerifyScope, XxmiOverview, XxmiPackageId,
 };
@@ -96,6 +96,19 @@ pub trait LauncherBackend: Send + Sync {
     fn check_proton_update(&self) -> BackendFuture<Result<NativeProtonStatus, BackendError>>;
     fn install_or_update_proton(&self) -> BackendFuture<Result<NativeProtonStatus, BackendError>>;
     fn repair_proton(&self) -> BackendFuture<Result<NativeProtonStatus, BackendError>>;
+
+    // Dolphin HUD Management
+    fn check_dolphin_hud_update(&self) -> BackendFuture<Result<DolphinHudStatus, BackendError>> {
+        Box::pin(std::future::ready(Ok(DolphinHudStatus::default())))
+    }
+    fn install_or_update_dolphin_hud(
+        &self,
+    ) -> BackendFuture<Result<DolphinHudStatus, BackendError>> {
+        Box::pin(std::future::ready(Ok(DolphinHudStatus::default())))
+    }
+    fn repair_dolphin_hud(&self) -> BackendFuture<Result<DolphinHudStatus, BackendError>> {
+        Box::pin(std::future::ready(Ok(DolphinHudStatus::default())))
+    }
 
     // Launcher Self-Updater
     fn check_app_update(&self) -> BackendFuture<Result<AppUpdateStatus, BackendError>> {

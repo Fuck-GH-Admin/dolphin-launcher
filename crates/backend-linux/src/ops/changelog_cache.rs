@@ -15,6 +15,10 @@ pub const PROTON_RELEASES_API: &str =
     "https://api.github.com/repos/budicuy/dolphin-proton/releases?per_page=10";
 pub const PROTON_RELEASES_WEB: &str =
     "https://github.com/budicuy/dolphin-proton/releases";
+pub const HUD_RELEASES_API: &str =
+    "https://api.github.com/repos/budicuy/dolphin-hud/releases?per_page=10";
+pub const HUD_RELEASES_WEB: &str =
+    "https://github.com/budicuy/dolphin-hud/releases";
 
 /// Disk cache TTL for GitHub Releases changelog history (15 minutes).
 pub const CHANGELOG_TTL_SECS: u64 = 15 * 60;
@@ -96,11 +100,19 @@ pub fn proton_changelog_cache_path(cache_dir: &Path) -> PathBuf {
     cache_dir.join("release-changelog-proton.json")
 }
 
+pub fn hud_changelog_cache_path(cache_dir: &Path) -> PathBuf {
+    cache_dir.join("release-changelog-dolphin-hud.json")
+}
+
 /// Returns `true` for real version tags (`v0.10.0`, `v0.2.0`, `dolphin-proton-0.2.0`),
 /// filtering out internal/non-version releases such as `build-cache` or `nightly`.
 pub fn is_release_version_tag(tag: &str) -> bool {
     let trimmed = tag.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+    {
         return false;
     }
     if let Some(rest) = trimmed.strip_prefix('v').or_else(|| trimmed.strip_prefix('V')) {

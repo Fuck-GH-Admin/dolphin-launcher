@@ -61,6 +61,8 @@ pub struct LinuxBackendInner {
     pub(crate) handle: tokio::runtime::Handle,
     pub(crate) proton_op_in_progress: std::sync::atomic::AtomicBool,
     pub(crate) proton_status: std::sync::Mutex<dolphin_domain::NativeProtonStatus>,
+    pub(crate) hud_op_in_progress: std::sync::atomic::AtomicBool,
+    pub(crate) hud_status: std::sync::Mutex<dolphin_domain::DolphinHudStatus>,
     pub(crate) app_update_op_in_progress: std::sync::atomic::AtomicBool,
     pub(crate) app_update_status: std::sync::Mutex<dolphin_domain::AppUpdateStatus>,
     pub(crate) cached_app_manifest: std::sync::Mutex<Option<dolphin_self_updater::ReleaseManifest>>,

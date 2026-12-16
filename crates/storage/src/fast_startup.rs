@@ -53,6 +53,14 @@ pub struct StartupSyncState {
     #[serde(default)]
     pub last_notified_proton_version: Option<String>,
     #[serde(default)]
+    pub last_hud_check_unix: u64,
+    #[serde(default)]
+    pub cached_hud_latest_version: Option<String>,
+    #[serde(default)]
+    pub cached_hud_release_notes: Option<String>,
+    #[serde(default)]
+    pub last_notified_hud_version: Option<String>,
+    #[serde(default)]
     pub last_app_update_check_unix: u64,
     #[serde(default)]
     pub cached_app_update_channel: Option<String>,
@@ -221,6 +229,44 @@ impl StartupSyncCache {
         self.state.last_notified_proton_version = Some(latest_version.to_string());
     }
 
+    /// Returns `true` if Dolphin HUD update check is missing or older than [`UPDATE_CHECK_CACHE_TTL_SECS`].
+    pub fn should_sync_hud(&self, now_s: u64) -> bool {
+        if self.state.last_hud_check_unix == 0 {
+            return true;
+        }
+        now_s.saturating_sub(self.state.last_hud_check_unix) >= UPDATE_CHECK_CACHE_TTL_SECS
+    }
+
+    /// Records the timestamp and latest release metadata for Dolphin HUD.
+    pub fn mark_hud_synced(
+        &mut self,
+        now_s: u64,
+        latest_version: Option<String>,
+        release_notes: Option<String>,
+    ) {
+        self.state.last_hud_check_unix = now_s;
+        self.state.cached_hud_latest_version = latest_version;
+        self.state.cached_hud_release_notes = release_notes;
+    }
+
+    /// Returns the cached `(latest_version, release_notes)` for Dolphin HUD.
+    pub fn cached_hud_latest(&self) -> (Option<&str>, Option<&str>) {
+        (
+            self.state.cached_hud_latest_version.as_deref(),
+            self.state.cached_hud_release_notes.as_deref(),
+        )
+    }
+
+    /// Returns `true` if we have not yet toasted the user about `latest_version` for Dolphin HUD.
+    pub fn should_notify_hud_update(&self, latest_version: &str) -> bool {
+        self.state.last_notified_hud_version.as_deref() != Some(latest_version)
+    }
+
+    /// Marks `latest_version` as notified for Dolphin HUD.
+    pub fn mark_hud_notified(&mut self, latest_version: &str) {
+        self.state.last_notified_hud_version = Some(latest_version.to_string());
+    }
+
     /// Atomically persists the updated sync timestamps to disk.
     pub fn save(&self) -> Result<(), String> {
         let bytes = serde_json::to_vec_pretty(&self.state).map_err(|e| e.to_string())?;
@@ -374,5 +420,32 @@ mod tests {
         assert!(!cache.should_sync_proton(now));
         assert!(cache.should_sync_app_update("stable", "1.0.0", "abc1234", now));
         assert_eq!(cache.cached_app_update("stable", "1.0.0", "abc1234"), None);
+    }
+
+    #[test]
+    fn hud_sync_cache_backward_compatible_and_anti_spam() {
+        let tmp = tempdir().unwrap();
+        let legacy_json = r#"{"last_proton_check_unix":1700000000,"media_sync_epoch_s":{}}"#;
+        std::fs::write(tmp.path().join("startup-cache-state.json"), legacy_json).unwrap();
+
+        let now = 1_700_000_000u64;
+        let mut cache = StartupSyncCache::load(tmp.path());
+        assert!(cache.should_sync_hud(now));
+        assert_eq!(cache.cached_hud_latest(), (None, None));
+        assert!(cache.should_notify_hud_update("v0.2.0"));
+
+        cache.mark_hud_synced(now, Some("v0.2.0".into()), Some("HUD notes".into()));
+        cache.mark_hud_notified("v0.2.0");
+        cache.save().unwrap();
+
+        let reloaded = StartupSyncCache::load(tmp.path());
+        assert!(!reloaded.should_sync_hud(now + UPDATE_CHECK_CACHE_TTL_SECS - 1));
+        assert!(reloaded.should_sync_hud(now + UPDATE_CHECK_CACHE_TTL_SECS));
+        assert_eq!(
+            reloaded.cached_hud_latest(),
+            (Some("v0.2.0"), Some("HUD notes"))
+        );
+        assert!(!reloaded.should_notify_hud_update("v0.2.0"));
+        assert!(reloaded.should_notify_hud_update("v0.3.0"));
     }
 }

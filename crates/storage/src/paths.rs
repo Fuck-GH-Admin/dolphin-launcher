@@ -79,6 +79,10 @@ impl LinuxDirs {
         self.data_dir.join("runners")
     }
 
+    pub fn dolphin_hud_dir(&self) -> PathBuf {
+        self.data_dir.join("dolphin-hud")
+    }
+
     pub fn runtime_dir(&self) -> PathBuf {
         self.data_dir.join("runtime")
     }
@@ -221,6 +225,17 @@ mod tests {
             dirs.silver_palace_bridge_dir(),
             tmp.path().join("data/runtime/silver-palace-bridge")
         );
+    }
+
+    #[test]
+    fn dolphin_hud_dir_resolves_under_data_dir() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = LinuxDirs {
+            config_dir: tmp.path().join("config"),
+            data_dir: tmp.path().join("data"),
+            cache_dir: tmp.path().join("cache"),
+        };
+        assert_eq!(dirs.dolphin_hud_dir(), tmp.path().join("data/dolphin-hud"));
     }
 
     #[test]

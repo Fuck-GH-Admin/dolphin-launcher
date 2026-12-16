@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use dolphin_domain::{
-    AppUpdateStatus, BootstrapSnapshot, ConnectivityStatus, GlobalSettings, InstallId,
-    NativeProtonStatus, PrefixEntryInfo, RunningState, XxmiOverview,
+    AppUpdateStatus, BootstrapSnapshot, ConnectivityStatus, DolphinHudStatus, GlobalSettings,
+    InstallId, NativeProtonStatus, PrefixEntryInfo, RunningState, XxmiOverview,
 };
 pub use dolphin_notifications::{
     MAX_NOTIFICATION_HISTORY, NotificationState, SessionFileLogger, ToastNotification,
@@ -19,6 +19,7 @@ pub struct SessionState {
     pub running_installs: HashMap<InstallId, RunningState>,
     pub global_settings: GlobalSettings,
     pub native_proton: NativeProtonStatus,
+    pub dolphin_hud: DolphinHudStatus,
     pub app_update: AppUpdateStatus,
     pub prefixes: Vec<PrefixEntryInfo>,
     pub xxmi: XxmiOverview,
@@ -70,6 +71,7 @@ impl SessionState {
         self.running_installs = snapshot.running_installs.clone();
         self.global_settings = snapshot.global_settings.clone();
         self.native_proton = snapshot.native_proton.clone();
+        self.dolphin_hud = snapshot.dolphin_hud.clone();
         self.app_update = snapshot.app_update.clone();
         self.prefixes = snapshot.prefixes.clone();
         self.xxmi = snapshot.xxmi.clone();
@@ -77,6 +79,10 @@ impl SessionState {
 
     pub fn set_native_proton(&mut self, status: NativeProtonStatus) {
         self.native_proton = status;
+    }
+
+    pub fn set_dolphin_hud(&mut self, status: DolphinHudStatus) {
+        self.dolphin_hud = status;
     }
 
     pub fn set_app_update(&mut self, status: AppUpdateStatus) {

@@ -51,6 +51,8 @@ pub enum SettingsFocusTarget {
     WuwaQuality(usize),
     GraphicsApiDropdown,
     // Compatibility tab
+    DolphinHudPreview,
+    DolphinHud,
     Mangohud,
     Gamemode,
     Gamescope,
@@ -130,8 +132,12 @@ pub struct GameSettingsModal {
     pub(crate) ctrl: GameSettingsController,
     pub(crate) focus_handle: FocusHandle,
     pub(crate) tab_focus_handles: [FocusHandle; 6],
+    pub(crate) dolphin_hud_toggle_focus: FocusHandle,
+    #[allow(dead_code)]
     pub(crate) mangohud_toggle_focus: FocusHandle,
+    #[allow(dead_code)]
     pub(crate) gamemode_toggle_focus: FocusHandle,
+    #[allow(dead_code)]
     pub(crate) gamescope_toggle_focus: FocusHandle,
     pub(crate) shader_open_folder_focus: FocusHandle,
     pub(crate) shader_clear_cache_focus: FocusHandle,
@@ -149,7 +155,7 @@ pub struct GameSettingsModal {
     pub(crate) auto_save_dirty: bool,
     pub(crate) is_syncing_install: bool,
     pub(crate) last_synced_exe_path: String,
-    pub(crate) last_synced_toggles: (bool, bool, bool),
+    pub(crate) last_synced_toggles: (bool, bool, bool, bool),
     pub(crate) edit_state: TwoStageEditState,
     pub(crate) confirm_overlay_confirm_selected: bool,
     pub(crate) gamepad_focus: Option<SettingsFocusTarget>,
@@ -164,6 +170,7 @@ pub struct GameSettingsModal {
     pub(crate) env_vars_input: Entity<TextInput>,
     pub(crate) gamescope_args_input: Entity<TextInput>,
 
+    pub(crate) dolphin_hud_toggle: Entity<ToggleSwitch>,
     pub(crate) mangohud_toggle: Entity<ToggleSwitch>,
     pub(crate) gamemode_toggle: Entity<ToggleSwitch>,
     pub(crate) gamescope_toggle: Entity<ToggleSwitch>,
@@ -230,6 +237,7 @@ impl GameSettingsModal {
 
         let focus_handle = cx.focus_handle();
         let tab_focus_handles = std::array::from_fn(|_| cx.focus_handle());
+        let dolphin_hud_toggle_focus = cx.focus_handle();
         let mangohud_toggle_focus = cx.focus_handle();
         let gamemode_toggle_focus = cx.focus_handle();
         let gamescope_toggle_focus = cx.focus_handle();
@@ -325,6 +333,7 @@ impl GameSettingsModal {
             ti
         });
 
+        let dolphin_hud_toggle = cx.new(|_| ToggleSwitch::new(false));
         let mangohud_toggle = cx.new(|_| ToggleSwitch::new(false));
         let gamemode_toggle = cx.new(|_| ToggleSwitch::new(false));
         let gamescope_toggle = cx.new(|_| ToggleSwitch::new(false));
@@ -333,10 +342,16 @@ impl GameSettingsModal {
         let delete_prefix_toggle = cx.new(|_| ToggleSwitch::new(false));
         let ack_toggle = cx.new(|_| ToggleSwitch::new(false));
 
-        for toggle in [&mangohud_toggle, &gamemode_toggle, &gamescope_toggle] {
+        for toggle in [
+            &dolphin_hud_toggle,
+            &mangohud_toggle,
+            &gamemode_toggle,
+            &gamescope_toggle,
+        ] {
             cx.observe(toggle, |this, _, cx| {
                 if !this.is_syncing_install && !this.ctrl.install_id.is_empty() {
                     let current = (
+                        this.dolphin_hud_toggle.read(cx).checked,
                         this.mangohud_toggle.read(cx).checked,
                         this.gamemode_toggle.read(cx).checked,
                         this.gamescope_toggle.read(cx).checked,
@@ -433,6 +448,7 @@ impl GameSettingsModal {
             ctrl: GameSettingsController::default(),
             focus_handle,
             tab_focus_handles,
+            dolphin_hud_toggle_focus,
             mangohud_toggle_focus,
             gamemode_toggle_focus,
             gamescope_toggle_focus,
@@ -452,7 +468,7 @@ impl GameSettingsModal {
             auto_save_dirty: false,
             is_syncing_install: false,
             last_synced_exe_path: String::new(),
-            last_synced_toggles: (false, false, false),
+            last_synced_toggles: (false, false, false, false),
             edit_state: TwoStageEditState::default(),
             confirm_overlay_confirm_selected: false,
             gamepad_focus: None,
@@ -466,6 +482,7 @@ impl GameSettingsModal {
             env_vars_input,
             gamescope_args_input,
 
+            dolphin_hud_toggle,
             mangohud_toggle,
             gamemode_toggle,
             gamescope_toggle,
@@ -653,6 +670,7 @@ impl GameSettingsModal {
         self.auto_save_dirty = false;
         self.last_synced_exe_path = current_settings.executable_path.clone();
         self.last_synced_toggles = (
+            current_settings.enable_dolphin_hud,
             current_settings.enable_mangohud,
             current_settings.enable_gamemode,
             current_settings.enable_gamescope,
@@ -671,6 +689,10 @@ impl GameSettingsModal {
         });
 
         // 2. Toggles
+        self.dolphin_hud_toggle.update(cx, |t, cx| {
+            t.checked = current_settings.enable_dolphin_hud;
+            cx.notify();
+        });
         self.mangohud_toggle.update(cx, |t, cx| {
             t.checked = current_settings.enable_mangohud;
             cx.notify();
@@ -730,12 +752,7 @@ impl GameSettingsModal {
                 self.launch_args_input.read(cx).focus_handle(cx),
                 self.env_vars_input.read(cx).focus_handle(cx),
             ],
-            GameSettingTab::Compat => vec![
-                self.mangohud_toggle_focus.clone(),
-                self.gamemode_toggle_focus.clone(),
-                self.gamescope_toggle_focus.clone(),
-                self.gamescope_args_input.read(cx).focus_handle(cx),
-            ],
+            GameSettingTab::Compat => vec![self.dolphin_hud_toggle_focus.clone()],
             GameSettingTab::Shader => vec![
                 self.shader_cache_size_dropdown.read(cx).focus_handle(cx),
                 self.shader_open_folder_focus.clone(),
@@ -1631,10 +1648,8 @@ impl GameSettingsModal {
                 targets.push(SettingsFocusTarget::EnvVars);
             }
             GameSettingTab::Compat => {
-                targets.push(SettingsFocusTarget::Mangohud);
-                targets.push(SettingsFocusTarget::Gamemode);
-                targets.push(SettingsFocusTarget::Gamescope);
-                targets.push(SettingsFocusTarget::GamescopeArgs);
+                targets.push(SettingsFocusTarget::DolphinHudPreview);
+                targets.push(SettingsFocusTarget::DolphinHud);
             }
             GameSettingTab::Shader => {
                 targets.push(SettingsFocusTarget::ShaderSizeDropdown);
@@ -1702,9 +1717,11 @@ mod tests {
         assert!(edit_state.is_editing());
         assert_eq!(ctrl.active_tab, GameSettingTab::Launch);
 
-        assert_eq!(ctrl.step_tab(false), GameSettingTab::Shader);
+        assert_eq!(ctrl.step_tab(false), GameSettingTab::Compat);
         edit_state.reset();
         assert!(!edit_state.is_editing());
+
+        assert_eq!(ctrl.step_tab(false), GameSettingTab::Shader);
 
         assert_eq!(ctrl.step_tab(false), GameSettingTab::Manage);
         assert_eq!(ctrl.step_tab(false), GameSettingTab::Appearance);
@@ -2240,6 +2257,42 @@ mod tests {
                             modal.appearance_search_provider,
                             dolphin_domain::ArtworkProviderKind::SteamStore
                         );
+
+                        // Compatibility tab exposes only DolphinHud focus target & deep-links to Settings -> Dolphin HUD
+                        modal.sync_for_install("inst-1", GameSettingTab::Compat, cx);
+                        let compat_targets =
+                            GameSettingsModal::compute_focus_targets(&modal.ctrl, true, false);
+                        assert!(compat_targets.contains(&SettingsFocusTarget::DolphinHudPreview));
+                        assert!(compat_targets.contains(&SettingsFocusTarget::DolphinHud));
+                        assert!(!compat_targets.contains(&SettingsFocusTarget::Mangohud));
+                        assert!(!compat_targets.contains(&SettingsFocusTarget::Gamemode));
+                        assert!(!compat_targets.contains(&SettingsFocusTarget::Gamescope));
+
+                        nav.update(cx, |n, _| {
+                            n.open_popup(dolphin_app_state::ActivePopup::GameSettings {
+                                install_id: "inst-1".into(),
+                                initial_tab: GameSettingTab::Compat,
+                            });
+                        });
+                        modal.set_embedded_mode(false, cx);
+                        modal.open_dolphin_hud_settings_from_compat(cx);
+                        nav.update(cx, |n, _| {
+                            assert_eq!(n.popup, dolphin_app_state::ActivePopup::None);
+                            assert!(n.take_open_dolphin_hud_settings());
+                        });
+
+                        nav.update(cx, |n, _| {
+                            n.open_popup(dolphin_app_state::ActivePopup::GameSettings {
+                                install_id: "inst-1".into(),
+                                initial_tab: GameSettingTab::Compat,
+                            });
+                        });
+                        modal.set_embedded_mode(true, cx);
+                        modal.open_dolphin_hud_settings_from_compat(cx);
+                        nav.update(cx, |n, _| {
+                            assert_ne!(n.popup, dolphin_app_state::ActivePopup::None);
+                            assert!(n.take_open_dolphin_hud_settings());
+                        });
                     })
                     .expect("modal update succeeds");
                 });

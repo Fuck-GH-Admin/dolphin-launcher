@@ -6,7 +6,7 @@ use dolphin_components::tokens::DesignTokens;
 use dolphin_gamepad_ui_ctrl::CardMorphPhase;
 
 pub use crate::global_hud::top_bar::{
-    app_update_badge_count, format_clock_12h, proton_update_badge_count,
+    app_update_badge_count, format_clock_12h, hud_update_badge_count, proton_update_badge_count,
     total_settings_update_badge_count,
 };
 

@@ -19,8 +19,8 @@ use dolphin_gamepad::GamepadCommand;
 use dolphin_ui_sfx::UiSfxKind;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, AppContext, Context, Entity, FocusHandle, IntoElement, ParentElement, Pixels, Render,
-    Styled, Task, Window, div,
+    App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    Pixels, Render, StatefulInteractiveElement, Styled, StyledImage, Task, Window, div,
 };
 
 use crate::entities::{LibraryEntity, QueueUiEntity, SessionEntity};
@@ -59,6 +59,7 @@ pub struct GlobalHud {
     drawer_timer_task: Option<Task<()>>,
     is_gamepad_mode: bool,
     interactions_blocked: bool,
+    hud_preview_lightbox_open: bool,
     _clock_task: Task<()>,
 }
 
@@ -94,6 +95,7 @@ impl GlobalHud {
 
         cx.observe(&queue, |_, _, cx| cx.notify()).detach();
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
+        cx.observe(&settings_panel, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<DesignTokens>(|_, cx| cx.notify())
             .detach();
         cx.observe_global::<GamepadInputMode>(|_, cx| cx.notify())
@@ -125,6 +127,7 @@ impl GlobalHud {
             drawer_timer_task: None,
             is_gamepad_mode,
             interactions_blocked: false,
+            hud_preview_lightbox_open: false,
             _clock_task: clock_task,
         }
     }
@@ -198,6 +201,43 @@ impl GlobalHud {
         self.open_drawer(GlobalDrawer::Settings, cx);
         self.settings_panel
             .update(cx, |p, cx| p.focus_steamgriddb_api_key(cx));
+    }
+
+    /// Opens the Settings drawer and focuses the `Dolphin HUD` category.
+    pub fn open_settings_at_dolphin_hud(&mut self, cx: &mut Context<Self>) {
+        self.open_drawer(GlobalDrawer::Settings, cx);
+        self.settings_panel
+            .update(cx, |p, cx| p.focus_dolphin_hud(cx));
+    }
+
+    /// Returns `true` when any Dolphin HUD preview lightbox is currently open.
+    pub fn is_hud_preview_lightbox_open(&self, cx: &gpui::App) -> bool {
+        self.hud_preview_lightbox_open
+            || ((self.active_drawer == Some(GlobalDrawer::Settings)
+                || self.closing_drawer == Some(GlobalDrawer::Settings))
+                && self.settings_panel.read(cx).is_hud_preview_lightbox_open())
+    }
+
+    /// Opens the frameless full-window Dolphin HUD preview lightbox (usable with or without Settings drawer open).
+    pub fn open_hud_preview_lightbox(&mut self, cx: &mut Context<Self>) {
+        if !self.hud_preview_lightbox_open {
+            self.hud_preview_lightbox_open = true;
+            cx.notify();
+        }
+    }
+
+    /// Closes any open Dolphin HUD preview lightbox (both standalone and Settings-initiated).
+    pub fn close_hud_preview_lightbox(&mut self, cx: &mut Context<Self>) {
+        let mut changed = false;
+        if self.hud_preview_lightbox_open {
+            self.hud_preview_lightbox_open = false;
+            changed = true;
+        }
+        self.settings_panel
+            .update(cx, |p, cx| p.close_hud_preview_lightbox(cx));
+        if changed {
+            cx.notify();
+        }
     }
 
     /// Toggles the requested drawer: closes it if already active, otherwise opens it.
@@ -314,6 +354,13 @@ impl GlobalHud {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.hud_preview_lightbox_open {
+            if matches!(cmd, GamepadCommand::Back | GamepadCommand::Confirm) {
+                self.close_hud_preview_lightbox(cx);
+                Self::play_panel_command_sfx(GamepadCommand::Back, cx);
+            }
+            return true;
+        }
         let Some(drawer) = self.active_drawer else {
             return false;
         };
@@ -410,8 +457,11 @@ impl Render for GlobalHud {
 
         let active_download_count = pending_download_count(&queue.snapshot);
         let download_progress = compute_download_ring_progress(queue);
-        let settings_update_count =
-            total_settings_update_badge_count(&sess.native_proton, &sess.app_update);
+        let settings_update_count = total_settings_update_badge_count(
+            &sess.native_proton,
+            &sess.dolphin_hud,
+            &sess.app_update,
+        );
         let notification_count = sess.notification_history().len();
 
         let bottom_inset = if self.is_gamepad_mode {
@@ -566,6 +616,119 @@ impl Render for GlobalHud {
     }
 }
 
+/// Renders the blurred Dolphin HUD preview lightbox above drawers and modals while keeping
+/// the bottom navigation guide bar visible (`bottom_inset`).
+pub fn render_hud_preview_lightbox(
+    bottom_inset: Pixels,
+    on_close: impl Fn(&mut Window, &mut App) + Clone + 'static,
+    t: &DesignTokens,
+) -> gpui::AnyElement {
+    let on_close_backdrop = on_close.clone();
+    let on_close_btn = on_close;
+    div()
+        .id("global-hud-preview-lightbox-backdrop")
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom(bottom_inset)
+        .backdrop_blur(t.scale.drawer_backdrop_blur())
+        .bg(t.colors.bg_drawer_backdrop)
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(t.scale.space_xl())
+        .cursor_pointer()
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            on_close_backdrop(window, cx);
+        })
+        .child(
+            div()
+                .id("global-hud-preview-lightbox-frame")
+                .w(Pixels::from(940.0))
+                .max_w(gpui::relative(0.80))
+                .p(t.scale.space_md())
+                .rounded(t.radius.lg)
+                .bg(t.colors.bg_canvas)
+                .border_1()
+                .border_color(t.colors.border_strong)
+                .flex()
+                .flex_col()
+                .gap(t.scale.space_sm())
+                .cursor_default()
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                    cx.stop_propagation();
+                })
+                .on_click(|_, _, cx| {
+                    cx.stop_propagation();
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(t.scale.space_sm())
+                        .child(
+                            div()
+                                .text_size(t.typography.sm())
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(t.colors.text_primary)
+                                .child("Dolphin HUD — Overlay Overview"),
+                        )
+                        .child(
+                            div()
+                                .id("global-hud-preview-lightbox-close")
+                                .px(t.scale.space_xs())
+                                .py(t.scale.space_xxs())
+                                .rounded(t.radius.md)
+                                .bg(t.colors.bg_surface_elevated)
+                                .border_1()
+                                .border_color(t.colors.border_subtle)
+                                .hover(|s| {
+                                    s.bg(t.colors.bg_surface_hover)
+                                        .border_color(t.colors.accent_primary)
+                                })
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_click(move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    on_close_btn(window, cx);
+                                })
+                                .child(
+                                    gpui::svg()
+                                        .path("icons/x.svg")
+                                        .size(t.scale.icon_sm())
+                                        .text_color(t.colors.text_primary),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(Pixels::from(512.0))
+                        .max_h(gpui::relative(0.72))
+                        .rounded(t.radius.md)
+                        .bg(t.colors.bg_surface_elevated)
+                        .border_1()
+                        .border_color(t.colors.border_subtle)
+                        .overflow_hidden()
+                        .child(
+                            gpui::img("previews/dolphin-hud-preview.png")
+                                .size_full()
+                                .rounded(t.radius.md)
+                                .object_fit(gpui::ObjectFit::Contain),
+                        ),
+                ),
+        )
+        .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -683,6 +846,58 @@ mod tests {
                         assert!(panel.is_capturing_back());
                     })
                     .expect("update GlobalHud window");
+                });
+
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+    }
+
+    #[test]
+    fn open_settings_at_dolphin_hud_opens_drawer_on_dolphin_hud_category() {
+        gpui_platform::headless().run(move |cx| {
+            cx.spawn(async move |cx| {
+                let win = cx.update(|cx| {
+                    cx.set_global(DesignTokens::default());
+                    cx.set_global(GamepadInputMode::default());
+                    let backend = settings_panel::test_mock_backend();
+                    let library = cx.new(|_| LibraryEntity(LibraryState::default()));
+                    let queue = cx.new(|_| QueueUiEntity(QueueState::default()));
+                    let session = cx.new(|_| SessionEntity(SessionState::default()));
+                    let opts = WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(bounds(
+                            point(Pixels::ZERO, Pixels::ZERO),
+                            size(Pixels::from(1280.0), Pixels::from(720.0)),
+                        ))),
+                        ..Default::default()
+                    };
+                    cx.open_window(opts, |_, cx| {
+                        cx.new(|cx| GlobalHud::new(backend, library, queue, session, cx))
+                    })
+                    .expect("open GlobalHud test window")
+                });
+
+                cx.update(|cx| {
+                    win.update(cx, |hud, _window, cx| {
+                        assert_eq!(hud.active_drawer(), None);
+                        hud.open_settings_at_dolphin_hud(cx);
+                        assert_eq!(hud.active_drawer(), Some(GlobalDrawer::Settings));
+                        let panel = hud.settings_panel().read(cx);
+                        assert_eq!(panel.active_category(), SettingsCategory::DolphinHud);
+                        assert_eq!(panel.active_zone(), SettingsFocusZone::Content);
+                        assert!(!panel.is_hud_preview_lightbox_open());
+                    })
+                    .expect("update GlobalHud window");
+                    win.update(cx, |hud, window, cx| {
+                        hud.settings_panel()
+                            .update(cx, |p, cx| p.open_hud_preview_lightbox(cx));
+                        assert!(hud.settings_panel().read(cx).is_hud_preview_lightbox_open());
+                        assert!(hud.settings_panel().read(cx).is_capturing_back());
+                        assert!(hud.handle_gamepad_command(GamepadCommand::Back, window, cx));
+                        assert!(!hud.settings_panel().read(cx).is_hud_preview_lightbox_open());
+                    })
+                    .expect("toggle lightbox");
                 });
 
                 cx.update(|cx| cx.quit());

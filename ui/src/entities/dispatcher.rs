@@ -59,6 +59,7 @@ pub fn spawn_event_dispatcher(
                 | BackendEvent::InstallSessionsChanged(_)
                 | BackendEvent::Toast { .. }
                 | BackendEvent::NativeProtonUpdated(_)
+                | BackendEvent::DolphinHudUpdated(_)
                 | BackendEvent::AppUpdateUpdated(_)
                 | BackendEvent::RestartForUpdateRequested
                 | BackendEvent::GlobalSettingsUpdated(_)

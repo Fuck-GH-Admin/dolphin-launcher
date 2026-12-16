@@ -166,6 +166,7 @@ fn hydrate_store_states_clears_stale_queue_telemetry_progress_and_library_detail
             ..Default::default()
         },
         native_proton: NativeProtonStatus::default(),
+        dolphin_hud: dolphin_domain::DolphinHudStatus::default(),
         app_update: dolphin_domain::AppUpdateStatus::default(),
         catalog: Vec::new(),
         install_details: HashMap::from([(

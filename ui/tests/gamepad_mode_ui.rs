@@ -988,8 +988,8 @@ fn gamepad_shell_shader_dropdown_dpad_menu_flow() {
             cx.update(|cx| {
                 shell_window
                     .update(cx, |shell, win, app| {
-                        // Move to Shader tab: Overview -> Launch -> Shader (Compatibility hidden)
-                        for _ in 0..2 {
+                        // Move to Shader tab: Overview -> Launch -> Compatibility -> Shader
+                        for _ in 0..3 {
                             assert!(shell.handle_gamepad_command(
                                 GamepadCommand::Navigate(Direction::Right),
                                 win,
@@ -1113,8 +1113,8 @@ fn keyboard_nav_preserves_focus_ring_on_enter_and_esc_and_blocks_d_over_open_dro
                     .expect("headless window draw succeeds");
                 arena.clear(cx);
 
-                // Navigate with keyboard arrows to Shader tab (Overview -> Launch -> Shader) and down into ShaderSizeDropdown
-                for key in ["right", "right", "down"] {
+                // Navigate with keyboard arrows to Shader tab (Overview -> Launch -> Compatibility -> Shader) and down into ShaderSizeDropdown
+                for key in ["right", "right", "right", "down"] {
                     cx.update_window(any_win, |_, win, app| {
                         win.dispatch_keystroke(Keystroke::parse(key).unwrap(), app);
                     })
@@ -1426,12 +1426,14 @@ fn embedded_game_settings_launch_save_position_and_shader_two_rows() {
                         assert_eq!(wuwa_rows[5], vec![SettingsFocusTarget::EnvVars]);
                         assert_eq!(wuwa_rows.len(), 6);
 
-                        // Switch to Shader tab: Launch -> Shader (Compatibility hidden)
-                        assert!(shell.handle_gamepad_command(
-                            GamepadCommand::Navigate(Direction::Right),
-                            win,
-                            app
-                        ));
+                        // Switch to Shader tab: Launch -> Compatibility -> Shader
+                        for _ in 0..2 {
+                            assert!(shell.handle_gamepad_command(
+                                GamepadCommand::Navigate(Direction::Right),
+                                win,
+                                app
+                            ));
+                        }
                         assert_eq!(shell.active_detail_tab(), GamepadDetailTab::Shader);
 
                         let shader_rows = shell
@@ -1692,8 +1694,8 @@ fn settings_drawer_shared_prefix_overview_only_allows_per_game_delete_and_blocks
                         assert!(shell.handle_gamepad_command(GamepadCommand::Submit, win, app));
                         assert_eq!(shell.active_surface(), GamepadSurface::SettingsDrawer);
 
-                        // Navigate Down 4x to SettingsCategory::Prefixes
-                        for _ in 0..4 {
+                        // Navigate Down 5x to SettingsCategory::Prefixes
+                        for _ in 0..5 {
                             assert!(shell.handle_gamepad_command(
                                 GamepadCommand::Navigate(Direction::Down),
                                 win,
@@ -1958,7 +1960,7 @@ fn test_gamepad_carousel_displays_local_game_with_custom_artwork_and_hides_cdn_u
     use dolphin_gamepad_ui_ctrl::GamepadDetailTab;
     use dolphin_ui::gamepad_mode::overview_tab::OverviewViewModel;
 
-    assert_eq!(GamepadDetailTab::ALL.len(), 6);
+    assert_eq!(GamepadDetailTab::ALL.len(), 7);
 
     let local_vm = OverviewViewModel::for_local_game("Local", "—");
     assert_eq!(local_vm.publisher, "Local Game");
