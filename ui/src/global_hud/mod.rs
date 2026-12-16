@@ -631,8 +631,10 @@ impl Render for GlobalHud {
                     .child(
                         div()
                             .id("global-hud-preview-lightbox-image")
-                            .max_w(gpui::relative(0.92))
-                            .max_h(gpui::relative(0.90))
+                            .w(Pixels::from(920.0))
+                            .h(Pixels::from(518.0))
+                            .max_w(gpui::relative(0.75))
+                            .max_h(gpui::relative(0.75))
                             .cursor_default()
                             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
                                 cx.stop_propagation();
@@ -642,8 +644,7 @@ impl Render for GlobalHud {
                             })
                             .child(
                                 gpui::img("previews/dolphin-hud-preview.png")
-                                    .max_w(gpui::relative(1.0))
-                                    .max_h(gpui::relative(1.0))
+                                    .size_full()
                                     .object_fit(gpui::ObjectFit::Contain),
                             ),
                     ),
