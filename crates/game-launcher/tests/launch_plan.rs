@@ -1462,3 +1462,65 @@ async fn bootstrap_shared_prefix_fails_when_proton_exits_nonzero_or_prefix_incom
         "expected BackendError::Runtime for incomplete prefix, got: {err:?}"
     );
 }
+
+#[tokio::test]
+async fn test_spawn_propagates_dolphin_hud_direct_env_without_wrapper() {
+    let tmp = TempDir::new().expect("tempdir");
+    let base = tmp.path();
+    let dump_file = base.join("hud-env-dump.txt");
+    let proton_root = base.join("proton-hud");
+    let prefix = base.join("pfx");
+    fs::create_dir_all(&prefix).unwrap();
+    let fake_exe = base.join("game.exe");
+    fs::write(&fake_exe, b"exe").unwrap();
+
+    create_mock_dolphin_proton(
+        &proton_root,
+        "1.0",
+        &format!(
+            "#!/bin/sh\nprintf 'DOLPHIN_HUD=%s\\nLD_PRELOAD=%s\\nVK_ADD_IMPLICIT_LAYER_PATH=%s\\n' \"${{DOLPHIN_HUD:-}}\" \"${{LD_PRELOAD:-}}\" \"${{VK_ADD_IMPLICIT_LAYER_PATH:-}}\" > '{}'\nexit 0\n",
+            dump_file.display()
+        ),
+    );
+
+    let plan = LaunchPlan {
+        proton_path: proton_root,
+        wineprefix: prefix,
+        executable: fake_exe,
+        working_dir: base.to_path_buf(),
+        args: vec!["-dx11".into()],
+        env_pairs: vec![
+            ("DOLPHIN_HUD".into(), "1".into()),
+            ("LD_PRELOAD".into(), "/managed/current/libdolphin_hud.so".into()),
+            ("VK_ADD_IMPLICIT_LAYER_PATH".into(), "/managed/current".into()),
+        ],
+        shader_cache_path: None,
+        tracked_child_exe: None,
+        exit_after_launch: false,
+    };
+
+    let _session = spawn_and_track_game(
+        "wuwa".into(),
+        base.join("session.json"),
+        plan,
+        dolphin_domain::ConnectivityStatus::Online,
+        |_| {},
+    )
+    .expect("spawn direct proton with HUD env");
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while !dump_file.is_file() && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    let dumped = fs::read_to_string(&dump_file).expect("read dumped env");
+    assert!(dumped.contains("DOLPHIN_HUD=1\n"), "dumped:\n{dumped}");
+    assert!(
+        dumped.contains("LD_PRELOAD=/managed/current/libdolphin_hud.so\n"),
+        "dumped:\n{dumped}"
+    );
+    assert!(
+        dumped.contains("VK_ADD_IMPLICIT_LAYER_PATH=/managed/current\n"),
+        "dumped:\n{dumped}"
+    );
+}
