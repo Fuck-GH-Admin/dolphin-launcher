@@ -76,8 +76,6 @@ For hot-reload development (`make dev` and `make fresh`), install `watchexec` fi
 
 ```sh
 cargo install watchexec-cli
-# or on Arch Linux:
-sudo pacman -S watchexec
 ```
 
 Available `Makefile` targets from the repository root:

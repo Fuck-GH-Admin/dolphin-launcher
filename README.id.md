@@ -76,8 +76,6 @@ Untuk menjalankan mode hot-reload (`make dev` dan `make fresh`), pasang `watchex
 
 ```sh
 cargo install watchexec-cli
-# atau di Arch Linux:
-sudo pacman -S watchexec
 ```
 
 Perintah `Makefile` dari direktori utama repositori:
