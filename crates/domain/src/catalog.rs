@@ -118,6 +118,15 @@ pub const BUILTIN_CATALOG_SEEDS: &[CatalogSeed] = &[
         download_size_bytes: 13 * GB,
         installed_size_bytes: 15 * GB,
     },
+    CatalogSeed {
+        id: "arknights",
+        title: "Arknights",
+        description: "Tactical anime tower defense RPG set on Terra, where you command Rhodes Island Operators against the Catastrophe and Reunion.",
+        icon: "game_icons/arknights.png",
+        latest_version: "042.0.0",
+        download_size_bytes: 4 * GB,
+        installed_size_bytes: 22 * GB,
+    },
 ];
 
 /// Generates baseline [`GameEntry`] models from [`BUILTIN_CATALOG_SEEDS`] with `installed: false`.

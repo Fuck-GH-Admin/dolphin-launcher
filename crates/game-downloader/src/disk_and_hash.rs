@@ -92,8 +92,76 @@ pub(super) fn save_state(
         .map_err(|e| BackendError::Io(e.to_string()))
 }
 
-fn compute_file_md5_and_report(
+const CRC64_ECMA_POLY_REFLECTED: u64 = 0xC96C_5795_D787_0F42;
+
+const fn build_crc64_ecma_table() -> [u64; 256] {
+    let mut table = [0u64; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        let mut crc = i as u64;
+        let mut bit = 0;
+        while bit < 8 {
+            if (crc & 1) != 0 {
+                crc = (crc >> 1) ^ CRC64_ECMA_POLY_REFLECTED;
+            } else {
+                crc >>= 1;
+            }
+            bit += 1;
+        }
+        table[i] = crc;
+        i += 1;
+    }
+    table
+}
+
+const CRC64_ECMA_TABLE: [u64; 256] = build_crc64_ecma_table();
+
+/// Streaming CRC-64-ECMA-182 (Aliyun OSS `x-oss-hash-crc64ecma` / Yostar manifest) hasher.
+pub(crate) struct Crc64EcmaHasher {
+    state: u64,
+}
+
+impl Crc64EcmaHasher {
+    pub(crate) fn new() -> Self {
+        Self { state: u64::MAX }
+    }
+
+    pub(crate) fn update(&mut self, bytes: &[u8]) {
+        let mut crc = self.state;
+        for &b in bytes {
+            let idx = ((crc ^ (b as u64)) & 0xFF) as usize;
+            crc = CRC64_ECMA_TABLE[idx] ^ (crc >> 8);
+        }
+        self.state = crc;
+    }
+
+    pub(crate) fn finalize(self) -> u64 {
+        self.state ^ u64::MAX
+    }
+}
+
+enum ExpectedHash {
+    Md5(String),
+    Crc64(u64),
+}
+
+fn parse_expected_hash(raw: &str) -> Option<ExpectedHash> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix("crc64:")
+        .or_else(|| trimmed.strip_prefix("CRC64:"))
+    {
+        return rest.trim().parse::<u64>().ok().map(ExpectedHash::Crc64);
+    }
+    Some(ExpectedHash::Md5(trimmed.to_ascii_lowercase()))
+}
+
+fn compute_file_hash_and_report(
     path: PathBuf,
+    use_crc64: bool,
     tracker: Option<Arc<ProgressTracker>>,
     report_progress: bool,
 ) -> (std::io::Result<String>, u64) {
@@ -101,7 +169,8 @@ fn compute_file_md5_and_report(
     let mut added_progress_bytes = 0u64;
     let res = (|| -> std::io::Result<String> {
         let mut f = std::fs::File::open(path)?;
-        let mut hasher = Md5::new();
+        let mut md5_hasher = (!use_crc64).then(Md5::new);
+        let mut crc_hasher = use_crc64.then(Crc64EcmaHasher::new);
         let mut buf = [0u8; 64 * 1024];
         let mut batch = 0u64;
         loop {
@@ -118,7 +187,12 @@ fn compute_file_md5_and_report(
                 }
                 break;
             }
-            hasher.update(&buf[..n]);
+            if let Some(ref mut h) = md5_hasher {
+                h.update(&buf[..n]);
+            }
+            if let Some(ref mut h) = crc_hasher {
+                h.update(&buf[..n]);
+            }
             batch += n as u64;
             if batch >= REPORT_BATCH_BYTES
                 && let Some(ref t) = tracker
@@ -131,7 +205,11 @@ fn compute_file_md5_and_report(
                 batch = 0;
             }
         }
-        Ok(hex::encode(hasher.finalize()))
+        if let Some(h) = crc_hasher {
+            Ok(h.finalize().to_string())
+        } else {
+            Ok(hex::encode(md5_hasher.expect("md5 hasher").finalize()))
+        }
     })();
     (res, added_progress_bytes)
 }
@@ -158,20 +236,23 @@ pub(super) async fn file_matches_size_and_md5_with_progress(
     if !meta.is_file() || meta.len() != expected_size {
         return false;
     }
-    if expected_md5.trim().is_empty() {
+    let Some(expected) = parse_expected_hash(expected_md5) else {
         return false;
-    }
+    };
+    let (use_crc64, expected_str) = match expected {
+        ExpectedHash::Md5(hex_str) => (false, hex_str),
+        ExpectedHash::Crc64(val) => (true, val.to_string()),
+    };
     let path_owned = path.to_path_buf();
-    let expected = expected_md5.to_ascii_lowercase();
     let tracker_for_rollback = tracker.clone();
     let Ok((res, added_bytes)) = tokio::task::spawn_blocking(move || {
-        compute_file_md5_and_report(path_owned, tracker, report_progress)
+        compute_file_hash_and_report(path_owned, use_crc64, tracker, report_progress)
     })
     .await
     else {
         return false;
     };
-    let matched = res.is_ok_and(|actual| actual == expected);
+    let matched = res.is_ok_and(|actual| actual == expected_str);
     if !matched
         && report_progress
         && added_bytes > 0
@@ -183,8 +264,9 @@ pub(super) async fn file_matches_size_and_md5_with_progress(
     matched
 }
 
-fn compute_file_md5_cancellable(
+fn compute_file_hash_cancellable(
     path: PathBuf,
+    use_crc64: bool,
     ctrl: Arc<JobControl>,
     tracker: Arc<ProgressTracker>,
 ) -> Option<std::io::Result<String>> {
@@ -193,7 +275,8 @@ fn compute_file_md5_cancellable(
         Ok(f) => f,
         Err(e) => return Some(Err(e)),
     };
-    let mut hasher = Md5::new();
+    let mut md5_hasher = (!use_crc64).then(Md5::new);
+    let mut crc_hasher = use_crc64.then(Crc64EcmaHasher::new);
     let mut buf = [0u8; 64 * 1024];
     let mut batch = 0u64;
     loop {
@@ -211,7 +294,12 @@ fn compute_file_md5_cancellable(
             }
             break;
         }
-        hasher.update(&buf[..n]);
+        if let Some(ref mut h) = md5_hasher {
+            h.update(&buf[..n]);
+        }
+        if let Some(ref mut h) = crc_hasher {
+            h.update(&buf[..n]);
+        }
         batch += n as u64;
         if batch >= REPORT_BATCH_BYTES {
             tracker.add_verify_disk(batch, true);
@@ -219,12 +307,17 @@ fn compute_file_md5_cancellable(
             batch = 0;
         }
     }
-    Some(Ok(hex::encode(hasher.finalize())))
+    if let Some(h) = crc_hasher {
+        Some(Ok(h.finalize().to_string()))
+    } else {
+        Some(Ok(hex::encode(md5_hasher.expect("md5 hasher").finalize())))
+    }
 }
 
-/// Checks whether `path` matches `expected_size` and `expected_md5` during a Phase 1 local
-/// verification scan. Missing or wrong-size files advance verification progress without inflating
-/// `disk_bps`, MD5 mismatches do NOT roll back Phase 1 progress, and pause/cancel aborts promptly.
+/// Checks whether `path` matches `expected_size` and `expected_md5` (hex MD5 or `crc64:<u64>`)
+/// during a Phase 1 local verification scan. Missing or wrong-size files advance verification
+/// progress without inflating `disk_bps`, hash mismatches do NOT roll back Phase 1 progress,
+/// and pause/cancel aborts promptly.
 pub(super) async fn scan_file_matches_size_and_md5(
     path: &Path,
     expected_size: u64,
@@ -240,17 +333,25 @@ pub(super) async fn scan_file_matches_size_and_md5(
         tracker.maybe_emit(false);
         return Some(false);
     };
-    if !meta.is_file() || meta.len() != expected_size || expected_md5.trim().is_empty() {
+    let expected = if meta.is_file() && meta.len() == expected_size {
+        parse_expected_hash(expected_md5)
+    } else {
+        None
+    };
+    let Some(expected) = expected else {
         tracker.add_resumed_offset(expected_size);
         tracker.maybe_emit(false);
         return Some(false);
-    }
+    };
+    let (use_crc64, expected_str) = match expected {
+        ExpectedHash::Md5(hex_str) => (false, hex_str),
+        ExpectedHash::Crc64(val) => (true, val.to_string()),
+    };
     let path_owned = path.to_path_buf();
-    let expected = expected_md5.to_ascii_lowercase();
     let tracker_c = Arc::clone(&tracker);
     let ctrl_c = Arc::clone(&ctrl);
     let Ok(res) = tokio::task::spawn_blocking(move || {
-        compute_file_md5_cancellable(path_owned, ctrl_c, tracker_c)
+        compute_file_hash_cancellable(path_owned, use_crc64, ctrl_c, tracker_c)
     })
     .await
     else {
@@ -260,8 +361,23 @@ pub(super) async fn scan_file_matches_size_and_md5(
         None => None,
         Some(Ok(actual)) => {
             tracker.maybe_emit(false);
-            Some(actual == expected)
+            Some(actual == expected_str)
         }
         Some(Err(_)) => Some(false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Crc64EcmaHasher;
+
+    #[test]
+    fn crc64_ecma_matches_standard_vector_and_empty() {
+        let h_empty = Crc64EcmaHasher::new();
+        assert_eq!(h_empty.finalize(), 0);
+
+        let mut h = Crc64EcmaHasher::new();
+        h.update(b"123456789");
+        assert_eq!(h.finalize(), 0x995D_C9BB_DF19_39FA);
     }
 }

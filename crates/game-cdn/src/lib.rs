@@ -10,6 +10,7 @@ pub mod patcher_xml0;
 pub mod perfectworld;
 pub mod perfectworld_launcher;
 pub mod sophon;
+pub mod yostar;
 
 use std::path::Path;
 
@@ -128,6 +129,9 @@ pub async fn resolve_preflight(
         ManifestProviderKind::FunplusCdn => {
             funplus::resolve_funplus_preflight(http, spec).await
         }
+        ManifestProviderKind::YostarCdn => {
+            yostar::resolve_yostar_preflight(http, spec).await
+        }
     }
 }
 
@@ -160,6 +164,10 @@ pub async fn resolve_release(
         ManifestProviderKind::FunplusCdn => {
             let rel = funplus::resolve_funplus_release(http, spec).await?;
             Ok(UnifiedResolvedRelease::Archive7z(rel))
+        }
+        ManifestProviderKind::YostarCdn => {
+            let rel = yostar::resolve_yostar_release(http, spec).await?;
+            Ok(UnifiedResolvedRelease::DirectFiles(rel))
         }
     }
 }
@@ -216,6 +224,9 @@ pub async fn resolve_pack_only(
         ManifestProviderKind::FunplusCdn => Err(BackendError::Validation(
             "FunplusCdn does not support resolve_pack_only".to_string(),
         )),
+        ManifestProviderKind::YostarCdn => Err(BackendError::Validation(
+            "YostarCdn does not support resolve_pack_only".to_string(),
+        )),
     }
 }
 
@@ -240,6 +251,9 @@ pub async fn resolve_latest_version(
         ManifestProviderKind::FunplusCdn => {
             funplus::resolve_funplus_latest_version(http, spec).await
         }
+        ManifestProviderKind::YostarCdn => {
+            yostar::resolve_yostar_latest_version(http, spec).await
+        }
     }
 }
 
@@ -255,7 +269,8 @@ pub async fn fetch_latest_patch_date(
         ManifestProviderKind::GryphlineCdn
         | ManifestProviderKind::PerfectWorldCdn
         | ManifestProviderKind::ElementaCdn
-        | ManifestProviderKind::FunplusCdn => Ok(None),
+        | ManifestProviderKind::FunplusCdn
+        | ManifestProviderKind::YostarCdn => Ok(None),
     }
 }
 
@@ -272,6 +287,7 @@ pub async fn resolve_media(
         }
         ManifestProviderKind::ElementaCdn => elementa::fetch_elementa_media(spec).await,
         ManifestProviderKind::FunplusCdn => funplus::fetch_funplus_media(spec).await,
+        ManifestProviderKind::YostarCdn => yostar::fetch_yostar_media(spec).await,
     }
 }
 
@@ -287,7 +303,8 @@ pub fn detect_local_version(spec: Option<&GameManifestSpec>, install_dir: &Path)
             }
             ManifestProviderKind::GryphlineCdn
             | ManifestProviderKind::PerfectWorldCdn
-            | ManifestProviderKind::FunplusCdn => None,
+            | ManifestProviderKind::FunplusCdn
+            | ManifestProviderKind::YostarCdn => None,
         };
     }
     sophon::read_hoyo_config_ini_version(install_dir)
@@ -310,6 +327,7 @@ pub fn write_local_version(
         ManifestProviderKind::KuroCdn
         | ManifestProviderKind::GryphlineCdn
         | ManifestProviderKind::PerfectWorldCdn
-        | ManifestProviderKind::FunplusCdn => Ok(()),
+        | ManifestProviderKind::FunplusCdn
+        | ManifestProviderKind::YostarCdn => Ok(()),
     }
 }

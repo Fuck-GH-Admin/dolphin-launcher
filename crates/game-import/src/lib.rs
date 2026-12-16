@@ -29,6 +29,9 @@ const IGNORED_HELPER_PREFIXES: &[&str] = &[
     "silverpalacemonitor",
     "crashreport",
     "apm4webcrashr",
+    "cefviewwing",
+    "platformprocess",
+    "qtwebengineprocess",
 ];
 
 /// Output of resolving and validating an existing on-disk installation folder.
@@ -553,5 +556,21 @@ mod tests {
 
         let resolved = resolve_existing_install(&pp_dir, None, None).unwrap();
         assert_eq!(resolved.executable_path, pp_exe);
+    }
+
+    #[test]
+    fn resolve_existing_install_filters_arknights_helpers_and_picks_main_exe() {
+        let tmp = tempdir().unwrap();
+        let ak_dir = tmp.path().join("Arknights");
+        let cef_dir = ak_dir.join("CefView");
+        std::fs::create_dir_all(&cef_dir).unwrap();
+        std::fs::write(cef_dir.join("CefViewWing.exe"), b"MZ").unwrap();
+        std::fs::write(ak_dir.join("PlatformProcess.exe"), b"MZ").unwrap();
+        std::fs::write(ak_dir.join("QtWebEngineProcess.exe"), b"MZ").unwrap();
+        let ak_exe = ak_dir.join("Arknights.exe");
+        std::fs::write(&ak_exe, b"MZ-arknights").unwrap();
+
+        let resolved = resolve_existing_install(&ak_dir, None, None).unwrap();
+        assert_eq!(resolved.executable_path, ak_exe);
     }
 }

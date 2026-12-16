@@ -2,9 +2,9 @@ use dolphin_domain::ManifestProviderKind;
 use dolphin_game_manifest::{builtin_game_manifests, GameManifestRegistry};
 
 #[test]
-fn test_builtin_manifests_cover_11_global_games_without_static_versions() {
+fn test_builtin_manifests_cover_12_global_games_without_static_versions() {
     let specs = builtin_game_manifests();
-    assert_eq!(specs.len(), 11);
+    assert_eq!(specs.len(), 12);
 
     for spec in &specs {
         assert!(
@@ -97,6 +97,12 @@ fn test_builtin_manifests_cover_11_global_games_without_static_versions() {
     assert_eq!(pp.global_app_id, "viiywh5G2H");
     assert_eq!(pp.executable_rel_path, "PetitPlanet.exe");
     assert_eq!(pp.version_marker_file.as_deref(), Some("config.ini"));
+
+    let ak = reg.get("arknights").expect("arknights manifest missing");
+    assert_eq!(ak.provider, ManifestProviderKind::YostarCdn);
+    assert_eq!(ak.global_app_id, "Arknights_EN");
+    assert_eq!(ak.executable_rel_path, "Arknights.exe");
+    assert!(ak.version_marker_file.is_none());
 }
 
 #[test]

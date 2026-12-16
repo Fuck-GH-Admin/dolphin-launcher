@@ -90,9 +90,10 @@ pub(super) async fn process_direct_file(
             && !file_plan
                 .md5
                 .eq_ignore_ascii_case("d41d8cd98f00b204e9800998ecf8427e")
+            && !file_plan.md5.eq_ignore_ascii_case("crc64:0")
         {
             return Err(BackendError::Validation(format!(
-                "Zero-byte file {} has non-empty MD5 {}",
+                "Zero-byte file {} has non-empty checksum {}",
                 file_plan.dest, file_plan.md5
             )));
         }

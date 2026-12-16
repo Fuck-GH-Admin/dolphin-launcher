@@ -234,6 +234,7 @@ pub enum ManifestProviderKind {
     PerfectWorldCdn,
     ElementaCdn,
     FunplusCdn,
+    YostarCdn,
 }
 
 /// Stable game manifest configuration (built-in or overridden via JSON repo).
