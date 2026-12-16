@@ -4161,6 +4161,37 @@ impl SettingsPanel {
 
         let mut items: Vec<AnyElement> = Vec::new();
 
+        // 0. Experimental Feature Warning Banner
+        items.push(
+            div()
+                .id("gp_set_xxmi_experimental_banner")
+                .w_full()
+                .p(t.scale.space_md())
+                .bg(t.colors.bg_surface)
+                .border_1()
+                .border_color(t.colors.warning)
+                .rounded(t.radius.md)
+                .flex()
+                .flex_col()
+                .gap(t.scale.space_xxs())
+                .child(
+                    div()
+                        .text_size(t.typography.sm())
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(t.colors.warning)
+                        .child("Experimental Feature"),
+                )
+                .child(
+                    div()
+                        .text_size(t.typography.xs())
+                        .text_color(t.colors.text_secondary)
+                        .child(
+                            "XXMI Mod Loader on Linux/Proton is still experimental and unstable. Expect frequent bugs, visual glitches, game crashes, or broken mods after game updates. Use at your own risk.",
+                        ),
+                )
+                .into_any_element(),
+        );
+
         // 1. Master Toggle Row
         let master_enabled = overview.enabled;
         items.push(
