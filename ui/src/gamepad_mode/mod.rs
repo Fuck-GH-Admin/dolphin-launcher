@@ -350,6 +350,14 @@ impl GamepadShell {
                     this.sync_controller_from_global_hud(cx);
                     cx.notify();
                 }
+                let open_hud_settings =
+                    nav_entity.update(cx, |nav, _| nav.take_open_dolphin_hud_settings());
+                if open_hud_settings {
+                    this.global_hud
+                        .update(cx, |hud, cx| hud.open_settings_at_dolphin_hud(cx));
+                    this.sync_controller_from_global_hud(cx);
+                    cx.notify();
+                }
             })
             .detach();
         }

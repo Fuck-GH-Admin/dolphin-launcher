@@ -23,6 +23,11 @@ pub fn proton_update_badge_count(proton: &NativeProtonStatus) -> usize {
     usize::from(proton.update_available)
 }
 
+/// Returns `1` when Dolphin HUD is installed and a newer release is available, otherwise `0`.
+pub fn hud_update_badge_count(hud: &dolphin_domain::DolphinHudStatus) -> usize {
+    usize::from(hud.installed && hud.update_available)
+}
+
 /// Returns `1` when a Dolphin Launcher update is available or ready to restart, otherwise `0`.
 pub fn app_update_badge_count(app_update: &AppUpdateStatus) -> usize {
     usize::from(
@@ -31,12 +36,15 @@ pub fn app_update_badge_count(app_update: &AppUpdateStatus) -> usize {
     )
 }
 
-/// Returns the combined update badge count (`0`, `1`, or `2`) for the top-bar Settings chip.
+/// Returns the combined update badge count (`0`..`3`) for the top-bar Settings chip.
 pub fn total_settings_update_badge_count(
     proton: &NativeProtonStatus,
+    hud: &dolphin_domain::DolphinHudStatus,
     app_update: &AppUpdateStatus,
 ) -> usize {
-    proton_update_badge_count(proton) + app_update_badge_count(app_update)
+    proton_update_badge_count(proton)
+        + hud_update_badge_count(hud)
+        + app_update_badge_count(app_update)
 }
 
 /// Returns total pending downloads including queued, paused, and running jobs.
@@ -298,27 +306,60 @@ mod tests {
         assert_eq!(app_update_badge_count(&app_available), 1);
         assert_eq!(app_update_badge_count(&app_ready_to_restart), 1);
 
-        assert_eq!(total_settings_update_badge_count(&proton_none, &app_none), 0);
+        let hud_none = dolphin_domain::DolphinHudStatus::default();
+        let hud_available = dolphin_domain::DolphinHudStatus {
+            installed: true,
+            update_available: true,
+            ..Default::default()
+        };
+
+        assert_eq!(total_settings_update_badge_count(&proton_none, &hud_none, &app_none), 0);
         assert_eq!(
-            total_settings_update_badge_count(&proton_available, &app_none),
+            total_settings_update_badge_count(&proton_available, &hud_none, &app_none),
             1
         );
         assert_eq!(
-            total_settings_update_badge_count(&proton_none, &app_available),
+            total_settings_update_badge_count(&proton_none, &hud_available, &app_none),
             1
         );
         assert_eq!(
-            total_settings_update_badge_count(&proton_none, &app_ready_to_restart),
+            total_settings_update_badge_count(&proton_none, &hud_none, &app_available),
             1
         );
         assert_eq!(
-            total_settings_update_badge_count(&proton_available, &app_available),
+            total_settings_update_badge_count(&proton_none, &hud_none, &app_ready_to_restart),
+            1
+        );
+        assert_eq!(
+            total_settings_update_badge_count(&proton_available, &hud_none, &app_available),
             2
         );
         assert_eq!(
-            total_settings_update_badge_count(&proton_available, &app_ready_to_restart),
-            2
+            total_settings_update_badge_count(&proton_available, &hud_available, &app_ready_to_restart),
+            3
         );
+    }
+
+    #[test]
+    fn hud_update_badge_requires_installed_and_update_available() {
+        let not_installed = dolphin_domain::DolphinHudStatus {
+            installed: false,
+            update_available: true,
+            ..Default::default()
+        };
+        let installed_up_to_date = dolphin_domain::DolphinHudStatus {
+            installed: true,
+            update_available: false,
+            ..Default::default()
+        };
+        let installed_update = dolphin_domain::DolphinHudStatus {
+            installed: true,
+            update_available: true,
+            ..Default::default()
+        };
+        assert_eq!(super::hud_update_badge_count(&not_installed), 0);
+        assert_eq!(super::hud_update_badge_count(&installed_up_to_date), 0);
+        assert_eq!(super::hud_update_badge_count(&installed_update), 1);
     }
 
     #[test]

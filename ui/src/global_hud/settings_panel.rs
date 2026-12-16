@@ -14,9 +14,10 @@ use dolphin_backend_api::LauncherBackend;
 use dolphin_components::text_input::TextInput;
 use dolphin_components::{Button, ButtonSize, ButtonTone, DesignTokens, ThemeExt, ToggleSwitch};
 use dolphin_domain::{
-    AfterLaunchAction, AppUpdateOperationState, AppUpdateStatus, GlobalSettings,
-    GlobalSettingsPatch, NativeProtonStatus, ProtonHealth, ProtonOperationState,
-    ReleaseChangelogEntry, RunningState, UpdateChannel,
+    AfterLaunchAction, AppUpdateOperationState, AppUpdateStatus, DolphinHudHealth,
+    DolphinHudOperationState, DolphinHudStatus, GlobalSettings, GlobalSettingsPatch,
+    NativeProtonStatus, ProtonHealth, ProtonOperationState, ReleaseChangelogEntry, RunningState,
+    UpdateChannel,
 };
 use dolphin_gamepad::{Direction, GamepadCommand};
 use dolphin_launcher_settings::{
@@ -31,13 +32,17 @@ use crate::gamepad::{
     record_focus_bounds, scroll_handle_by_gamepad, scroll_rect_into_view, should_show_focus_ring,
 };
 
-use super::top_bar::{app_update_badge_count, proton_update_badge_count};
+use super::top_bar::{
+    app_update_badge_count, hud_update_badge_count, proton_update_badge_count,
+};
 
 /// Hardcoded SteamGridDB API key preferences URL opened in the default browser via `xdg-open`.
 pub const STEAMGRIDDB_API_PREFS_URL: &str =
     "https://www.steamgriddb.com/profile/preferences/api";
 /// Dolphin Proton GitHub Releases page opened via `xdg-open`.
 pub const PROTON_RELEASES_URL: &str = "https://github.com/budicuy/dolphin-proton/releases";
+/// Dolphin HUD GitHub Releases page opened via `xdg-open`.
+pub const HUD_RELEASES_URL: &str = "https://github.com/budicuy/dolphin-hud/releases";
 /// Dolphin Launcher GitHub Releases page opened via `xdg-open`.
 pub const LAUNCHER_RELEASES_URL: &str = "https://github.com/budicuy/dolphin-launcher/releases";
 /// Direct GitHub Issue form URL for Bug Reports.
@@ -161,14 +166,23 @@ fn format_system_info_for_bug_report(
     )
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChangelogScope {
+    Launcher,
+    Proton,
+    DolphinHud,
+}
+
 /// Returns the update badge counter (`0` or `1`) for a left-rail Settings category.
 pub(crate) fn settings_category_badge_count(
     cat: SettingsCategory,
     proton: &NativeProtonStatus,
+    hud: &DolphinHudStatus,
     app_update: &AppUpdateStatus,
 ) -> usize {
     match cat {
         SettingsCategory::Proton => proton_update_badge_count(proton),
+        SettingsCategory::DolphinHud => hud_update_badge_count(hud),
         SettingsCategory::Updates => app_update_badge_count(app_update),
         SettingsCategory::General
         | SettingsCategory::Downloads
@@ -186,6 +200,7 @@ pub enum SettingsCategory {
     Downloads,
     Storage,
     Proton,
+    DolphinHud,
     Prefixes,
     Xxmi,
     Updates,
@@ -194,11 +209,12 @@ pub enum SettingsCategory {
 
 impl SettingsCategory {
     /// Ordered list of all settings categories in the left rail.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::General,
         Self::Downloads,
         Self::Storage,
         Self::Proton,
+        Self::DolphinHud,
         Self::Prefixes,
         Self::Xxmi,
         Self::Updates,
@@ -212,6 +228,7 @@ impl SettingsCategory {
             Self::Downloads => "Downloads",
             Self::Storage => "Paths & Storage",
             Self::Proton => "Dolphin Proton",
+            Self::DolphinHud => "Dolphin HUD",
             Self::Prefixes => "Prefix Management",
             Self::Xxmi => "XXMI Mods",
             Self::Updates => "Launcher Updates",
@@ -226,6 +243,7 @@ impl SettingsCategory {
             Self::Downloads => "Concurrent workers, bandwidth limit, and background downloads.",
             Self::Storage => "Default game installation and Wine prefix directories.",
             Self::Proton => "Managed Wine/Proton runtime status and updates.",
+            Self::DolphinHud => "In-game FPS, hardware telemetry overlay, and updates.",
             Self::Prefixes => "Shared prefix overview and per-game Wine data cleanup.",
             Self::Xxmi => "Official GitHub 3DMigoto mod loader packages and per-game toggles.",
             Self::Updates => "Update channel, startup check, and in-place launcher updates.",
@@ -240,6 +258,7 @@ impl SettingsCategory {
             Self::Downloads => "icons/download.svg",
             Self::Storage => "icons/folder.svg",
             Self::Proton => "icons/cpu.svg",
+            Self::DolphinHud => "icons/monitor.svg",
             Self::Prefixes => "icons/layers.svg",
             Self::Xxmi => "icons/sliders.svg",
             Self::Updates => "icons/refresh.svg",
@@ -273,6 +292,9 @@ pub enum SettingsRow {
     ProtonCheckUpdate,
     ProtonInstallOrUpdate,
     ProtonRepair,
+    HudCheckUpdate,
+    HudInstallOrUpdate,
+    HudRepair,
     UpdateChannel,
     AutoCheckUpdates,
     CheckForUpdates,
@@ -337,6 +359,7 @@ pub struct SettingsPanel {
     pending_scroll_to_focus: bool,
     text_edit: TwoStageEditState,
     expanded_proton_changelog: Option<String>,
+    expanded_hud_changelog: Option<String>,
     expanded_launcher_changelog: Option<String>,
     system_info_copied: bool,
 }
@@ -494,6 +517,7 @@ impl SettingsPanel {
             pending_scroll_to_focus: false,
             text_edit: TwoStageEditState::default(),
             expanded_proton_changelog: None,
+            expanded_hud_changelog: None,
             expanded_launcher_changelog: None,
             system_info_copied: false,
         }
@@ -597,6 +621,19 @@ impl SettingsPanel {
         cx.notify();
     }
 
+    /// Switches directly to the `Dolphin HUD` settings category and focuses its first action row.
+    pub fn focus_dolphin_hud(&mut self, cx: &mut Context<Self>) {
+        self.active_category = SettingsCategory::DolphinHud;
+        self.active_zone = SettingsFocusZone::Content;
+        self.focused_row = self.focus_rows(cx).into_iter().next();
+        self.confirm_choice_confirm = false;
+        self.text_edit.reset();
+        self.state.cancel_delete_prefix();
+        self.state.cancel_delete_game_in_prefix();
+        self.pending_scroll_to_focus = true;
+        cx.notify();
+    }
+
     /// Resets category, focus zone, inline confirmation, text-edit state, and cached bounds.
     pub fn reset_state(&mut self) {
         self.active_category = SettingsCategory::General;
@@ -658,6 +695,23 @@ impl SettingsPanel {
                     rows.push(SettingsRow::ProtonInstallOrUpdate);
                     if show_repair {
                         rows.push(SettingsRow::ProtonRepair);
+                    }
+                }
+                rows
+            }
+            SettingsCategory::DolphinHud => {
+                let sess = self.session.read(cx);
+                let op_active = Self::hud_operation_active(&sess.dolphin_hud);
+                let disabled = Self::hud_actions_disabled(&sess.dolphin_hud, sess.running_state);
+                let show_repair = Self::hud_show_repair(&sess.dolphin_hud);
+                let mut rows = Vec::new();
+                if !op_active {
+                    rows.push(SettingsRow::HudCheckUpdate);
+                }
+                if !disabled {
+                    rows.push(SettingsRow::HudInstallOrUpdate);
+                    if show_repair {
+                        rows.push(SettingsRow::HudRepair);
                     }
                 }
                 rows
@@ -1135,6 +1189,18 @@ impl SettingsPanel {
             }
             SettingsRow::ProtonRepair => {
                 self.repair_proton(cx);
+            }
+            SettingsRow::HudCheckUpdate => {
+                self.check_dolphin_hud_update(cx);
+            }
+            SettingsRow::HudInstallOrUpdate => {
+                let hud = self.session.read(cx).dolphin_hud.clone();
+                if !Self::hud_update_disabled(&hud) {
+                    self.install_or_update_dolphin_hud(cx);
+                }
+            }
+            SettingsRow::HudRepair => {
+                self.repair_dolphin_hud(cx);
             }
             SettingsRow::XxmiMasterToggle => {
                 let next = !self.session.read(cx).xxmi.enabled;
@@ -1916,6 +1982,107 @@ impl SettingsPanel {
         proton.installed
             && proton.health == ProtonHealth::Healthy
             && !proton.update_available
+    }
+
+    fn check_dolphin_hud_update(&mut self, cx: &mut Context<Self>) {
+        let backend = Arc::clone(&self.backend);
+        let session = self.session.clone();
+        cx.spawn(async move |_, cx| match backend.check_dolphin_hud_update().await {
+            Ok(status) => {
+                session.update(cx, |sess, cx| {
+                    sess.dolphin_hud = status;
+                    cx.notify();
+                });
+            }
+            Err(err) => {
+                session.update(cx, |sess, cx| {
+                    sess.push_notification(
+                        "Failed to check for Dolphin HUD updates",
+                        true,
+                        Some(err.to_string()),
+                        "ui::gamepad_settings",
+                    );
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn install_or_update_dolphin_hud(&mut self, cx: &mut Context<Self>) {
+        let backend = Arc::clone(&self.backend);
+        let session = self.session.clone();
+        cx.spawn(async move |_, cx| match backend.install_or_update_dolphin_hud().await {
+            Ok(status) => {
+                session.update(cx, |sess, cx| {
+                    sess.dolphin_hud = status;
+                    cx.notify();
+                });
+            }
+            Err(err) => {
+                session.update(cx, |sess, cx| {
+                    sess.push_notification(
+                        "Failed to install/update Dolphin HUD",
+                        true,
+                        Some(err.to_string()),
+                        "ui::gamepad_settings",
+                    );
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn repair_dolphin_hud(&mut self, cx: &mut Context<Self>) {
+        let backend = Arc::clone(&self.backend);
+        let session = self.session.clone();
+        cx.spawn(async move |_, cx| match backend.repair_dolphin_hud().await {
+            Ok(status) => {
+                session.update(cx, |sess, cx| {
+                    sess.dolphin_hud = status;
+                    cx.notify();
+                });
+            }
+            Err(err) => {
+                session.update(cx, |sess, cx| {
+                    sess.push_notification(
+                        "Failed to repair Dolphin HUD",
+                        true,
+                        Some(err.to_string()),
+                        "ui::gamepad_settings",
+                    );
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn hud_operation_active(hud: &DolphinHudStatus) -> bool {
+        matches!(
+            hud.operation,
+            DolphinHudOperationState::Checking
+                | DolphinHudOperationState::Downloading { .. }
+                | DolphinHudOperationState::Verifying
+                | DolphinHudOperationState::Extracting
+        )
+    }
+
+    fn hud_show_repair(hud: &DolphinHudStatus) -> bool {
+        hud.installed
+            || hud.health == DolphinHudHealth::Corrupted
+            || matches!(hud.operation, DolphinHudOperationState::Failed(_))
+    }
+
+    fn hud_actions_disabled(hud: &DolphinHudStatus, running_state: RunningState) -> bool {
+        Self::hud_operation_active(hud) || running_state != RunningState::Idle
+    }
+
+    fn hud_update_disabled(hud: &DolphinHudStatus) -> bool {
+        hud.installed
+            && hud.health == DolphinHudHealth::Healthy
+            && !hud.update_available
     }
 
     fn set_update_channel(&mut self, channel: UpdateChannel, cx: &mut Context<Self>) {
@@ -3122,7 +3289,409 @@ impl SettingsPanel {
             "proton",
             &native_proton.changelog_history,
             PROTON_RELEASES_URL,
-            true,
+            ChangelogScope::Proton,
+            t,
+            cx,
+        ));
+
+        items
+    }
+
+    fn render_dolphin_hud_category(
+        &self,
+        t: &DesignTokens,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let (hud, running_state) = {
+            let sess = self.session.read(cx);
+            (sess.dolphin_hud.clone(), sess.running_state)
+        };
+        let op_active = Self::hud_operation_active(&hud);
+        let actions_disabled = Self::hud_actions_disabled(&hud, running_state);
+        let show_repair = Self::hud_show_repair(&hud);
+
+        let (badge_text, badge_color) = match &hud.operation {
+            DolphinHudOperationState::Checking => ("Checking...", t.colors.text_secondary),
+            DolphinHudOperationState::Downloading { .. } => {
+                ("Downloading...", t.colors.accent_primary)
+            }
+            DolphinHudOperationState::Verifying => ("Verifying...", t.colors.accent_primary),
+            DolphinHudOperationState::Extracting => ("Extracting...", t.colors.accent_primary),
+            DolphinHudOperationState::Failed(_) => ("Failed", t.colors.danger),
+            DolphinHudOperationState::Idle => match hud.health {
+                DolphinHudHealth::NotInstalled => ("Not Installed", t.colors.text_muted),
+                DolphinHudHealth::Corrupted => ("Corrupted", t.colors.danger),
+                DolphinHudHealth::Healthy if hud.update_available => {
+                    ("Update Available", t.colors.accent_primary)
+                }
+                DolphinHudHealth::Healthy => ("Up to Date", t.colors.success),
+            },
+        };
+
+        let version_line = match (hud.version.as_deref(), hud.latest_version.as_deref()) {
+            (Some(installed), Some(latest)) if hud.update_available => {
+                format!("Installed: {installed} · Latest: {latest}")
+            }
+            (Some(installed), Some(latest)) => format!("Version: {installed} (Latest: {latest})"),
+            (Some(installed), None) => format!("Version: {installed}"),
+            (None, Some(latest)) => format!("Latest version available: {latest}"),
+            (None, None) => "No version installed yet".to_string(),
+        };
+
+        let mut items: Vec<AnyElement> = Vec::new();
+
+        // 0. Beta / Experimental Feature Warning Banner
+        items.push(
+            div()
+                .id("gp_set_hud_beta_banner")
+                .w_full()
+                .p(t.scale.space_md())
+                .bg(t.colors.bg_surface)
+                .border_1()
+                .border_color(t.colors.warning)
+                .rounded(t.radius.md)
+                .flex()
+                .flex_col()
+                .gap(t.scale.space_xxs())
+                .child(
+                    div()
+                        .text_size(t.typography.sm())
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(t.colors.warning)
+                        .child("Beta · Experimental Feature"),
+                )
+                .child(
+                    div()
+                        .text_size(t.typography.xs())
+                        .text_color(t.colors.text_secondary)
+                        .child(
+                            "Dolphin HUD is in early beta. Some games or drivers may show quirks. Press Insert in-game to open the HUD menu, or Alt + Insert to hide and show the overlay.",
+                        ),
+                )
+                .into_any_element(),
+        );
+
+        // 1. Overview Preview Card
+        items.push(
+            div()
+                .id("gp_set_hud_preview_card")
+                .w_full()
+                .p(t.scale.space_md())
+                .rounded(t.radius.md)
+                .bg(t.colors.bg_surface)
+                .border_1()
+                .border_color(t.colors.border_subtle)
+                .flex()
+                .flex_col()
+                .gap(t.scale.space_sm())
+                .child(
+                    div()
+                        .text_size(t.typography.sm())
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(t.colors.text_primary)
+                        .child("Overlay Overview"),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(gpui::px(240.0))
+                        .rounded(t.radius.sm)
+                        .bg(t.colors.bg_surface_elevated)
+                        .border_1()
+                        .border_color(t.colors.border_subtle)
+                        .overflow_hidden()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            img("previews/dolphin-hud-preview.png")
+                                .size_full()
+                                .rounded(t.radius.sm)
+                                .object_fit(gpui::ObjectFit::Contain),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(t.typography.xs())
+                        .text_color(t.colors.text_muted)
+                        .child("Enable per game in Game Settings → Compatibility once installed."),
+                )
+                .into_any_element(),
+        );
+
+        // 2. Runtime Status Card
+        let mut status_card = div()
+            .id("gp_set_hud_status_card")
+            .w_full()
+            .p(t.scale.space_md())
+            .rounded(t.radius.md)
+            .bg(t.colors.bg_surface)
+            .border_1()
+            .border_color(t.colors.border_subtle)
+            .flex()
+            .flex_col()
+            .gap(t.scale.space_xs())
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(t.scale.space_sm())
+                    .child(
+                        div()
+                            .text_size(t.typography.sm())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(t.colors.text_primary)
+                            .child("Overlay Status"),
+                    )
+                    .child(
+                        div()
+                            .px(t.scale.space_xs())
+                            .py(t.scale.space_xxs())
+                            .rounded(t.radius.sm)
+                            .bg(t.colors.bg_surface_elevated)
+                            .text_size(t.typography.xs())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(badge_color)
+                            .child(badge_text),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(t.typography.xs())
+                    .text_color(t.colors.text_secondary)
+                    .child(version_line),
+            );
+
+        if let Some(ref path) = hud.path {
+            status_card = status_card.child(
+                div()
+                    .text_size(t.typography.xs())
+                    .text_color(t.colors.text_muted)
+                    .truncate()
+                    .child(format!("Location: {path}")),
+            );
+        }
+
+        if let Some(ref detail) = hud.issue_detail {
+            status_card = status_card.child(
+                div()
+                    .text_size(t.typography.xs())
+                    .text_color(t.colors.danger)
+                    .child(detail.clone()),
+            );
+        }
+
+        match &hud.operation {
+            DolphinHudOperationState::Downloading {
+                bytes_downloaded,
+                total_bytes,
+                speed_bps,
+            } => {
+                let ratio = if *total_bytes > 0 {
+                    (*bytes_downloaded as f64 / *total_bytes as f64).clamp(0.0, 1.0) as f32
+                } else {
+                    0.0
+                };
+                let pct = (ratio * 100.0).round() as u8;
+                let kb_done = *bytes_downloaded as f64 / 1024.0;
+                let kb_total = *total_bytes as f64 / 1024.0;
+                let mb_speed = *speed_bps as f64 / (1024.0 * 1024.0);
+                let progress_label = if *total_bytes > 0 {
+                    format!("{pct}% · {kb_done:.0} KB / {kb_total:.0} KB · {mb_speed:.1} MB/s")
+                } else {
+                    format!("{kb_done:.0} KB · {mb_speed:.1} MB/s")
+                };
+                status_card =
+                    status_card.child(Self::render_progress_block(progress_label, ratio, t));
+            }
+            DolphinHudOperationState::Verifying => {
+                status_card = status_card.child(Self::render_progress_block(
+                    "Verifying SHA256 checksum...".to_string(),
+                    1.0,
+                    t,
+                ));
+            }
+            DolphinHudOperationState::Extracting => {
+                status_card = status_card.child(Self::render_progress_block(
+                    "Installing Dolphin HUD atomically...".to_string(),
+                    1.0,
+                    t,
+                ));
+            }
+            DolphinHudOperationState::Failed(msg) => {
+                status_card = status_card.child(
+                    div()
+                        .text_size(t.typography.xs())
+                        .text_color(t.colors.danger)
+                        .child(msg.clone()),
+                );
+            }
+            _ => {}
+        }
+
+        items.push(status_card.into_any_element());
+
+        // 3. Action Rows
+        if !op_active {
+            items.push(
+                self.row_container(
+                    "gp_set_row_hud_check",
+                    SettingsRow::HudCheckUpdate,
+                    cx,
+                    t,
+                )
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(t.scale.space_md())
+                .child(
+                    div()
+                        .text_size(t.typography.sm())
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(t.colors.text_primary)
+                        .child("Check for Updates"),
+                )
+                .child(
+                    Button::new("Check Update")
+                        .id("gp_set_hud_check_btn")
+                        .tone(ButtonTone::Secondary)
+                        .size(ButtonSize::Sm)
+                        .icon(
+                            svg()
+                                .path("icons/refresh.svg")
+                                .size(t.scale.icon_sm())
+                                .text_color(t.colors.text_primary),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.check_dolphin_hud_update(cx);
+                        })),
+                )
+                .into_any_element(),
+            );
+        }
+
+        if !actions_disabled {
+            let install_label = if !hud.installed { "Install" } else { "Update" };
+            let primary = !hud.installed || hud.update_available;
+            let update_disabled = Self::hud_update_disabled(&hud);
+            items.push(
+                self.row_container(
+                    "gp_set_row_hud_install_update",
+                    SettingsRow::HudInstallOrUpdate,
+                    cx,
+                    t,
+                )
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(t.scale.space_md())
+                .child(
+                    div()
+                        .text_size(t.typography.sm())
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(t.colors.text_primary)
+                        .child(if !hud.installed {
+                            "Install Dolphin HUD"
+                        } else {
+                            "Update Dolphin HUD"
+                        }),
+                )
+                .child(
+                    Button::new(install_label)
+                        .id("gp_set_hud_update_btn")
+                        .tone(if primary {
+                            ButtonTone::Primary
+                        } else {
+                            ButtonTone::Secondary
+                        })
+                        .size(ButtonSize::Sm)
+                        .disabled(update_disabled)
+                        .icon(
+                            svg()
+                                .path("icons/download.svg")
+                                .size(t.scale.icon_sm())
+                                .text_color(if update_disabled {
+                                    t.colors.text_muted
+                                } else if primary {
+                                    t.colors.text_on_accent
+                                } else {
+                                    t.colors.text_primary
+                                }),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.install_or_update_dolphin_hud(cx);
+                        })),
+                )
+                .into_any_element(),
+            );
+
+            if show_repair {
+                let repair_danger = hud.health == DolphinHudHealth::Corrupted
+                    || matches!(hud.operation, DolphinHudOperationState::Failed(_));
+                items.push(
+                    self.row_container(
+                        "gp_set_row_hud_repair",
+                        SettingsRow::HudRepair,
+                        cx,
+                        t,
+                    )
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(t.scale.space_md())
+                    .child(
+                        div()
+                            .text_size(t.typography.sm())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(t.colors.text_primary)
+                            .child("Repair Dolphin HUD"),
+                    )
+                    .child(
+                        Button::new("Repair")
+                            .id("gp_set_hud_repair_btn")
+                            .tone(if repair_danger {
+                                ButtonTone::Danger
+                            } else {
+                                ButtonTone::Secondary
+                            })
+                            .size(ButtonSize::Sm)
+                            .icon(
+                                svg()
+                                    .path("icons/sliders.svg")
+                                    .size(t.scale.icon_sm())
+                                    .text_color(if repair_danger {
+                                        t.colors.text_on_accent
+                                    } else {
+                                        t.colors.text_primary
+                                    }),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.repair_dolphin_hud(cx);
+                            })),
+                    )
+                    .into_any_element(),
+                );
+            }
+        }
+
+        if running_state != RunningState::Idle {
+            items.push(
+                div()
+                    .text_size(t.typography.xs())
+                    .text_color(t.colors.warning)
+                    .child("Close the game to Install/Update/Repair.")
+                    .into_any_element(),
+            );
+        }
+
+        // 4. Last 5 Releases Changelog Card
+        items.push(self.render_changelog_section(
+            "dolphin-hud",
+            &hud.changelog_history,
+            HUD_RELEASES_URL,
+            ChangelogScope::DolphinHud,
             t,
             cx,
         ));
@@ -3135,14 +3704,14 @@ impl SettingsPanel {
         scope: &'static str,
         entries: &[ReleaseChangelogEntry],
         repo_releases_url: &'static str,
-        is_proton: bool,
+        changelog_scope: ChangelogScope,
         t: &DesignTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let active_expanded = if is_proton {
-            self.expanded_proton_changelog.as_deref()
-        } else {
-            self.expanded_launcher_changelog.as_deref()
+        let active_expanded = match changelog_scope {
+            ChangelogScope::Proton => self.expanded_proton_changelog.as_deref(),
+            ChangelogScope::DolphinHud => self.expanded_hud_changelog.as_deref(),
+            ChangelogScope::Launcher => self.expanded_launcher_changelog.as_deref(),
         };
 
         let mut card = div()
@@ -3291,10 +3860,10 @@ impl SettingsPanel {
                         .py(t.scale.space_xs())
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            let slot = if is_proton {
-                                &mut this.expanded_proton_changelog
-                            } else {
-                                &mut this.expanded_launcher_changelog
+                            let slot = match changelog_scope {
+                                ChangelogScope::Proton => &mut this.expanded_proton_changelog,
+                                ChangelogScope::DolphinHud => &mut this.expanded_hud_changelog,
+                                ChangelogScope::Launcher => &mut this.expanded_launcher_changelog,
                             };
                             if is_expanded {
                                 *slot = Some(String::new());
@@ -4113,7 +4682,7 @@ impl SettingsPanel {
                 "launcher",
                 &app_update.changelog_history,
                 LAUNCHER_RELEASES_URL,
-                false,
+                ChangelogScope::Launcher,
                 t,
                 cx,
             ),
@@ -5262,15 +5831,23 @@ impl Render for SettingsPanel {
             .flex_col()
             .gap(t.scale.space_xs());
 
-        let (proton_status, app_update_status) = {
+        let (proton_status, hud_status, app_update_status) = {
             let sess = self.session.read(cx);
-            (sess.native_proton.clone(), sess.app_update.clone())
+            (
+                sess.native_proton.clone(),
+                sess.dolphin_hud.clone(),
+                sess.app_update.clone(),
+            )
         };
 
         for cat in SettingsCategory::ALL {
             let is_active = cat == self.active_category;
-            let badge_count =
-                settings_category_badge_count(cat, &proton_status, &app_update_status);
+            let badge_count = settings_category_badge_count(
+                cat,
+                &proton_status,
+                &hud_status,
+                &app_update_status,
+            );
             let is_focused = show_ring
                 && !self.has_inline_confirmation()
                 && self.active_zone == SettingsFocusZone::Rail
@@ -5406,6 +5983,7 @@ impl Render for SettingsPanel {
             SettingsCategory::Downloads => self.render_downloads_category(&t, cx),
             SettingsCategory::Storage => self.render_storage_category(cx),
             SettingsCategory::Proton => self.render_proton_category(&t, cx),
+            SettingsCategory::DolphinHud => self.render_dolphin_hud_category(&t, cx),
             SettingsCategory::Prefixes => self.render_prefixes_category(&t, cx),
             SettingsCategory::Xxmi => self.render_xxmi_category(&t, cx),
             SettingsCategory::Updates => self.render_updates_category(&t, cx),
@@ -5463,10 +6041,15 @@ mod tests {
     use crate::assets::DolphinAssets;
 
     #[test]
-    fn settings_category_badge_count_marks_only_proton_and_updates_categories() {
+    fn settings_category_badge_count_marks_only_proton_hud_and_updates_categories() {
         let proton = NativeProtonStatus {
             update_available: true,
             ..NativeProtonStatus::default()
+        };
+        let hud = DolphinHudStatus {
+            installed: true,
+            update_available: true,
+            ..DolphinHudStatus::default()
         };
         let app_update = AppUpdateStatus {
             update_available: true,
@@ -5480,7 +6063,9 @@ mod tests {
 
         for cat in SettingsCategory::ALL {
             let expected = match cat {
-                SettingsCategory::Proton | SettingsCategory::Updates => 1,
+                SettingsCategory::Proton
+                | SettingsCategory::DolphinHud
+                | SettingsCategory::Updates => 1,
                 SettingsCategory::General
                 | SettingsCategory::Downloads
                 | SettingsCategory::Storage
@@ -5489,17 +6074,18 @@ mod tests {
                 | SettingsCategory::About => 0,
             };
             assert_eq!(
-                settings_category_badge_count(cat, &proton, &app_update),
+                settings_category_badge_count(cat, &proton, &hud, &app_update),
                 expected
             );
             assert_eq!(
-                settings_category_badge_count(cat, &proton, &app_ready),
+                settings_category_badge_count(cat, &proton, &hud, &app_ready),
                 expected
             );
             assert_eq!(
                 settings_category_badge_count(
                     cat,
                     &NativeProtonStatus::default(),
+                    &DolphinHudStatus::default(),
                     &AppUpdateStatus::default()
                 ),
                 0
@@ -5770,6 +6356,7 @@ mod tests {
                             SettingsCategory::Downloads,
                             SettingsCategory::Storage,
                             SettingsCategory::Proton,
+                            SettingsCategory::DolphinHud,
                             SettingsCategory::Prefixes,
                             SettingsCategory::Xxmi,
                             SettingsCategory::Updates,
@@ -5882,7 +6469,7 @@ mod tests {
                         assert!(!panel.is_capturing_back());
 
                         // Navigate to Prefixes, enter Content, trigger inline confirmation
-                        for _ in 0..3 {
+                        for _ in 0..4 {
                             panel.handle_gamepad_command(
                                 GamepadCommand::Navigate(Direction::Down),
                                 window,
@@ -5960,7 +6547,7 @@ mod tests {
                 cx.update(|cx| {
                     let (win, _) = open_test_panel(cx, backend, vec![shared, legacy], Vec::new());
                     win.update(cx, |panel, window, cx| {
-                        for _ in 0..4 {
+                        for _ in 0..5 {
                             panel.handle_gamepad_command(
                                 GamepadCommand::Navigate(Direction::Down),
                                 window,
@@ -6115,7 +6702,7 @@ mod tests {
                 cx.update(|cx| {
                     let (win, _) = open_test_panel(cx, backend, vec![shared], Vec::new());
                     win.update(cx, |panel, window, cx| {
-                        for _ in 0..4 {
+                        for _ in 0..5 {
                             panel.handle_gamepad_command(
                                 GamepadCommand::Navigate(Direction::Down),
                                 window,
@@ -6277,8 +6864,8 @@ mod tests {
 
                 cx.update(|cx| {
                     win.update(cx, |panel, window, cx| {
-                        // Navigate rail down to Updates (6 steps from General)
-                        for _ in 0..6 {
+                        // Navigate rail down to Updates (7 steps from General)
+                        for _ in 0..7 {
                             panel.handle_gamepad_command(
                                 GamepadCommand::Navigate(Direction::Down),
                                 window,
@@ -6666,7 +7253,8 @@ mod tests {
 
     #[test]
     fn xxmi_category_rows_gate_enable_and_update_until_downloaded_and_outdated() {
-        assert_eq!(SettingsCategory::ALL.len(), 8);
+        assert_eq!(SettingsCategory::ALL.len(), 9);
+        assert!(SettingsCategory::ALL.contains(&SettingsCategory::DolphinHud));
         assert!(SettingsCategory::ALL.contains(&SettingsCategory::Xxmi));
 
         let backend = Arc::new(MockSettingsBackend::new());

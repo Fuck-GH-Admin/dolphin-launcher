@@ -9,6 +9,7 @@ pub use dolphin_app_state::NavigationState;
 pub struct NavigationEntity {
     pub state: NavigationState,
     pending_open_steamgriddb_settings: bool,
+    pending_open_dolphin_hud_settings: bool,
 }
 
 impl Deref for NavigationEntity {
@@ -57,6 +58,16 @@ impl NavigationEntity {
     pub fn take_open_steamgriddb_settings(&mut self) -> bool {
         std::mem::take(&mut self.pending_open_steamgriddb_settings)
     }
+
+    /// Requests a one-shot deep-link to Settings → Dolphin HUD.
+    pub fn request_open_dolphin_hud_settings(&mut self) {
+        self.pending_open_dolphin_hud_settings = true;
+    }
+
+    /// Consumes the pending Dolphin HUD Settings deep-link request (one-shot).
+    pub fn take_open_dolphin_hud_settings(&mut self) -> bool {
+        std::mem::take(&mut self.pending_open_dolphin_hud_settings)
+    }
 }
 
 #[cfg(test)]
@@ -71,5 +82,15 @@ mod tests {
         nav.request_open_steamgriddb_settings();
         assert!(nav.take_open_steamgriddb_settings());
         assert!(!nav.take_open_steamgriddb_settings());
+    }
+
+    #[test]
+    fn navigation_dolphin_hud_deeplink_is_one_shot() {
+        let mut nav = NavigationEntity::new();
+        assert!(!nav.take_open_dolphin_hud_settings());
+
+        nav.request_open_dolphin_hud_settings();
+        assert!(nav.take_open_dolphin_hud_settings());
+        assert!(!nav.take_open_dolphin_hud_settings());
     }
 }

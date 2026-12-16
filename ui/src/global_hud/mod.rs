@@ -200,6 +200,13 @@ impl GlobalHud {
             .update(cx, |p, cx| p.focus_steamgriddb_api_key(cx));
     }
 
+    /// Opens the Settings drawer and focuses the `Dolphin HUD` category.
+    pub fn open_settings_at_dolphin_hud(&mut self, cx: &mut Context<Self>) {
+        self.open_drawer(GlobalDrawer::Settings, cx);
+        self.settings_panel
+            .update(cx, |p, cx| p.focus_dolphin_hud(cx));
+    }
+
     /// Toggles the requested drawer: closes it if already active, otherwise opens it.
     pub fn toggle_drawer(&mut self, drawer: GlobalDrawer, cx: &mut Context<Self>) {
         if self.active_drawer == Some(drawer) {
@@ -410,8 +417,11 @@ impl Render for GlobalHud {
 
         let active_download_count = pending_download_count(&queue.snapshot);
         let download_progress = compute_download_ring_progress(queue);
-        let settings_update_count =
-            total_settings_update_badge_count(&sess.native_proton, &sess.app_update);
+        let settings_update_count = total_settings_update_badge_count(
+            &sess.native_proton,
+            &sess.dolphin_hud,
+            &sess.app_update,
+        );
         let notification_count = sess.notification_history().len();
 
         let bottom_inset = if self.is_gamepad_mode {
@@ -681,6 +691,48 @@ mod tests {
                         assert_eq!(panel.active_category(), SettingsCategory::General);
                         assert_eq!(panel.active_zone(), SettingsFocusZone::Content);
                         assert!(panel.is_capturing_back());
+                    })
+                    .expect("update GlobalHud window");
+                });
+
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+    }
+
+    #[test]
+    fn open_settings_at_dolphin_hud_opens_drawer_on_dolphin_hud_category() {
+        gpui_platform::headless().run(move |cx| {
+            cx.spawn(async move |cx| {
+                let win = cx.update(|cx| {
+                    cx.set_global(DesignTokens::default());
+                    cx.set_global(GamepadInputMode::default());
+                    let backend = settings_panel::test_mock_backend();
+                    let library = cx.new(|_| LibraryEntity(LibraryState::default()));
+                    let queue = cx.new(|_| QueueUiEntity(QueueState::default()));
+                    let session = cx.new(|_| SessionEntity(SessionState::default()));
+                    let opts = WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(bounds(
+                            point(Pixels::ZERO, Pixels::ZERO),
+                            size(Pixels::from(1280.0), Pixels::from(720.0)),
+                        ))),
+                        ..Default::default()
+                    };
+                    cx.open_window(opts, |_, cx| {
+                        cx.new(|cx| GlobalHud::new(backend, library, queue, session, cx))
+                    })
+                    .expect("open GlobalHud test window")
+                });
+
+                cx.update(|cx| {
+                    win.update(cx, |hud, _window, cx| {
+                        assert_eq!(hud.active_drawer(), None);
+                        hud.open_settings_at_dolphin_hud(cx);
+                        assert_eq!(hud.active_drawer(), Some(GlobalDrawer::Settings));
+                        let panel = hud.settings_panel().read(cx);
+                        assert_eq!(panel.active_category(), SettingsCategory::DolphinHud);
+                        assert_eq!(panel.active_zone(), SettingsFocusZone::Content);
                     })
                     .expect("update GlobalHud window");
                 });

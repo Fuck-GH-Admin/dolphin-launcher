@@ -447,6 +447,12 @@ impl RootShell {
                 this.global_hud
                     .update(cx, |hud, cx| hud.open_settings_at_steamgriddb(cx));
             }
+            let open_hud_settings =
+                nav_entity.update(cx, |nav, _| nav.take_open_dolphin_hud_settings());
+            if open_hud_settings {
+                this.global_hud
+                    .update(cx, |hud, cx| hud.open_settings_at_dolphin_hud(cx));
+            }
             cx.notify();
         })
         .detach();
