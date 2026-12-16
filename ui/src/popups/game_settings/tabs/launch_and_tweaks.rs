@@ -1,6 +1,6 @@
 use gpui::{
-    Context, InteractiveElement, ParentElement, Pixels, StatefulInteractiveElement, Styled,
-    StyledImage, Window, div, img, svg,
+    Context, InteractiveElement, IntoElement, ParentElement, Pixels, StatefulInteractiveElement,
+    Styled, StyledImage, Window, div, img, svg,
 };
 use dolphin_app_state::format_bytes;
 use dolphin_components::{Button, ButtonSize, ButtonTone, RadioItem};
@@ -277,19 +277,45 @@ impl GameSettingsModal {
         } else {
             "Dolphin HUD"
         };
-        let subtitle = if is_healthy {
-            match hud.version.as_deref() {
-                Some(ver) => format!(
-                    "Show in-game FPS and hardware telemetry overlay ({ver}). Press Insert in-game to configure."
-                ),
-                None => "Show in-game FPS and hardware telemetry overlay. Press Insert in-game to configure."
-                    .to_string(),
-            }
+        let subtitle_el: gpui::AnyElement = if is_healthy {
+            let keycap = |label: &'static str| {
+                div()
+                    .px(t.scale.space_xs())
+                    .py(t.scale.space_xxs())
+                    .rounded(t.radius.sm)
+                    .bg(t.colors.accent_soft)
+                    .border_1()
+                    .border_color(t.colors.accent_primary)
+                    .text_size(t.typography.xs())
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(t.colors.accent_primary)
+                    .child(label)
+            };
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(t.scale.space_xxs())
+                .text_size(t.typography.xs())
+                .text_color(t.colors.text_muted)
+                .child("Press")
+                .child(keycap("Insert"))
+                .child("in-game to open HUD menu ·")
+                .child(keycap("Alt + Insert"))
+                .child("to hide or show overlay.")
+                .into_any_element()
         } else if is_corrupted {
-            "Dolphin HUD installation needs repair in Settings before enabling.".to_string()
+            div()
+                .text_size(t.typography.xs())
+                .text_color(t.colors.danger)
+                .child("Dolphin HUD installation needs repair in Settings before enabling.")
+                .into_any_element()
         } else {
-            "Install Dolphin HUD in Settings to enable the in-game FPS and telemetry overlay."
-                .to_string()
+            div()
+                .text_size(t.typography.xs())
+                .text_color(t.colors.text_muted)
+                .child("Install Dolphin HUD in Settings to enable the in-game FPS and telemetry overlay.")
+                .into_any_element()
         };
 
         let trailing = if is_healthy {
@@ -409,16 +435,7 @@ impl GameSettingsModal {
                                         .child("Beta Feature"),
                                 ),
                         )
-                        .child(
-                            div()
-                                .text_size(t.typography.xs())
-                                .text_color(if is_corrupted {
-                                    t.colors.danger
-                                } else {
-                                    t.colors.text_muted
-                                })
-                                .child(subtitle),
-                        ),
+                        .child(subtitle_el),
                 )
                 .child(trailing),
         )
