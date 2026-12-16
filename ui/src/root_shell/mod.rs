@@ -1353,6 +1353,13 @@ impl Render for RootShell {
                 root = root.child(self.dialog_overlay.clone());
             }
 
+            if self.global_hud.read(cx).is_hud_preview_lightbox_open(cx) {
+                root = root.child(crate::global_hud::render_hud_preview_lightbox(
+                    self.global_hud.clone(),
+                    &t,
+                ));
+            }
+
             if let Some(overlay) = self.video_overlay.render(&t) {
                 root = root.child(overlay);
             }
@@ -1427,9 +1434,16 @@ impl Render for RootShell {
             root = root.child(self.dialog_overlay.clone());
         }
 
-        // Layer 5: Unified Navigation Guide Bar & Video Overlay
+        // Layer 5: Unified Navigation Guide Bar, Preview Lightbox & Video Overlay
         if let Some(guide_bar) = self.render_classic_guide_bar(cx) {
             root = root.child(guide_bar);
+        }
+
+        if self.global_hud.read(cx).is_hud_preview_lightbox_open(cx) {
+            root = root.child(crate::global_hud::render_hud_preview_lightbox(
+                self.global_hud.clone(),
+                &t,
+            ));
         }
 
         if let Some(overlay) = self.video_overlay.render(&t) {

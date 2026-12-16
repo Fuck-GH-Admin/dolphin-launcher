@@ -476,12 +476,7 @@ impl Render for GlobalHud {
         let hud_website = cx.entity();
         let hud_github = cx.entity();
 
-        let show_settings_lightbox = (self.active_drawer == Some(GlobalDrawer::Settings)
-            || self.closing_drawer == Some(GlobalDrawer::Settings))
-            && self.settings_panel.read(cx).is_hud_preview_lightbox_open();
-        let show_hud_lightbox = self.hud_preview_lightbox_open || show_settings_lightbox;
-        let has_drawer =
-            self.active_drawer.is_some() || self.closing_drawer.is_some() || show_hud_lightbox;
+        let has_drawer = self.active_drawer.is_some() || self.closing_drawer.is_some();
 
         // When no drawer is open or closing, avoid `.inset_0()` so pointer events pass through
         // cleanly to Classic Mode (`Sidebar`, `HomeOverlaysView`, `LibraryView`) and `GamepadShell`.
@@ -617,115 +612,118 @@ impl Render for GlobalHud {
             ));
         }
 
-        if show_hud_lightbox {
-            let hud_close = cx.entity();
-            let hud_close_btn = cx.entity();
-            root = root.child(
-                div()
-                    .id("global-hud-preview-lightbox-backdrop")
-                    .absolute()
-                    .inset_0()
-                    .backdrop_blur(t.scale.drawer_backdrop_blur())
-                    .bg(t.colors.bg_drawer_backdrop)
-                    .occlude()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .p(t.scale.space_xl())
-                    .cursor_pointer()
-                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        hud_close.update(cx, |this, cx| this.close_hud_preview_lightbox(cx));
-                    })
-                    .child(
-                        div()
-                            .id("global-hud-preview-lightbox-frame")
-                            .w(Pixels::from(940.0))
-                            .max_w(gpui::relative(0.80))
-                            .p(t.scale.space_md())
-                            .rounded(t.radius.lg)
-                            .bg(t.colors.bg_canvas)
-                            .border_1()
-                            .border_color(t.colors.border_strong)
-                            .flex()
-                            .flex_col()
-                            .gap(t.scale.space_sm())
-                            .cursor_default()
-                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                                cx.stop_propagation();
-                            })
-                            .on_click(|_, _, cx| {
-                                cx.stop_propagation();
-                            })
-                            .child(
-                                div()
-                                    .w_full()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap(t.scale.space_sm())
-                                    .child(
-                                        div()
-                                            .text_size(t.typography.sm())
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(t.colors.text_primary)
-                                            .child("Dolphin HUD — Overlay Overview"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("global-hud-preview-lightbox-close")
-                                            .px(t.scale.space_xs())
-                                            .py(t.scale.space_xxs())
-                                            .rounded(t.radius.md)
-                                            .bg(t.colors.bg_surface_elevated)
-                                            .border_1()
-                                            .border_color(t.colors.border_subtle)
-                                            .hover(|s| {
-                                                s.bg(t.colors.bg_surface_hover)
-                                                    .border_color(t.colors.accent_primary)
-                                            })
-                                            .cursor_pointer()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .on_click(move |_, _, cx| {
-                                                cx.stop_propagation();
-                                                hud_close_btn.update(cx, |this, cx| {
-                                                    this.close_hud_preview_lightbox(cx);
-                                                });
-                                            })
-                                            .child(
-                                                gpui::svg()
-                                                    .path("icons/x.svg")
-                                                    .size(t.scale.icon_sm())
-                                                    .text_color(t.colors.text_primary),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .w_full()
-                                    .h(Pixels::from(512.0))
-                                    .max_h(gpui::relative(0.72))
-                                    .rounded(t.radius.md)
-                                    .bg(t.colors.bg_surface_elevated)
-                                    .border_1()
-                                    .border_color(t.colors.border_subtle)
-                                    .overflow_hidden()
-                                    .child(
-                                        gpui::img("previews/dolphin-hud-preview.png")
-                                            .size_full()
-                                            .rounded(t.radius.md)
-                                            .object_fit(gpui::ObjectFit::Contain),
-                                    ),
-                            ),
-                    ),
-            );
-        }
-
         root
     }
+}
+
+/// Renders the full-window blurred Dolphin HUD preview lightbox above all drawers and modals.
+pub fn render_hud_preview_lightbox(
+    global_hud: Entity<GlobalHud>,
+    t: &DesignTokens,
+) -> gpui::AnyElement {
+    let hud_close = global_hud.clone();
+    let hud_close_btn = global_hud;
+    div()
+        .id("global-hud-preview-lightbox-backdrop")
+        .absolute()
+        .inset_0()
+        .backdrop_blur(t.scale.drawer_backdrop_blur())
+        .bg(t.colors.bg_drawer_backdrop)
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(t.scale.space_xl())
+        .cursor_pointer()
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            hud_close.update(cx, |this, cx| this.close_hud_preview_lightbox(cx));
+        })
+        .child(
+            div()
+                .id("global-hud-preview-lightbox-frame")
+                .w(Pixels::from(940.0))
+                .max_w(gpui::relative(0.80))
+                .p(t.scale.space_md())
+                .rounded(t.radius.lg)
+                .bg(t.colors.bg_canvas)
+                .border_1()
+                .border_color(t.colors.border_strong)
+                .flex()
+                .flex_col()
+                .gap(t.scale.space_sm())
+                .cursor_default()
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                    cx.stop_propagation();
+                })
+                .on_click(|_, _, cx| {
+                    cx.stop_propagation();
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(t.scale.space_sm())
+                        .child(
+                            div()
+                                .text_size(t.typography.sm())
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(t.colors.text_primary)
+                                .child("Dolphin HUD — Overlay Overview"),
+                        )
+                        .child(
+                            div()
+                                .id("global-hud-preview-lightbox-close")
+                                .px(t.scale.space_xs())
+                                .py(t.scale.space_xxs())
+                                .rounded(t.radius.md)
+                                .bg(t.colors.bg_surface_elevated)
+                                .border_1()
+                                .border_color(t.colors.border_subtle)
+                                .hover(|s| {
+                                    s.bg(t.colors.bg_surface_hover)
+                                        .border_color(t.colors.accent_primary)
+                                })
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    hud_close_btn.update(cx, |this, cx| {
+                                        this.close_hud_preview_lightbox(cx);
+                                    });
+                                })
+                                .child(
+                                    gpui::svg()
+                                        .path("icons/x.svg")
+                                        .size(t.scale.icon_sm())
+                                        .text_color(t.colors.text_primary),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(Pixels::from(512.0))
+                        .max_h(gpui::relative(0.72))
+                        .rounded(t.radius.md)
+                        .bg(t.colors.bg_surface_elevated)
+                        .border_1()
+                        .border_color(t.colors.border_subtle)
+                        .overflow_hidden()
+                        .child(
+                            gpui::img("previews/dolphin-hud-preview.png")
+                                .size_full()
+                                .rounded(t.radius.md)
+                                .object_fit(gpui::ObjectFit::Contain),
+                        ),
+                ),
+        )
+        .into_any_element()
 }
 
 #[cfg(test)]
