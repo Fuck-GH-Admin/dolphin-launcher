@@ -1,7 +1,8 @@
-use gpui::{Context, ParentElement, Styled, Window, div};
+use gpui::{Context, ParentElement, Styled, Window, div, svg};
 use dolphin_app_state::format_bytes;
-use dolphin_components::RadioItem;
+use dolphin_components::{Button, ButtonSize, ButtonTone, RadioItem};
 use dolphin_components::tokens::DesignTokens;
+use dolphin_domain::DolphinHudHealth;
 use dolphin_game_settings_ctrl::resolve_active_wuwa_quality;
 
 use crate::popups::game_settings::SettingsFocusTarget;
@@ -246,121 +247,129 @@ impl GameSettingsModal {
         )
     }
 
+    pub(crate) fn open_dolphin_hud_settings_from_compat(&mut self, cx: &mut Context<Self>) {
+        self.edit_state.reset();
+        let embedded = self.embedded_mode;
+        self.navigation.update(cx, |nav, cx| {
+            if !embedded {
+                nav.close_popup();
+            }
+            nav.request_open_dolphin_hud_settings();
+            cx.notify();
+        });
+    }
+
     pub(crate) fn render_compat_tab(
         &mut self,
         t: &DesignTokens,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(t.scale.space_md())
-                    .child(
-                        div()
-                            .p(t.scale.space_md())
-                            .bg(t.colors.bg_surface)
-                            .border_1()
-                            .border_color(t.colors.border_subtle)
-                            .rounded(t.radius.md)
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(t.typography.body())
-                                    .text_color(t.colors.text_primary)
-                                    .child("Enable MangoHud Overlay"),
-                            )
-                            .child(self.gamepad_focus_ring(
-                                SettingsFocusTarget::Mangohud,
-                                t,
-                                cx,
-                                focusable_toggle(
-                                    "gs_mangohud_toggle",
-                                    &self.mangohud_toggle_focus,
-                                    self.mangohud_toggle.clone(),
-                                    window,
-                                    cx,
-                                ),
-                            )),
+        let hud = self.session.read(cx).dolphin_hud.clone();
+        let is_healthy = hud.health == DolphinHudHealth::Healthy;
+        let is_corrupted = hud.health == DolphinHudHealth::Corrupted;
+
+        let title = if is_healthy {
+            "Enable Dolphin HUD"
+        } else {
+            "Dolphin HUD"
+        };
+        let subtitle = if is_healthy {
+            match hud.version.as_deref() {
+                Some(ver) => format!(
+                    "Show in-game FPS and hardware telemetry overlay ({ver}). Press Insert in-game to configure."
+                ),
+                None => "Show in-game FPS and hardware telemetry overlay. Press Insert in-game to configure."
+                    .to_string(),
+            }
+        } else if is_corrupted {
+            "Dolphin HUD installation needs repair in Settings before enabling.".to_string()
+        } else {
+            "Install Dolphin HUD in Settings to enable the in-game FPS and telemetry overlay."
+                .to_string()
+        };
+
+        let trailing = if is_healthy {
+            self.gamepad_focus_ring(
+                SettingsFocusTarget::DolphinHud,
+                t,
+                cx,
+                focusable_toggle(
+                    "gs_dolphin_hud_toggle",
+                    &self.dolphin_hud_toggle_focus,
+                    self.dolphin_hud_toggle.clone(),
+                    window,
+                    cx,
+                ),
+            )
+        } else {
+            let btn_label = if is_corrupted { "Repair" } else { "Download" };
+            let tone = if is_corrupted {
+                ButtonTone::Danger
+            } else {
+                ButtonTone::Primary
+            };
+            self.gamepad_focus_ring(
+                SettingsFocusTarget::DolphinHud,
+                t,
+                cx,
+                Button::new(btn_label)
+                    .id("gs_dolphin_hud_download_btn")
+                    .tone(tone)
+                    .size(ButtonSize::Sm)
+                    .icon(
+                        svg()
+                            .path(if is_corrupted {
+                                "icons/sliders.svg"
+                            } else {
+                                "icons/download.svg"
+                            })
+                            .size(t.scale.icon_sm())
+                            .text_color(t.colors.text_on_accent),
                     )
-                    .child(
-                        div()
-                            .p(t.scale.space_md())
-                            .bg(t.colors.bg_surface)
-                            .border_1()
-                            .border_color(t.colors.border_subtle)
-                            .rounded(t.radius.md)
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(t.typography.body())
-                                    .text_color(t.colors.text_primary)
-                                    .child("Enable GameMode (Feral)"),
-                            )
-                            .child(self.gamepad_focus_ring(
-                                SettingsFocusTarget::Gamemode,
-                                t,
-                                cx,
-                                focusable_toggle(
-                                    "gs_gamemode_toggle",
-                                    &self.gamemode_toggle_focus,
-                                    self.gamemode_toggle.clone(),
-                                    window,
-                                    cx,
-                                ),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .p(t.scale.space_md())
-                            .bg(t.colors.bg_surface)
-                            .border_1()
-                            .border_color(t.colors.border_subtle)
-                            .rounded(t.radius.md)
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(t.typography.body())
-                                    .text_color(t.colors.text_primary)
-                                    .child("Enable Gamescope Micro-Compositor"),
-                            )
-                            .child(self.gamepad_focus_ring(
-                                SettingsFocusTarget::Gamescope,
-                                t,
-                                cx,
-                                focusable_toggle(
-                                    "gs_gamescope_toggle",
-                                    &self.gamescope_toggle_focus,
-                                    self.gamescope_toggle.clone(),
-                                    window,
-                                    cx,
-                                ),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(t.scale.space_xxs())
-                            .child(
-                                div()
-                                    .text_size(t.typography.xs())
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(t.colors.text_secondary)
-                                    .child("Gamescope Arguments"),
-                            )
-                            .child(self.gamepad_focus_ring(
-                                SettingsFocusTarget::GamescopeArgs,
-                                t,
-                                cx,
-                                self.gamescope_args_input.clone(),
-                            )),
-                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_dolphin_hud_settings_from_compat(cx);
+                    })),
+            )
+        };
+
+        div().flex().flex_col().gap(t.scale.space_md()).child(
+            div()
+                .p(t.scale.space_md())
+                .bg(t.colors.bg_surface)
+                .border_1()
+                .border_color(t.colors.border_subtle)
+                .rounded(t.radius.md)
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(t.scale.space_md())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(t.scale.space_xxs())
+                        .child(
+                            div()
+                                .text_size(t.typography.body())
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(t.colors.text_primary)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .text_size(t.typography.xs())
+                                .text_color(if is_corrupted {
+                                    t.colors.danger
+                                } else {
+                                    t.colors.text_muted
+                                })
+                                .child(subtitle),
+                        ),
+                )
+                .child(trailing),
+        )
     }
 }

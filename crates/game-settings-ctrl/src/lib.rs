@@ -9,9 +9,10 @@ use dolphin_domain::{
     UninstallOptions, WuwaQualityTier, normalize_shader_cache_size_gb,
 };
 
-/// Complete canonical list of visible Linux GameSettings tabs (Compatibility tab is hidden).
-pub const GAME_SETTING_TABS: [GameSettingTab; 5] = [
+/// Complete canonical list of visible Linux GameSettings tabs.
+pub const GAME_SETTING_TABS: [GameSettingTab; 6] = [
     GameSettingTab::Launch,
+    GameSettingTab::Compat,
     GameSettingTab::Shader,
     GameSettingTab::Manage,
     GameSettingTab::Appearance,
@@ -448,13 +449,14 @@ mod tests {
 
     #[test]
     fn game_setting_tabs_completeness() {
-        assert_eq!(GAME_SETTING_TABS.len(), 5);
+        assert_eq!(GAME_SETTING_TABS.len(), 6);
         assert_eq!(GAME_SETTING_TABS[0], GameSettingTab::Launch);
-        assert_eq!(GAME_SETTING_TABS[1], GameSettingTab::Shader);
-        assert_eq!(GAME_SETTING_TABS[2], GameSettingTab::Manage);
-        assert_eq!(GAME_SETTING_TABS[3], GameSettingTab::Appearance);
-        assert_eq!(GAME_SETTING_TABS[4], GameSettingTab::Uninstall);
-        assert!(!GAME_SETTING_TABS.contains(&GameSettingTab::Compat));
+        assert_eq!(GAME_SETTING_TABS[1], GameSettingTab::Compat);
+        assert_eq!(GAME_SETTING_TABS[2], GameSettingTab::Shader);
+        assert_eq!(GAME_SETTING_TABS[3], GameSettingTab::Manage);
+        assert_eq!(GAME_SETTING_TABS[4], GameSettingTab::Appearance);
+        assert_eq!(GAME_SETTING_TABS[5], GameSettingTab::Uninstall);
+        assert!(GAME_SETTING_TABS.contains(&GameSettingTab::Compat));
         assert_eq!(game_setting_tab_label(GameSettingTab::Shader), "Shader");
         assert_eq!(
             game_setting_tab_label(GameSettingTab::Appearance),
@@ -463,6 +465,7 @@ mod tests {
 
         for tab in [
             GameSettingTab::Launch,
+            GameSettingTab::Compat,
             GameSettingTab::Shader,
             GameSettingTab::Manage,
             GameSettingTab::Appearance,
@@ -472,8 +475,8 @@ mod tests {
             assert!(!game_setting_tab_label(tab).is_empty());
         }
 
-        assert_eq!(next_tab_index(0, true), 4);
-        assert_eq!(next_tab_index(4, false), 0);
+        assert_eq!(next_tab_index(0, true), 5);
+        assert_eq!(next_tab_index(5, false), 0);
     }
 
     #[test]

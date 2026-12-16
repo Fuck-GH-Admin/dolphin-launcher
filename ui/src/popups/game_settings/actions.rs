@@ -231,6 +231,7 @@ impl GameSettingsModal {
             self.ctrl.active_wuwa_quality,
             self.ctrl.active_shader_cache_size_gb,
         );
+        patch.enable_dolphin_hud = Some(self.dolphin_hud_toggle.read(cx).checked);
         let appearance_patch = super::tabs::appearance_tab::build_appearance_patch(
             &self.appearance_initial_display_name,
             self.appearance_display_name_input.read(cx).text(),
@@ -632,10 +633,7 @@ impl GameSettingsModal {
                 rows.push(vec![SettingsFocusTarget::EnvVars]);
             }
             GameSettingTab::Compat => {
-                rows.push(vec![SettingsFocusTarget::Mangohud]);
-                rows.push(vec![SettingsFocusTarget::Gamemode]);
-                rows.push(vec![SettingsFocusTarget::Gamescope]);
-                rows.push(vec![SettingsFocusTarget::GamescopeArgs]);
+                rows.push(vec![SettingsFocusTarget::DolphinHud]);
             }
             GameSettingTab::Shader => {
                 rows.push(vec![SettingsFocusTarget::ShaderSizeDropdown]);
@@ -1157,6 +1155,18 @@ impl GameSettingsModal {
                         self.confirm_overlay_confirm_selected = false;
                         self.request_wuwa_quality_download(tier, cx);
                     }
+                }
+            }
+            SettingsFocusTarget::DolphinHud => {
+                let is_healthy = self.session.read(cx).dolphin_hud.health
+                    == dolphin_domain::DolphinHudHealth::Healthy;
+                if is_healthy {
+                    self.dolphin_hud_toggle.update(cx, |t, cx| {
+                        t.checked = !t.checked;
+                        cx.notify();
+                    });
+                } else {
+                    self.open_dolphin_hud_settings_from_compat(cx);
                 }
             }
             SettingsFocusTarget::Mangohud => {
