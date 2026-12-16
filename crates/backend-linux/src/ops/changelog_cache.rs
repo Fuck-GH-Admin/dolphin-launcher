@@ -108,7 +108,11 @@ pub fn hud_changelog_cache_path(cache_dir: &Path) -> PathBuf {
 /// filtering out internal/non-version releases such as `build-cache` or `nightly`.
 pub fn is_release_version_tag(tag: &str) -> bool {
     let trimmed = tag.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+    {
         return false;
     }
     if let Some(rest) = trimmed.strip_prefix('v').or_else(|| trimmed.strip_prefix('V')) {

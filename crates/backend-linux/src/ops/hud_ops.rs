@@ -342,6 +342,26 @@ fn validate_archive_symlink_target(entry_rel_path: &Path, link_target: &Path) ->
             }
         }
     }
+    if depth <= 0 {
+        return Err(format!(
+            "Symlink target resolves to or outside archive root: {}",
+            link_target.display()
+        ));
+    }
+    Ok(())
+}
+
+fn validate_safe_version_dir_name(version: &str) -> Result<(), String> {
+    let trimmed = version.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+    {
+        return Err(format!("Unsafe Dolphin HUD version tag rejected: {version}"));
+    }
     Ok(())
 }
 
@@ -468,6 +488,7 @@ fn extract_and_install_atomic(
     install_base: &Path,
     version: &str,
 ) -> Result<PathBuf, String> {
+    validate_safe_version_dir_name(version)?;
     fs::create_dir_all(install_base)
         .map_err(|e| format!("Failed to create Dolphin HUD directory: {e}"))?;
 
@@ -496,11 +517,16 @@ fn extract_and_install_atomic(
                 .into_owned();
             validate_archive_rel_path(&rel_path)?;
 
+            let entry_type = entry.header().entry_type();
             if let Some(link_name) = entry
                 .link_name()
-                .map_err(|e| format!("Invalid tar symlink: {e}"))?
+                .map_err(|e| format!("Invalid tar link: {e}"))?
             {
-                validate_archive_symlink_target(&rel_path, &link_name)?;
+                if entry_type.is_symlink() {
+                    validate_archive_symlink_target(&rel_path, &link_name)?;
+                } else if entry_type.is_hard_link() {
+                    validate_archive_rel_path(&link_name)?;
+                }
             }
 
             entry
@@ -528,6 +554,14 @@ fn extract_and_install_atomic(
         };
 
         let extracted_so = extracted_root.join(HUD_LIB_FILENAME);
+        if fs::symlink_metadata(&extracted_so)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(true)
+        {
+            return Err(format!(
+                "Extracted {HUD_LIB_FILENAME} must be a regular file, not a symlink"
+            ));
+        }
         if !is_valid_elf64_file(&extracted_so) {
             return Err(format!(
                 "Extracted {HUD_LIB_FILENAME} is not a valid 64-bit ELF shared library"
@@ -1106,5 +1140,30 @@ impl LinuxBackend {
             .running_state
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = state;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_root_resolving_symlink_and_unsafe_version_tag() {
+        assert!(
+            validate_archive_symlink_target(Path::new("sub/up"), Path::new("..")).is_err(),
+            "symlink resolving to staging root (depth == 0) must be rejected"
+        );
+        assert!(
+            validate_archive_symlink_target(Path::new("sub/a"), Path::new("b")).is_ok(),
+            "in-directory relative symlink remains valid"
+        );
+        assert!(
+            !is_release_version_tag("v0.1.0/../evil"),
+            "version tag with path separator or .. must be rejected"
+        );
+        assert!(
+            !is_release_version_tag(r"v0.1.0\evil"),
+            "version tag with backslash must be rejected"
+        );
     }
 }

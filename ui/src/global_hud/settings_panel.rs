@@ -3394,7 +3394,7 @@ impl SettingsPanel {
                 .child(
                     div()
                         .w_full()
-                        .h(gpui::px(240.0))
+                        .h(Pixels::from(240.0))
                         .rounded(t.radius.sm)
                         .bg(t.colors.bg_surface_elevated)
                         .border_1()
