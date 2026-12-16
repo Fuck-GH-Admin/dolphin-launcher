@@ -118,7 +118,7 @@ fn prefix_folder_naming_and_imported_button_type() {
 #[test]
 fn builtin_catalog_and_new_events_work() {
     let entries = builtin_catalog_entries();
-    assert_eq!(entries.len(), 12);
+    assert_eq!(entries.len(), 13);
     assert_eq!(entries[0].id, "genshin");
     assert_eq!(entries[1].id, "hsr");
     assert_eq!(entries[2].id, "zzz");
@@ -131,11 +131,12 @@ fn builtin_catalog_and_new_events_work() {
     assert_eq!(entries[9].id, "aniimo");
     assert_eq!(entries[10].id, "petit_planet");
     assert_eq!(entries[11].id, "arknights");
+    assert_eq!(entries[12].id, "stella_sora");
     for entry in &entries {
         assert!(!entry.installed);
     }
 
-    assert_eq!(BUILTIN_CATALOG_SEEDS.len(), 12);
+    assert_eq!(BUILTIN_CATALOG_SEEDS.len(), 13);
 
     let err_io = BackendError::Io("disk error".into());
     assert_eq!(err_io, BackendError::Io("disk error".into()));

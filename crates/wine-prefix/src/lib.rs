@@ -630,6 +630,10 @@ pub fn game_appdata_subpaths(game_id: &str) -> &'static [&'static str] {
             "AppData/LocalLow/Yostar/Arknights_EN",
             "AppData/Local/Temp/Yostar/Arknights_EN",
         ],
+        "stella_sora" => &[
+            "AppData/LocalLow/YOSTAR (HONG KONG) LIMITED/StellaSora",
+            "AppData/Local/Temp/YOSTAR (HONG KONG) LIMITED/StellaSora",
+        ],
         _ => &[],
     }
 }

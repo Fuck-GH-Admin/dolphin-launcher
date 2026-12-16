@@ -127,6 +127,15 @@ pub const BUILTIN_CATALOG_SEEDS: &[CatalogSeed] = &[
         download_size_bytes: 4 * GB,
         installed_size_bytes: 22 * GB,
     },
+    CatalogSeed {
+        id: "stella_sora",
+        title: "Stella Sora",
+        description: "Top-down anime light-action RPG where you journey across Nova with charming Trekkers, conquer Monoliths, and build dynamic elemental squads.",
+        icon: "game_icons/stella_sora.png",
+        latest_version: "2.0.0",
+        download_size_bytes: 22 * GB,
+        installed_size_bytes: 22 * GB,
+    },
 ];
 
 /// Generates baseline [`GameEntry`] models from [`BUILTIN_CATALOG_SEEDS`] with `installed: false`.

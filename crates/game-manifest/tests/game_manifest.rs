@@ -2,9 +2,9 @@ use dolphin_domain::ManifestProviderKind;
 use dolphin_game_manifest::{builtin_game_manifests, GameManifestRegistry};
 
 #[test]
-fn test_builtin_manifests_cover_12_global_games_without_static_versions() {
+fn test_builtin_manifests_cover_13_global_games_without_static_versions() {
     let specs = builtin_game_manifests();
-    assert_eq!(specs.len(), 12);
+    assert_eq!(specs.len(), 13);
 
     for spec in &specs {
         assert!(
@@ -103,6 +103,14 @@ fn test_builtin_manifests_cover_12_global_games_without_static_versions() {
     assert_eq!(ak.global_app_id, "Arknights_EN");
     assert_eq!(ak.executable_rel_path, "Arknights.exe");
     assert!(ak.version_marker_file.is_none());
+
+    let ss = reg
+        .get("stella_sora")
+        .expect("stella_sora manifest missing");
+    assert_eq!(ss.provider, ManifestProviderKind::YostarCdn);
+    assert_eq!(ss.global_app_id, "StellaSora_EN");
+    assert_eq!(ss.executable_rel_path, "StellaSora.exe");
+    assert!(ss.version_marker_file.is_none());
 }
 
 #[test]

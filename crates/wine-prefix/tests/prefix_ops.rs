@@ -45,6 +45,14 @@ fn test_game_appdata_subpaths_and_detection_including_wuwa_kr_g153() {
     );
     assert!(game_appdata_subpaths("arknights").contains(&"AppData/LocalLow/Yostar/Arknights_EN"));
     assert!(game_appdata_subpaths("arknights").contains(&"AppData/Local/Temp/Yostar/Arknights_EN"));
+    assert!(
+        game_appdata_subpaths("stella_sora")
+            .contains(&"AppData/LocalLow/YOSTAR (HONG KONG) LIMITED/StellaSora")
+    );
+    assert!(
+        game_appdata_subpaths("stella_sora")
+            .contains(&"AppData/Local/Temp/YOSTAR (HONG KONG) LIMITED/StellaSora")
+    );
     assert!(game_appdata_subpaths("unknown").is_empty());
 
     let tmp = tempdir().expect("tempdir");

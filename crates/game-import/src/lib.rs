@@ -573,4 +573,20 @@ mod tests {
         let resolved = resolve_existing_install(&ak_dir, None, None).unwrap();
         assert_eq!(resolved.executable_path, ak_exe);
     }
+
+    #[test]
+    fn resolve_existing_install_filters_stella_sora_helpers_and_picks_main_exe() {
+        let tmp = tempdir().unwrap();
+        let ss_dir = tmp.path().join("StellaSora");
+        let ace_dir = ss_dir.join("AntiCheatExpert");
+        std::fs::create_dir_all(&ace_dir).unwrap();
+        std::fs::write(ace_dir.join("ACE-Setup64.exe"), b"MZ").unwrap();
+        std::fs::write(ace_dir.join("ACE-Service64.exe"), b"MZ").unwrap();
+        std::fs::write(ss_dir.join("UnityCrashHandler64.exe"), b"MZ").unwrap();
+        let ss_exe = ss_dir.join("StellaSora.exe");
+        std::fs::write(&ss_exe, b"MZ-stella-sora").unwrap();
+
+        let resolved = resolve_existing_install(&ss_dir, None, None).unwrap();
+        assert_eq!(resolved.executable_path, ss_exe);
+    }
 }

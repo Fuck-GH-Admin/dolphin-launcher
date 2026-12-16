@@ -1,4 +1,4 @@
-//! Pure built-in game API endpoint registry for all 12 supported Global titles.
+//! Pure built-in game API endpoint registry for all 13 supported Global titles.
 //!
 //! No local `manifests/*.json` files or static version strings are stored here;
 //! live versions are always resolved directly from each official game API.
@@ -15,7 +15,7 @@ fn str_vec(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_string()).collect()
 }
 
-/// Returns the pure Rust built-in API endpoint specs for all 12 supported Global games.
+/// Returns the pure Rust built-in API endpoint specs for all 13 supported Global games.
 ///
 /// Every spec intentionally sets `latest_version: None` so update checks always
 /// query the official live API instead of falling back to stale hardcoded versions.
@@ -659,6 +659,49 @@ pub fn builtin_game_manifests() -> Vec<GameManifestSpec> {
                 },
             },
         },
+        GameManifestSpec {
+            game_id: "stella_sora".to_string(),
+            title: "Stella Sora".to_string(),
+            description: None,
+            icon_url: None,
+            provider: ManifestProviderKind::YostarCdn,
+            global_app_id: "StellaSora_EN".to_string(),
+            launcher_id: None,
+            endpoint_url: "https://api-launcher-en.yo-star.com".to_string(),
+            secondary_endpoint_url: None,
+            media_endpoint_url: None,
+            extra_id: None,
+            executable_rel_path: "StellaSora.exe".to_string(),
+            default_preset_id: "stella_sora".to_string(),
+            minimal_components: Vec::new(),
+            exclude_prefixes: Vec::new(),
+            version_marker_file: None,
+            latest_version: None,
+            pack_index_urls: Vec::new(),
+            media_image_url: Some(
+                "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4813850/e12d7adadce4efbcd2dcc93aa8dbefdab48608f5/ss_e12d7adadce4efbcd2dcc93aa8dbefdab48608f5.1920x1080.jpg"
+                    .to_string(),
+            ),
+            overview: GameOverviewMetadata {
+                publisher: Some("Yostar Games".to_string()),
+                release_date: Some("2025-10-19".to_string()),
+                latest_update: Some("2026-12-01".to_string()),
+                text_languages: str_vec(&[
+                    "English",
+                    "Japanese",
+                    "Korean",
+                    "Chinese (Simplified)",
+                    "Chinese (Traditional)",
+                ]),
+                audio_languages: str_vec(&["Japanese"]),
+                links: GameOfficialLinks {
+                    website: Some("https://stellasora.global/".to_string()),
+                    youtube: Some("https://www.youtube.com/@StellaSoraEN".to_string()),
+                    discord: Some("https://discord.com/invite/stellasoraofficial".to_string()),
+                    instagram: None,
+                },
+            },
+        },
     ]
 }
 
@@ -712,7 +755,7 @@ mod tests {
     #[test]
     fn test_builtin_manifests_include_overview_metadata_and_no_static_versions() {
         let manifests = builtin_game_manifests();
-        assert_eq!(manifests.len(), 12);
+        assert_eq!(manifests.len(), 13);
         for spec in &manifests {
             assert!(
                 spec.latest_version.is_none(),
