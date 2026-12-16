@@ -385,10 +385,29 @@ impl GameSettingsModal {
                         .gap(t.scale.space_xxs())
                         .child(
                             div()
-                                .text_size(t.typography.body())
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(t.colors.text_primary)
-                                .child(title),
+                                .flex()
+                                .items_center()
+                                .gap(t.scale.space_xs())
+                                .child(
+                                    div()
+                                        .text_size(t.typography.body())
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(t.colors.text_primary)
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .px(t.scale.space_xs())
+                                        .py(t.scale.space_xxs())
+                                        .rounded(t.radius.sm)
+                                        .bg(t.colors.bg_surface_elevated)
+                                        .border_1()
+                                        .border_color(t.colors.warning)
+                                        .text_size(t.typography.xs())
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(t.colors.warning)
+                                        .child("Beta Feature"),
+                                ),
                         )
                         .child(
                             div()
