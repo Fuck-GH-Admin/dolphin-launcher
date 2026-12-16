@@ -19,8 +19,8 @@ use dolphin_gamepad::GamepadCommand;
 use dolphin_ui_sfx::UiSfxKind;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, AppContext, Context, Entity, FocusHandle, IntoElement, ParentElement, Pixels, Render,
-    Styled, Task, Window, div,
+    App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    Pixels, Render, StatefulInteractiveElement, Styled, StyledImage, Task, Window, div,
 };
 
 use crate::entities::{LibraryEntity, QueueUiEntity, SessionEntity};
@@ -94,6 +94,7 @@ impl GlobalHud {
 
         cx.observe(&queue, |_, _, cx| cx.notify()).detach();
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
+        cx.observe(&settings_panel, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<DesignTokens>(|_, cx| cx.notify())
             .detach();
         cx.observe_global::<GamepadInputMode>(|_, cx| cx.notify())
@@ -572,6 +573,49 @@ impl Render for GlobalHud {
             ));
         }
 
+        let show_hud_lightbox =
+            show_settings && self.settings_panel.read(cx).is_hud_preview_lightbox_open();
+        if show_hud_lightbox {
+            let panel_close = self.settings_panel.clone();
+            root = root.child(
+                div()
+                    .id("global-hud-preview-lightbox-backdrop")
+                    .absolute()
+                    .inset_0()
+                    .bg(t.colors.bg_drawer_backdrop)
+                    .occlude()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .p(t.scale.space_xl())
+                    .cursor_pointer()
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        panel_close.update(cx, |p, cx| p.close_hud_preview_lightbox(cx));
+                    })
+                    .child(
+                        div()
+                            .id("global-hud-preview-lightbox-image")
+                            .max_w(gpui::relative(0.92))
+                            .max_h(gpui::relative(0.90))
+                            .cursor_default()
+                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation();
+                            })
+                            .on_click(|_, _, cx| {
+                                cx.stop_propagation();
+                            })
+                            .child(
+                                gpui::img("previews/dolphin-hud-preview.png")
+                                    .max_w(gpui::relative(1.0))
+                                    .max_h(gpui::relative(1.0))
+                                    .object_fit(gpui::ObjectFit::Contain),
+                            ),
+                    ),
+            );
+        }
+
         root
     }
 }
@@ -733,8 +777,18 @@ mod tests {
                         let panel = hud.settings_panel().read(cx);
                         assert_eq!(panel.active_category(), SettingsCategory::DolphinHud);
                         assert_eq!(panel.active_zone(), SettingsFocusZone::Content);
+                        assert!(!panel.is_hud_preview_lightbox_open());
                     })
                     .expect("update GlobalHud window");
+                    win.update(cx, |hud, window, cx| {
+                        hud.settings_panel()
+                            .update(cx, |p, cx| p.open_hud_preview_lightbox(cx));
+                        assert!(hud.settings_panel().read(cx).is_hud_preview_lightbox_open());
+                        assert!(hud.settings_panel().read(cx).is_capturing_back());
+                        assert!(hud.handle_gamepad_command(GamepadCommand::Back, window, cx));
+                        assert!(!hud.settings_panel().read(cx).is_hud_preview_lightbox_open());
+                    })
+                    .expect("toggle lightbox");
                 });
 
                 cx.update(|cx| cx.quit());

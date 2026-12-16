@@ -361,6 +361,7 @@ pub struct SettingsPanel {
     expanded_proton_changelog: Option<String>,
     expanded_hud_changelog: Option<String>,
     expanded_launcher_changelog: Option<String>,
+    hud_preview_lightbox_open: bool,
     system_info_copied: bool,
 }
 
@@ -519,6 +520,7 @@ impl SettingsPanel {
             expanded_proton_changelog: None,
             expanded_hud_changelog: None,
             expanded_launcher_changelog: None,
+            hud_preview_lightbox_open: false,
             system_info_copied: false,
         }
     }
@@ -567,9 +569,31 @@ impl SettingsPanel {
 
     /// Returns `true` when `Back` (`B` / `Esc`) should be captured by the panel rather than closing the drawer.
     pub fn is_capturing_back(&self) -> bool {
-        self.is_editing_text()
+        self.hud_preview_lightbox_open
+            || self.is_editing_text()
             || self.has_inline_confirmation()
             || self.active_zone == SettingsFocusZone::Content
+    }
+
+    /// Returns `true` when the Dolphin HUD overview preview lightbox is open.
+    pub fn is_hud_preview_lightbox_open(&self) -> bool {
+        self.hud_preview_lightbox_open
+    }
+
+    /// Opens the frameless Dolphin HUD overview preview lightbox.
+    pub fn open_hud_preview_lightbox(&mut self, cx: &mut Context<Self>) {
+        if !self.hud_preview_lightbox_open {
+            self.hud_preview_lightbox_open = true;
+            cx.notify();
+        }
+    }
+
+    /// Closes the frameless Dolphin HUD overview preview lightbox.
+    pub fn close_hud_preview_lightbox(&mut self, cx: &mut Context<Self>) {
+        if self.hud_preview_lightbox_open {
+            self.hud_preview_lightbox_open = false;
+            cx.notify();
+        }
     }
 
     /// Dismisses active text-edit state, an inline confirmation banner, or steps back from `Content` to `Rail`.
@@ -596,6 +620,7 @@ impl SettingsPanel {
         self.active_zone = SettingsFocusZone::Rail;
         self.focused_row = None;
         self.confirm_choice_confirm = false;
+        self.hud_preview_lightbox_open = false;
         self.pending_scroll_to_focus = false;
         self.text_edit.reset();
         self.state.cancel_delete_prefix();
@@ -640,6 +665,7 @@ impl SettingsPanel {
         self.active_zone = SettingsFocusZone::Rail;
         self.focused_row = None;
         self.confirm_choice_confirm = false;
+        self.hud_preview_lightbox_open = false;
         self.pending_scroll_to_focus = false;
         self.text_edit.reset();
         self.state.cancel_delete_prefix();
@@ -818,6 +844,12 @@ impl SettingsPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.hud_preview_lightbox_open {
+            if matches!(cmd, GamepadCommand::Back | GamepadCommand::Confirm) {
+                self.close_hud_preview_lightbox(cx);
+            }
+            return true;
+        }
         if self.text_edit.is_editing() {
             if matches!(cmd, GamepadCommand::Back) {
                 return self.exit_text_edit(window, cx);
@@ -3393,16 +3425,22 @@ impl SettingsPanel {
                 )
                 .child(
                     div()
+                        .id("gp_set_hud_preview_thumb")
                         .w_full()
                         .h(Pixels::from(240.0))
                         .rounded(t.radius.sm)
                         .bg(t.colors.bg_surface_elevated)
                         .border_1()
                         .border_color(t.colors.border_subtle)
+                        .hover(|s| s.border_color(t.colors.accent_primary))
                         .overflow_hidden()
+                        .cursor_pointer()
                         .flex()
                         .items_center()
                         .justify_center()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_hud_preview_lightbox(cx);
+                        }))
                         .child(
                             img("previews/dolphin-hud-preview.png")
                                 .size_full()
