@@ -633,7 +633,10 @@ impl GameSettingsModal {
                 rows.push(vec![SettingsFocusTarget::EnvVars]);
             }
             GameSettingTab::Compat => {
-                rows.push(vec![SettingsFocusTarget::DolphinHud]);
+                rows.push(vec![
+                    SettingsFocusTarget::DolphinHudPreview,
+                    SettingsFocusTarget::DolphinHud,
+                ]);
             }
             GameSettingTab::Shader => {
                 rows.push(vec![SettingsFocusTarget::ShaderSizeDropdown]);
@@ -1156,6 +1159,12 @@ impl GameSettingsModal {
                         self.request_wuwa_quality_download(tier, cx);
                     }
                 }
+            }
+            SettingsFocusTarget::DolphinHudPreview => {
+                self.navigation.update(cx, |nav, cx| {
+                    nav.request_open_hud_preview_lightbox();
+                    cx.notify();
+                });
             }
             SettingsFocusTarget::DolphinHud => {
                 let is_healthy = self.session.read(cx).dolphin_hud.health

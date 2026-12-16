@@ -347,7 +347,10 @@ impl GameSettingsModal {
                 .items_center()
                 .justify_between()
                 .gap(t.scale.space_md())
-                .child(
+                .child(self.gamepad_focus_ring(
+                    SettingsFocusTarget::DolphinHudPreview,
+                    t,
+                    cx,
                     div()
                         .id("gs_compat_hud_preview_thumb")
                         .w(Pixels::from(128.0))
@@ -372,7 +375,7 @@ impl GameSettingsModal {
                                 .rounded(t.radius.sm)
                                 .object_fit(gpui::ObjectFit::Cover),
                         ),
-                )
+                ))
                 .child(
                     div()
                         .flex_1()

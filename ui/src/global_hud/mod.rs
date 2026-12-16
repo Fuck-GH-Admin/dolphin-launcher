@@ -616,8 +616,10 @@ impl Render for GlobalHud {
     }
 }
 
-/// Renders the full-window blurred Dolphin HUD preview lightbox above all drawers and modals.
+/// Renders the blurred Dolphin HUD preview lightbox above drawers and modals while keeping
+/// the bottom navigation guide bar visible (`bottom_inset`).
 pub fn render_hud_preview_lightbox(
+    bottom_inset: Pixels,
     on_close: impl Fn(&mut Window, &mut App) + Clone + 'static,
     t: &DesignTokens,
 ) -> gpui::AnyElement {
@@ -626,7 +628,10 @@ pub fn render_hud_preview_lightbox(
     div()
         .id("global-hud-preview-lightbox-backdrop")
         .absolute()
-        .inset_0()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom(bottom_inset)
         .backdrop_blur(t.scale.drawer_backdrop_blur())
         .bg(t.colors.bg_drawer_backdrop)
         .occlude()

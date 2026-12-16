@@ -292,6 +292,7 @@ pub enum SettingsRow {
     ProtonCheckUpdate,
     ProtonInstallOrUpdate,
     ProtonRepair,
+    HudPreviewOverview,
     HudCheckUpdate,
     HudInstallOrUpdate,
     HudRepair,
@@ -730,7 +731,7 @@ impl SettingsPanel {
                 let op_active = Self::hud_operation_active(&sess.dolphin_hud);
                 let disabled = Self::hud_actions_disabled(&sess.dolphin_hud, sess.running_state);
                 let show_repair = Self::hud_show_repair(&sess.dolphin_hud);
-                let mut rows = Vec::new();
+                let mut rows = vec![SettingsRow::HudPreviewOverview];
                 if !op_active {
                     rows.push(SettingsRow::HudCheckUpdate);
                 }
@@ -1221,6 +1222,9 @@ impl SettingsPanel {
             }
             SettingsRow::ProtonRepair => {
                 self.repair_proton(cx);
+            }
+            SettingsRow::HudPreviewOverview => {
+                self.open_hud_preview_lightbox(cx);
             }
             SettingsRow::HudCheckUpdate => {
                 self.check_dolphin_hud_update(cx);
@@ -3403,58 +3407,69 @@ impl SettingsPanel {
                 .into_any_element(),
         );
 
-        // 1. Overview Preview Card
+        // 1. Overview Preview Card (keyboard & gamepad focusable)
         items.push(
-            div()
-                .id("gp_set_hud_preview_card")
-                .w_full()
-                .p(t.scale.space_md())
-                .rounded(t.radius.md)
-                .bg(t.colors.bg_surface)
-                .border_1()
-                .border_color(t.colors.border_subtle)
-                .flex()
-                .flex_col()
-                .gap(t.scale.space_sm())
-                .child(
-                    div()
-                        .text_size(t.typography.sm())
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(t.colors.text_primary)
-                        .child("Overlay Overview"),
-                )
-                .child(
-                    div()
-                        .id("gp_set_hud_preview_thumb")
-                        .w_full()
-                        .h(Pixels::from(240.0))
-                        .rounded(t.radius.sm)
-                        .bg(t.colors.bg_surface_elevated)
-                        .border_1()
-                        .border_color(t.colors.border_subtle)
-                        .hover(|s| s.border_color(t.colors.accent_primary))
-                        .overflow_hidden()
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.open_hud_preview_lightbox(cx);
-                        }))
-                        .child(
-                            img("previews/dolphin-hud-preview.png")
-                                .size_full()
-                                .rounded(t.radius.sm)
-                                .object_fit(gpui::ObjectFit::Contain),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(t.typography.xs())
-                        .text_color(t.colors.text_muted)
-                        .child("Enable per game in Game Settings → Compatibility once installed."),
-                )
-                .into_any_element(),
+            self.row_container(
+                "gp_set_row_hud_preview",
+                SettingsRow::HudPreviewOverview,
+                cx,
+                t,
+            )
+            .flex()
+            .flex_col()
+            .gap(t.scale.space_sm())
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(t.typography.sm())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(t.colors.text_primary)
+                            .child("Overlay Overview"),
+                    )
+                    .child(
+                        div()
+                            .text_size(t.typography.xs())
+                            .text_color(t.colors.text_muted)
+                            .child("Click or press Enter to enlarge"),
+                    ),
+            )
+            .child(
+                div()
+                    .id("gp_set_hud_preview_thumb")
+                    .w_full()
+                    .h(Pixels::from(240.0))
+                    .rounded(t.radius.sm)
+                    .bg(t.colors.bg_surface_elevated)
+                    .border_1()
+                    .border_color(t.colors.border_subtle)
+                    .hover(|s| s.border_color(t.colors.accent_primary))
+                    .overflow_hidden()
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_hud_preview_lightbox(cx);
+                    }))
+                    .child(
+                        img("previews/dolphin-hud-preview.png")
+                            .size_full()
+                            .rounded(t.radius.sm)
+                            .object_fit(gpui::ObjectFit::Contain),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(t.typography.xs())
+                    .text_color(t.colors.text_muted)
+                    .child("Enable per game in Game Settings → Compatibility once installed."),
+            )
+            .into_any_element(),
         );
 
         // 2. Runtime Status Card

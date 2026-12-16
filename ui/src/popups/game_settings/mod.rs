@@ -51,6 +51,7 @@ pub enum SettingsFocusTarget {
     WuwaQuality(usize),
     GraphicsApiDropdown,
     // Compatibility tab
+    DolphinHudPreview,
     DolphinHud,
     Mangohud,
     Gamemode,
@@ -1647,6 +1648,7 @@ impl GameSettingsModal {
                 targets.push(SettingsFocusTarget::EnvVars);
             }
             GameSettingTab::Compat => {
+                targets.push(SettingsFocusTarget::DolphinHudPreview);
                 targets.push(SettingsFocusTarget::DolphinHud);
             }
             GameSettingTab::Shader => {
@@ -2260,6 +2262,7 @@ mod tests {
                         modal.sync_for_install("inst-1", GameSettingTab::Compat, cx);
                         let compat_targets =
                             GameSettingsModal::compute_focus_targets(&modal.ctrl, true, false);
+                        assert!(compat_targets.contains(&SettingsFocusTarget::DolphinHudPreview));
                         assert!(compat_targets.contains(&SettingsFocusTarget::DolphinHud));
                         assert!(!compat_targets.contains(&SettingsFocusTarget::Mangohud));
                         assert!(!compat_targets.contains(&SettingsFocusTarget::Gamemode));

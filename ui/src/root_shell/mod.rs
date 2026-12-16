@@ -1356,6 +1356,7 @@ impl Render for RootShell {
             if self.global_hud.read(cx).is_hud_preview_lightbox_open(cx) {
                 let shell = cx.entity();
                 root = root.child(crate::global_hud::render_hud_preview_lightbox(
+                    t.scale.gamepad_guide_bar_height(),
                     move |window, cx| {
                         shell.update(cx, |this, cx| {
                             this.global_hud
@@ -1443,14 +1444,11 @@ impl Render for RootShell {
             root = root.child(self.dialog_overlay.clone());
         }
 
-        // Layer 5: Unified Navigation Guide Bar, Preview Lightbox & Video Overlay
-        if let Some(guide_bar) = self.render_classic_guide_bar(cx) {
-            root = root.child(guide_bar);
-        }
-
+        // Layer 5: Preview Lightbox (above modals, above guide bar inset), Guide Bar & Video Overlay
         if self.global_hud.read(cx).is_hud_preview_lightbox_open(cx) {
             let shell = cx.entity();
             root = root.child(crate::global_hud::render_hud_preview_lightbox(
+                guide_bottom,
                 move |window, cx| {
                     shell.update(cx, |this, cx| {
                         this.global_hud
@@ -1462,6 +1460,10 @@ impl Render for RootShell {
                 },
                 &t,
             ));
+        }
+
+        if let Some(guide_bar) = self.render_classic_guide_bar(cx) {
+            root = root.child(guide_bar);
         }
 
         if let Some(overlay) = self.video_overlay.render(&t) {
