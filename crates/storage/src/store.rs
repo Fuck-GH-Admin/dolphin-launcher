@@ -266,6 +266,8 @@ pub struct PersistedInstallSettings {
     #[serde(default)]
     pub mangohud: bool,
     #[serde(default)]
+    pub dolphin_hud: bool,
+    #[serde(default)]
     pub gamescope: bool,
     #[serde(default)]
     pub resolution: String,
@@ -286,6 +288,7 @@ impl Default for PersistedInstallSettings {
             env_vars: String::new(),
             gamemode: false,
             mangohud: false,
+            dolphin_hud: false,
             gamescope: false,
             resolution: String::new(),
             gamescope_args: String::new(),
@@ -304,6 +307,7 @@ impl PersistedInstallSettings {
             launch_args: self.launch_args.clone(),
             env_vars: self.env_vars.clone(),
             enable_mangohud: self.mangohud,
+            enable_dolphin_hud: self.dolphin_hud,
             enable_gamemode: self.gamemode,
             enable_gamescope: self.gamescope,
             gamescope_args: self.gamescope_args.clone(),
@@ -321,6 +325,7 @@ impl PersistedInstallSettings {
             env_vars: s.env_vars.clone(),
             gamemode: s.enable_gamemode,
             mangohud: s.enable_mangohud,
+            dolphin_hud: s.enable_dolphin_hud,
             gamescope: s.enable_gamescope,
             resolution: String::new(),
             gamescope_args: s.gamescope_args.clone(),
@@ -906,5 +911,23 @@ mod tests {
                 .graphics_api,
             GraphicsApi::Dx11
         );
+    }
+
+    #[test]
+    fn persisted_install_settings_defaults_dolphin_hud_false_for_legacy_json() {
+        let legacy_json = r#"{"launch_args":"-dx11","env_vars":"","mangohud":false}"#;
+        let rec: PersistedInstallSettings =
+            serde_json::from_str(legacy_json).expect("deserialize legacy settings");
+        assert!(!rec.dolphin_hud);
+        let mut domain = rec.to_domain("wuwa-1", "/exe");
+        assert!(!domain.enable_dolphin_hud);
+
+        domain.enable_dolphin_hud = true;
+        let persisted = PersistedInstallSettings::from_domain(&domain);
+        assert!(persisted.dolphin_hud);
+        let raw = serde_json::to_string(&persisted).expect("serialize");
+        let roundtrip: PersistedInstallSettings = serde_json::from_str(&raw).expect("roundtrip");
+        assert!(roundtrip.dolphin_hud);
+        assert!(roundtrip.to_domain("wuwa-1", "/exe").enable_dolphin_hud);
     }
 }

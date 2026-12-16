@@ -128,6 +128,7 @@ pub fn default_install_settings(install_id: &str) -> InstallSettings {
         launch_args: String::new(),
         env_vars: String::new(),
         enable_mangohud: false,
+        enable_dolphin_hud: false,
         enable_gamemode: false,
         enable_gamescope: false,
         gamescope_args: String::new(),
@@ -155,6 +156,7 @@ pub fn build_install_setting_patch(
         launch_args: Some(launch_args.to_string()),
         env_vars: Some(env_vars.to_string()),
         enable_mangohud: Some(enable_mangohud),
+        enable_dolphin_hud: None,
         enable_gamemode: Some(enable_gamemode),
         enable_gamescope: Some(enable_gamescope),
         gamescope_args: Some(gamescope_args.to_string()),
@@ -180,6 +182,9 @@ pub fn apply_install_setting_patch(settings: &mut InstallSettings, patch: &Insta
     }
     if let Some(mh) = patch.enable_mangohud {
         settings.enable_mangohud = mh;
+    }
+    if let Some(dh) = patch.enable_dolphin_hud {
+        settings.enable_dolphin_hud = dh;
     }
     if let Some(gm) = patch.enable_gamemode {
         settings.enable_gamemode = gm;

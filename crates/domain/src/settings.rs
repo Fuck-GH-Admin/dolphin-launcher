@@ -211,6 +211,7 @@ pub struct InstallSettings {
     pub launch_args: String,
     pub env_vars: String,
     pub enable_mangohud: bool,
+    pub enable_dolphin_hud: bool,
     pub enable_gamemode: bool,
     pub enable_gamescope: bool,
     pub gamescope_args: String,
@@ -227,6 +228,7 @@ impl Default for InstallSettings {
             launch_args: String::new(),
             env_vars: String::new(),
             enable_mangohud: false,
+            enable_dolphin_hud: false,
             enable_gamemode: false,
             enable_gamescope: false,
             gamescope_args: String::new(),
@@ -244,6 +246,7 @@ pub struct InstallSettingPatch {
     pub launch_args: Option<String>,
     pub env_vars: Option<String>,
     pub enable_mangohud: Option<bool>,
+    pub enable_dolphin_hud: Option<bool>,
     pub enable_gamemode: Option<bool>,
     pub enable_gamescope: Option<bool>,
     pub gamescope_args: Option<String>,
@@ -472,6 +475,46 @@ pub struct NativeProtonStatus {
     pub changelog_history: Vec<ReleaseChangelogEntry>,
     pub externally_managed: bool,
     pub operation: ProtonOperationState,
+}
+
+/// Health state of the local `Dolphin HUD` installation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DolphinHudHealth {
+    #[default]
+    NotInstalled,
+    Healthy,
+    Corrupted,
+}
+
+/// Active background or user-triggered operation on `Dolphin HUD`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum DolphinHudOperationState {
+    #[default]
+    Idle,
+    Checking,
+    Downloading {
+        bytes_downloaded: u64,
+        total_bytes: u64,
+        speed_bps: u64,
+    },
+    Verifying,
+    Extracting,
+    Failed(String),
+}
+
+/// Managed Dolphin HUD installation status.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DolphinHudStatus {
+    pub installed: bool,
+    pub version: Option<String>,
+    pub path: Option<String>,
+    pub health: DolphinHudHealth,
+    pub issue_detail: Option<String>,
+    pub latest_version: Option<String>,
+    pub update_available: bool,
+    pub release_notes: Option<String>,
+    pub changelog_history: Vec<ReleaseChangelogEntry>,
+    pub operation: DolphinHudOperationState,
 }
 
 /// External link/action destination.

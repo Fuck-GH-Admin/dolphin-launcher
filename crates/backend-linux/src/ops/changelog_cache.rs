@@ -15,6 +15,10 @@ pub const PROTON_RELEASES_API: &str =
     "https://api.github.com/repos/budicuy/dolphin-proton/releases?per_page=10";
 pub const PROTON_RELEASES_WEB: &str =
     "https://github.com/budicuy/dolphin-proton/releases";
+pub const HUD_RELEASES_API: &str =
+    "https://api.github.com/repos/budicuy/dolphin-hud/releases?per_page=10";
+pub const HUD_RELEASES_WEB: &str =
+    "https://github.com/budicuy/dolphin-hud/releases";
 
 /// Disk cache TTL for GitHub Releases changelog history (15 minutes).
 pub const CHANGELOG_TTL_SECS: u64 = 15 * 60;
@@ -94,6 +98,10 @@ pub fn launcher_changelog_cache_path(cache_dir: &Path) -> PathBuf {
 
 pub fn proton_changelog_cache_path(cache_dir: &Path) -> PathBuf {
     cache_dir.join("release-changelog-proton.json")
+}
+
+pub fn hud_changelog_cache_path(cache_dir: &Path) -> PathBuf {
+    cache_dir.join("release-changelog-dolphin-hud.json")
 }
 
 /// Returns `true` for real version tags (`v0.10.0`, `v0.2.0`, `dolphin-proton-0.2.0`),

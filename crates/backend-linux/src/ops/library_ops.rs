@@ -249,6 +249,7 @@ impl LinuxBackend {
                 active_install_id,
                 queue: inner.queue.snapshot(),
                 native_proton,
+                dolphin_hud: dolphin_domain::DolphinHudStatus::default(),
                 app_update,
                 catalog,
                 install_settings,
@@ -898,6 +899,9 @@ impl LinuxBackend {
                 }
                 if let Some(b) = patch.enable_mangohud {
                     inst.settings.mangohud = b;
+                }
+                if let Some(b) = patch.enable_dolphin_hud {
+                    inst.settings.dolphin_hud = b;
                 }
                 if let Some(b) = patch.enable_gamemode {
                     inst.settings.gamemode = b;
