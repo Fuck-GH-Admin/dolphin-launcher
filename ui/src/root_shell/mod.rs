@@ -469,6 +469,12 @@ impl RootShell {
         })
         .detach();
 
+        // 4. Observe GlobalHud so closing drawers/lightboxes restores keyboard focus cleanly
+        cx.observe(&global_hud, |_this, _, cx| {
+            cx.notify();
+        })
+        .detach();
+
         let mut video_overlay = VideoOverlayHost::new(initial_ui_sfx);
         if video_transitions_enabled
             && allow_startup_video
@@ -1164,6 +1170,14 @@ impl Render for RootShell {
                     cx.notify();
                 }
                 if event.keystroke.key == "escape" {
+                    if this.global_hud.read(cx).is_hud_preview_lightbox_open(cx) {
+                        this.global_hud
+                            .update(cx, |hud, cx| hud.close_hud_preview_lightbox(cx));
+                        let overlay = this.last_active_overlay.clone();
+                        this.focus_active_overlay(&overlay, window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
                     let (has_dialog, active_popup) = {
                         let nav = this.navigation.read(cx);
                         (!nav.dialog_queue.is_empty(), nav.popup.clone())

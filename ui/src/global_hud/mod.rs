@@ -210,6 +210,14 @@ impl GlobalHud {
             .update(cx, |p, cx| p.focus_dolphin_hud(cx));
     }
 
+    /// Returns `true` when any Dolphin HUD preview lightbox is currently open.
+    pub fn is_hud_preview_lightbox_open(&self, cx: &gpui::App) -> bool {
+        self.hud_preview_lightbox_open
+            || ((self.active_drawer == Some(GlobalDrawer::Settings)
+                || self.closing_drawer == Some(GlobalDrawer::Settings))
+                && self.settings_panel.read(cx).is_hud_preview_lightbox_open())
+    }
+
     /// Opens the frameless full-window Dolphin HUD preview lightbox (usable with or without Settings drawer open).
     pub fn open_hud_preview_lightbox(&mut self, cx: &mut Context<Self>) {
         if !self.hud_preview_lightbox_open {
