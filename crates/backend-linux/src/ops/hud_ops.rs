@@ -20,8 +20,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::ops::changelog_cache::{
-    HUD_RELEASES_API, HUD_RELEASES_WEB, MAX_CHANGELOG_ENTRIES, hud_changelog_cache_path,
-    is_release_version_tag, load_cached_changelog,
+    HUD_RELEASES_API, HUD_RELEASES_WEB, MAX_CHANGELOG_ENTRIES, fetch_or_cached_changelog,
+    hud_changelog_cache_path, is_release_version_tag, load_cached_changelog,
 };
 use crate::{LinuxBackend, LinuxBackendInner};
 
@@ -87,12 +87,54 @@ fn now_unix_secs() -> u64 {
         .unwrap_or(0)
 }
 
-fn hud_releases_api_url() -> String {
+fn hud_releases_api_override() -> Option<String> {
     std::env::var("DOLPHIN_HUD_RELEASES_API_URL")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| HUD_RELEASES_API.to_string())
+}
+
+fn parse_tag_from_release_redirect_url(final_url: &str) -> Option<String> {
+    let (_, tail) = final_url.split_once("/releases/tag/")?;
+    let tag = tail
+        .split(['?', '#', '/'])
+        .next()
+        .unwrap_or_default()
+        .trim();
+    if is_release_version_tag(tag) {
+        Some(tag.to_string())
+    } else {
+        None
+    }
+}
+
+async fn fetch_latest_hud_via_web_redirect(
+    http: &reqwest::Client,
+) -> Result<HudReleaseAssetInfo, String> {
+    let latest_url = format!("{HUD_RELEASES_WEB}/latest");
+    let resp = http
+        .head(&latest_url)
+        .header(reqwest::header::USER_AGENT, GITHUB_USER_AGENT)
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|e| format!("Failed to check latest Dolphin HUD release: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("GitHub latest release HTTP {}", resp.status()));
+    }
+
+    let final_url = resp.url().as_str();
+    let version = parse_tag_from_release_redirect_url(final_url).ok_or_else(|| {
+        format!("Could not parse Dolphin HUD version tag from redirect URL: {final_url}")
+    })?;
+
+    Ok(HudReleaseAssetInfo {
+        tarball_url: format!("{HUD_RELEASES_WEB}/download/{version}/{HUD_TARBALL_ASSET_NAME}"),
+        sha256_url: format!("{HUD_RELEASES_WEB}/download/{version}/{HUD_SHA256_ASSET_NAME}"),
+        version,
+        release_notes: String::new(),
+    })
 }
 
 /// Resolves the writable installation base directory (`.../dolphin-hud`).
@@ -403,7 +445,27 @@ async fn fetch_hud_release_bundle(
     http: &reqwest::Client,
     cache_path: &Path,
 ) -> Result<HudReleaseBundle, String> {
-    let api_url = hud_releases_api_url();
+    // In production (no test API override), resolve latest version & download URLs via
+    // github.com/releases/latest redirect (zero api.github.com rate limits / no HTTP 403),
+    // and refresh the 5-release changelog via the 15-minute disk cache with graceful 403 fallback.
+    if hud_releases_api_override().is_none() {
+        let latest = fetch_latest_hud_via_web_redirect(http).await?;
+        let changelog = fetch_or_cached_changelog(http, HUD_RELEASES_API, cache_path, false).await;
+        let release_notes = changelog
+            .iter()
+            .find(|e| e.version == latest.version)
+            .map(|e| e.body.clone())
+            .unwrap_or_default();
+        return Ok(HudReleaseBundle {
+            latest: Some(HudReleaseAssetInfo {
+                release_notes,
+                ..latest
+            }),
+            changelog,
+        });
+    }
+
+    let api_url = hud_releases_api_override().unwrap_or_else(|| HUD_RELEASES_API.to_string());
     let resp = http
         .get(&api_url)
         .header(reqwest::header::USER_AGENT, GITHUB_USER_AGENT)
@@ -1164,6 +1226,30 @@ mod tests {
         assert!(
             !is_release_version_tag(r"v0.1.0\evil"),
             "version tag with backslash must be rejected"
+        );
+    }
+
+    #[test]
+    fn parses_tag_from_github_latest_redirect_url() {
+        assert_eq!(
+            parse_tag_from_release_redirect_url(
+                "https://github.com/budicuy/dolphin-hud/releases/tag/v0.1.0"
+            )
+            .as_deref(),
+            Some("v0.1.0")
+        );
+        assert_eq!(
+            parse_tag_from_release_redirect_url(
+                "https://github.com/budicuy/dolphin-hud/releases/tag/v0.2.1?ref=latest"
+            )
+            .as_deref(),
+            Some("v0.2.1")
+        );
+        assert_eq!(
+            parse_tag_from_release_redirect_url(
+                "https://github.com/budicuy/dolphin-hud/releases"
+            ),
+            None
         );
     }
 }
