@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-16
+
 ### Added
 - **Experimental XXMI Mod Loader (`Settings → XXMI Mods`):** Added opt-in (default OFF) 3DMigoto/XXMI mod loader management with official GitHub package downloads for **XXMI Core Libraries** (`SpectrumQT/XXMI-Libs-Package`) and 6 game importers (**GIMI**, **SRMI**, **ZZMI**, **WWMI**, **HIMI**, **EFMI**).
 - **Single-Session Win32 GUI Wrapper (`XXMI Launcher.exe`):** Added an embedded `#![no_std]` Win32 PE64 wrapper (`crates/xxmi-bridge`) that injects XXMI inside the game's Proton session (`WH_CBT` `HookLibrary` for ZZZ, HSR, Genshin, HI3, and Wuthering Waves; `3dmloader.dll::Inject` for Arknights: Endfield) while keeping all game installation directories 100% untouched.
