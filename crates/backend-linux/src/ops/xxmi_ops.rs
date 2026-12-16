@@ -178,8 +178,9 @@ pub fn is_nrmm_running() -> bool {
 }
 
 /// Launches the installed NRMM Linux AppImage after auto-syncing `Mods/` paths.
-/// When `skip_if_running` is `true` and NRMM's socket is already live, returns `Ok(false)`.
-pub fn launch_nrmm_process(dirs: &LinuxDirs, skip_if_running: bool) -> Result<bool, BackendError> {
+/// Returns `Ok(false)` when NRMM is already running (avoiding duplicate zombie instances),
+/// or `Ok(true)` when a fresh instance was spawned.
+pub fn launch_nrmm_process(dirs: &LinuxDirs, _skip_if_running: bool) -> Result<bool, BackendError> {
     let appimage = nrmm_appimage_path(dirs);
     if !appimage.is_file() {
         return Err(BackendError::NotFound(
@@ -189,7 +190,7 @@ pub fn launch_nrmm_process(dirs: &LinuxDirs, skip_if_running: bool) -> Result<bo
     }
     let _ = sync_nrmm_mods_paths(dirs);
 
-    if skip_if_running && is_nrmm_running() {
+    if is_nrmm_running() {
         return Ok(false);
     }
 
@@ -200,10 +201,16 @@ pub fn launch_nrmm_process(dirs: &LinuxDirs, skip_if_running: bool) -> Result<bo
     }
 
     let mut cmd = std::process::Command::new(&appimage);
+    // NRMM's Flutter plugins (`window_manager`, `tray_manager`, `hotkey_manager`) rely on X11 APIs;
+    // forcing XWayland when `DISPLAY` is available ensures tray unhide & Alt+W work on Wayland DEs.
+    if std::env::var_os("DISPLAY").is_some() && std::env::var_os("GDK_BACKEND").is_none() {
+        cmd.env("GDK_BACKEND", "x11");
+    }
     if !Path::new("/dev/fuse").exists() {
         cmd.env("APPIMAGE_EXTRACT_AND_RUN", "1");
     }
-    cmd.stdin(std::process::Stdio::null())
+    let mut child = cmd
+        .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
@@ -213,6 +220,10 @@ pub fn launch_nrmm_process(dirs: &LinuxDirs, skip_if_running: bool) -> Result<bo
                 appimage.display()
             ))
         })?;
+    // Reap child in a background thread so exited NRMM processes never linger as `<defunct>` zombies.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
     Ok(true)
 }
 
@@ -1074,12 +1085,21 @@ impl LinuxBackend {
     pub(crate) fn launch_nrmm_impl(&self) -> BackendFuture<Result<(), BackendError>> {
         self.bridge(|inner| async move {
             let dirs = inner.config.dirs.clone();
-            tokio::task::spawn_blocking(move || launch_nrmm_process(&dirs, false))
-                .await
-                .map_err(|e| BackendError::Runtime(format!("NRMM launch task failed: {e}")))??;
-            inner.emit(BackendEvent::info_toast(
-                "No Reload Mod Manager launched (check System Tray or press Alt+W in-game).",
-            ));
+            let launched =
+                tokio::task::spawn_blocking(move || launch_nrmm_process(&dirs, false))
+                    .await
+                    .map_err(|e| {
+                        BackendError::Runtime(format!("NRMM launch task failed: {e}"))
+                    })??;
+            if launched {
+                inner.emit(BackendEvent::info_toast(
+                    "No Reload Mod Manager launched (check System Tray or press Alt+W in-game).",
+                ));
+            } else {
+                inner.emit(BackendEvent::info_toast(
+                    "No Reload Mod Manager is already running (open from System Tray or press Alt+W).",
+                ));
+            }
             Ok(())
         })
     }
