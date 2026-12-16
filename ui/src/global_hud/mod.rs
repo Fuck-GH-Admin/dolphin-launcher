@@ -59,6 +59,7 @@ pub struct GlobalHud {
     drawer_timer_task: Option<Task<()>>,
     is_gamepad_mode: bool,
     interactions_blocked: bool,
+    hud_preview_lightbox_open: bool,
     _clock_task: Task<()>,
 }
 
@@ -126,6 +127,7 @@ impl GlobalHud {
             drawer_timer_task: None,
             is_gamepad_mode,
             interactions_blocked: false,
+            hud_preview_lightbox_open: false,
             _clock_task: clock_task,
         }
     }
@@ -206,6 +208,28 @@ impl GlobalHud {
         self.open_drawer(GlobalDrawer::Settings, cx);
         self.settings_panel
             .update(cx, |p, cx| p.focus_dolphin_hud(cx));
+    }
+
+    /// Opens the frameless full-window Dolphin HUD preview lightbox (usable with or without Settings drawer open).
+    pub fn open_hud_preview_lightbox(&mut self, cx: &mut Context<Self>) {
+        if !self.hud_preview_lightbox_open {
+            self.hud_preview_lightbox_open = true;
+            cx.notify();
+        }
+    }
+
+    /// Closes any open Dolphin HUD preview lightbox (both standalone and Settings-initiated).
+    pub fn close_hud_preview_lightbox(&mut self, cx: &mut Context<Self>) {
+        let mut changed = false;
+        if self.hud_preview_lightbox_open {
+            self.hud_preview_lightbox_open = false;
+            changed = true;
+        }
+        self.settings_panel
+            .update(cx, |p, cx| p.close_hud_preview_lightbox(cx));
+        if changed {
+            cx.notify();
+        }
     }
 
     /// Toggles the requested drawer: closes it if already active, otherwise opens it.
@@ -322,6 +346,13 @@ impl GlobalHud {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.hud_preview_lightbox_open {
+            if matches!(cmd, GamepadCommand::Back | GamepadCommand::Confirm) {
+                self.close_hud_preview_lightbox(cx);
+                Self::play_panel_command_sfx(GamepadCommand::Back, cx);
+            }
+            return true;
+        }
         let Some(drawer) = self.active_drawer else {
             return false;
         };
@@ -437,7 +468,12 @@ impl Render for GlobalHud {
         let hud_website = cx.entity();
         let hud_github = cx.entity();
 
-        let has_drawer = self.active_drawer.is_some() || self.closing_drawer.is_some();
+        let show_settings_lightbox = (self.active_drawer == Some(GlobalDrawer::Settings)
+            || self.closing_drawer == Some(GlobalDrawer::Settings))
+            && self.settings_panel.read(cx).is_hud_preview_lightbox_open();
+        let show_hud_lightbox = self.hud_preview_lightbox_open || show_settings_lightbox;
+        let has_drawer =
+            self.active_drawer.is_some() || self.closing_drawer.is_some() || show_hud_lightbox;
 
         // When no drawer is open or closing, avoid `.inset_0()` so pointer events pass through
         // cleanly to Classic Mode (`Sidebar`, `HomeOverlaysView`, `LibraryView`) and `GamepadShell`.
@@ -573,10 +609,8 @@ impl Render for GlobalHud {
             ));
         }
 
-        let show_hud_lightbox =
-            show_settings && self.settings_panel.read(cx).is_hud_preview_lightbox_open();
         if show_hud_lightbox {
-            let panel_close = self.settings_panel.clone();
+            let hud_close = cx.entity();
             root = root.child(
                 div()
                     .id("global-hud-preview-lightbox-backdrop")
@@ -592,7 +626,7 @@ impl Render for GlobalHud {
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
-                        panel_close.update(cx, |p, cx| p.close_hud_preview_lightbox(cx));
+                        hud_close.update(cx, |this, cx| this.close_hud_preview_lightbox(cx));
                     })
                     .child(
                         div()

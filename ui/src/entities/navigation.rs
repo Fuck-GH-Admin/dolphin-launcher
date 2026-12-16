@@ -10,6 +10,7 @@ pub struct NavigationEntity {
     pub state: NavigationState,
     pending_open_steamgriddb_settings: bool,
     pending_open_dolphin_hud_settings: bool,
+    pending_open_hud_preview_lightbox: bool,
 }
 
 impl Deref for NavigationEntity {
@@ -67,6 +68,16 @@ impl NavigationEntity {
     /// Consumes the pending Dolphin HUD Settings deep-link request (one-shot).
     pub fn take_open_dolphin_hud_settings(&mut self) -> bool {
         std::mem::take(&mut self.pending_open_dolphin_hud_settings)
+    }
+
+    /// Requests opening the frameless full-window Dolphin HUD overview preview lightbox.
+    pub fn request_open_hud_preview_lightbox(&mut self) {
+        self.pending_open_hud_preview_lightbox = true;
+    }
+
+    /// Consumes the pending Dolphin HUD preview lightbox request (one-shot).
+    pub fn take_open_hud_preview_lightbox(&mut self) -> bool {
+        std::mem::take(&mut self.pending_open_hud_preview_lightbox)
     }
 }
 

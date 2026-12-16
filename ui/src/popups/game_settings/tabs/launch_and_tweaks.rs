@@ -1,4 +1,7 @@
-use gpui::{Context, ParentElement, Styled, Window, div, svg};
+use gpui::{
+    Context, InteractiveElement, ParentElement, Pixels, StatefulInteractiveElement, Styled,
+    StyledImage, Window, div, img, svg,
+};
 use dolphin_app_state::format_bytes;
 use dolphin_components::{Button, ButtonSize, ButtonTone, RadioItem};
 use dolphin_components::tokens::DesignTokens;
@@ -333,43 +336,105 @@ impl GameSettingsModal {
             )
         };
 
-        div().flex().flex_col().gap(t.scale.space_md()).child(
-            div()
-                .p(t.scale.space_md())
-                .bg(t.colors.bg_surface)
-                .border_1()
-                .border_color(t.colors.border_subtle)
-                .rounded(t.radius.md)
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(t.scale.space_md())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(t.scale.space_xxs())
-                        .child(
-                            div()
-                                .text_size(t.typography.body())
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(t.colors.text_primary)
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .text_size(t.typography.xs())
-                                .text_color(if is_corrupted {
-                                    t.colors.danger
-                                } else {
-                                    t.colors.text_muted
-                                })
-                                .child(subtitle),
-                        ),
-                )
-                .child(trailing),
-        )
+        div()
+            .flex()
+            .flex_col()
+            .gap(t.scale.space_md())
+            .child(
+                div()
+                    .p(t.scale.space_md())
+                    .bg(t.colors.bg_surface)
+                    .border_1()
+                    .border_color(t.colors.border_subtle)
+                    .rounded(t.radius.md)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(t.scale.space_md())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(t.scale.space_xxs())
+                            .child(
+                                div()
+                                    .text_size(t.typography.body())
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(t.colors.text_primary)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_size(t.typography.xs())
+                                    .text_color(if is_corrupted {
+                                        t.colors.danger
+                                    } else {
+                                        t.colors.text_muted
+                                    })
+                                    .child(subtitle),
+                            ),
+                    )
+                    .child(trailing),
+            )
+            .child(
+                div()
+                    .p(t.scale.space_md())
+                    .bg(t.colors.bg_surface)
+                    .border_1()
+                    .border_color(t.colors.border_subtle)
+                    .rounded(t.radius.md)
+                    .flex()
+                    .flex_col()
+                    .gap(t.scale.space_sm())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(t.typography.sm())
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(t.colors.text_primary)
+                                    .child("Overlay Overview"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(t.typography.xs())
+                                    .text_color(t.colors.text_muted)
+                                    .child("Click image to enlarge"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("gs_compat_hud_preview_thumb")
+                            .w_full()
+                            .h(Pixels::from(240.0))
+                            .rounded(t.radius.sm)
+                            .bg(t.colors.bg_surface_elevated)
+                            .border_1()
+                            .border_color(t.colors.border_subtle)
+                            .hover(|s| s.border_color(t.colors.accent_primary))
+                            .overflow_hidden()
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.navigation.update(cx, |nav, cx| {
+                                    nav.request_open_hud_preview_lightbox();
+                                    cx.notify();
+                                });
+                            }))
+                            .child(
+                                img("previews/dolphin-hud-preview.png")
+                                    .size_full()
+                                    .rounded(t.radius.sm)
+                                    .object_fit(gpui::ObjectFit::Contain),
+                            ),
+                    ),
+            )
     }
 }

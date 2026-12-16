@@ -358,6 +358,13 @@ impl GamepadShell {
                     this.sync_controller_from_global_hud(cx);
                     cx.notify();
                 }
+                let open_hud_lightbox =
+                    nav_entity.update(cx, |nav, _| nav.take_open_hud_preview_lightbox());
+                if open_hud_lightbox {
+                    this.global_hud
+                        .update(cx, |hud, cx| hud.open_hud_preview_lightbox(cx));
+                    cx.notify();
+                }
             })
             .detach();
         }
