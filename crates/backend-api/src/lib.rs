@@ -166,6 +166,18 @@ pub trait LauncherBackend: Send + Sync {
     fn open_xxmi_mods_dir(&self, _game_id: &str) -> BackendFuture<Result<(), BackendError>> {
         Box::pin(std::future::ready(Ok(())))
     }
+    fn download_or_update_nrmm(&self) -> BackendFuture<Result<XxmiOverview, BackendError>> {
+        Box::pin(std::future::ready(Ok(XxmiOverview::default())))
+    }
+    fn launch_nrmm(&self) -> BackendFuture<Result<(), BackendError>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+    fn set_nrmm_auto_launch(
+        &self,
+        _enabled: bool,
+    ) -> BackendFuture<Result<XxmiOverview, BackendError>> {
+        Box::pin(std::future::ready(Ok(XxmiOverview::default())))
+    }
 
     // Event Stream (Backend -> UI)
     fn subscribe_events(&self) -> async_channel::Receiver<BackendEvent>;

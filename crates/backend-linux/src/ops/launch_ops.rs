@@ -534,6 +534,21 @@ impl LinuxBackend {
 
             let (executable, args) = if let Some(xxmi_pkg) = active_xxmi_pkg {
                 let target_exe = resolve_xxmi_target_exe(Path::new(&inst.executable_path), xxmi_pkg);
+                if xxmi_settings.nrmm_auto_launch
+                    && crate::ops::xxmi_ops::is_nrmm_installed(&inner.config.dirs)
+                {
+                    let dirs_for_nrmm = inner.config.dirs.clone();
+                    if let Ok(Err(err)) = tokio::task::spawn_blocking(move || {
+                        crate::ops::xxmi_ops::launch_nrmm_process(&dirs_for_nrmm, true)
+                    })
+                    .await
+                    {
+                        inner.emit(BackendEvent::error_toast(
+                            "Failed to auto-launch No Reload Mod Manager",
+                            err.to_string(),
+                        ));
+                    }
+                }
                 prepare_xxmi_wrapper_launch(
                     &inner.config.dirs,
                     xxmi_pkg,

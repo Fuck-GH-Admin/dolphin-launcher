@@ -88,6 +88,8 @@ pub struct PersistedXxmiSettings {
     pub enabled: bool,
     #[serde(default)]
     pub enabled_games: BTreeMap<String, bool>,
+    #[serde(default)]
+    pub nrmm_auto_launch: bool,
 }
 
 impl From<&XxmiSettings> for PersistedXxmiSettings {
@@ -95,6 +97,7 @@ impl From<&XxmiSettings> for PersistedXxmiSettings {
         Self {
             enabled: s.enabled,
             enabled_games: s.enabled_games.clone(),
+            nrmm_auto_launch: s.nrmm_auto_launch,
         }
     }
 }
@@ -104,6 +107,7 @@ impl PersistedXxmiSettings {
         XxmiSettings {
             enabled: self.enabled,
             enabled_games: self.enabled_games.clone(),
+            nrmm_auto_launch: self.nrmm_auto_launch,
         }
     }
 }

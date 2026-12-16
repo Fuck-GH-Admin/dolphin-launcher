@@ -285,6 +285,9 @@ pub enum SettingsRow {
     XxmiUpdatePackage(dolphin_domain::XxmiPackageId),
     XxmiGameToggle(dolphin_domain::XxmiPackageId),
     XxmiOpenModsDir(dolphin_domain::XxmiPackageId),
+    NrmmDownloadOrUpdate,
+    NrmmLaunch,
+    NrmmAutoLaunchToggle,
     AboutBugReport,
     AboutGameRequest,
     AboutCopySystemInfo,
@@ -327,6 +330,7 @@ pub struct SettingsPanel {
     auto_check_updates_toggle: Entity<ToggleSwitch>,
     xxmi_master_toggle: Entity<ToggleSwitch>,
     xxmi_game_toggles: std::collections::HashMap<dolphin_domain::XxmiPackageId, Entity<ToggleSwitch>>,
+    nrmm_auto_launch_toggle: Entity<ToggleSwitch>,
 
     focus_bounds: FocusBoundsMap<SettingsRow>,
     scroll_handle: ScrollHandle,
@@ -395,6 +399,17 @@ impl SettingsPanel {
             });
             xxmi_game_toggles.insert(pkg_id, toggle);
         }
+        let nrmm_auto_launch_toggle = cx.new(|_| {
+            let weak = panel_weak.clone();
+            let mut sw = ToggleSwitch::new(initial_xxmi.nrmm.installed && initial_xxmi.nrmm.auto_launch)
+                .on_toggle(move |checked, _window, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.set_nrmm_auto_launch(checked, cx);
+                    });
+                });
+            sw.disabled = !initial_xxmi.nrmm.installed;
+            sw
+        });
 
         cx.observe(&gamepad_mode_ui_toggle, |this, toggle, cx| {
             let checked = toggle.read(cx).checked;
@@ -473,6 +488,7 @@ impl SettingsPanel {
             auto_check_updates_toggle,
             xxmi_master_toggle,
             xxmi_game_toggles,
+            nrmm_auto_launch_toggle,
             focus_bounds: new_focus_bounds_map(),
             scroll_handle: ScrollHandle::new(),
             pending_scroll_to_focus: false,
@@ -668,7 +684,7 @@ impl SettingsPanel {
             }
             SettingsCategory::Xxmi => {
                 let overview = &self.session.read(cx).xxmi;
-                let any_busy = overview.packages.iter().any(|p| p.busy);
+                let any_busy = overview.packages.iter().any(|p| p.busy) || overview.nrmm.busy;
                 let mut rows = vec![SettingsRow::XxmiMasterToggle];
                 if !overview.checking_updates && !any_busy {
                     rows.push(SettingsRow::XxmiCheckUpdates);
@@ -681,6 +697,20 @@ impl SettingsPanel {
                     rows.push(SettingsRow::XxmiUpdatePackage(
                         dolphin_domain::XxmiPackageId::Libs,
                     ));
+                }
+                if !overview.nrmm.installed {
+                    if !overview.nrmm.busy {
+                        rows.push(SettingsRow::NrmmDownloadOrUpdate);
+                    }
+                } else {
+                    rows.push(SettingsRow::NrmmLaunch);
+                    if overview.nrmm.update_available
+                        && !overview.nrmm.busy
+                        && !overview.checking_updates
+                    {
+                        rows.push(SettingsRow::NrmmDownloadOrUpdate);
+                    }
+                    rows.push(SettingsRow::NrmmAutoLaunchToggle);
                 }
                 for pkg_id in dolphin_domain::XxmiPackageId::GAME_PACKAGES {
                     let state = overview.package(pkg_id);
@@ -1143,6 +1173,23 @@ impl SettingsPanel {
                     self.open_xxmi_mods_dir(game_id.to_string(), cx);
                 }
             }
+            SettingsRow::NrmmDownloadOrUpdate => {
+                self.download_or_update_nrmm(cx);
+            }
+            SettingsRow::NrmmLaunch => {
+                self.launch_nrmm(cx);
+            }
+            SettingsRow::NrmmAutoLaunchToggle => {
+                let nrmm = &self.session.read(cx).xxmi.nrmm;
+                if nrmm.installed {
+                    let next = !nrmm.auto_launch;
+                    self.nrmm_auto_launch_toggle.update(cx, |t, cx| {
+                        t.checked = next;
+                        cx.notify();
+                    });
+                    self.set_nrmm_auto_launch(next, cx);
+                }
+            }
             SettingsRow::UpdateChannel => {
                 // Stable channel is Coming Soon; ensure channel stays on Beta.
                 if self.state.update_channel() != UpdateChannel::Beta {
@@ -1549,6 +1596,22 @@ impl SettingsPanel {
                 }
             });
         }
+        let nrmm_installed = overview.nrmm.installed;
+        let nrmm_auto = nrmm_installed && overview.nrmm.auto_launch;
+        self.nrmm_auto_launch_toggle.update(cx, |t, cx| {
+            let mut changed = false;
+            if t.disabled != !nrmm_installed {
+                t.disabled = !nrmm_installed;
+                changed = true;
+            }
+            if t.checked != nrmm_auto {
+                t.checked = nrmm_auto;
+                changed = true;
+            }
+            if changed {
+                cx.notify();
+            }
+        });
     }
 
     fn set_xxmi_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -1670,6 +1733,75 @@ impl SettingsPanel {
                         true,
                         Some(err.to_string()),
                         "ui::settings_xxmi",
+                    );
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn download_or_update_nrmm(&mut self, cx: &mut Context<Self>) {
+        let backend = Arc::clone(&self.backend);
+        let session = self.session.clone();
+        cx.spawn(async move |_, cx| match backend.download_or_update_nrmm().await {
+            Ok(overview) => {
+                session.update(cx, |sess, cx| {
+                    sess.set_xxmi(overview);
+                    cx.notify();
+                });
+            }
+            Err(err) => {
+                session.update(cx, |sess, cx| {
+                    sess.push_notification(
+                        "Failed to download No Reload Mod Manager",
+                        true,
+                        Some(err.to_string()),
+                        "ui::settings_nrmm",
+                    );
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn launch_nrmm(&mut self, cx: &mut Context<Self>) {
+        let backend = Arc::clone(&self.backend);
+        let session = self.session.clone();
+        cx.spawn(async move |_, cx| {
+            if let Err(err) = backend.launch_nrmm().await {
+                session.update(cx, |sess, cx| {
+                    sess.push_notification(
+                        "Failed to launch No Reload Mod Manager",
+                        true,
+                        Some(err.to_string()),
+                        "ui::settings_nrmm",
+                    );
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn set_nrmm_auto_launch(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let backend = Arc::clone(&self.backend);
+        let session = self.session.clone();
+        cx.spawn(async move |_, cx| match backend.set_nrmm_auto_launch(enabled).await {
+            Ok(overview) => {
+                session.update(cx, |sess, cx| {
+                    sess.set_xxmi(overview);
+                    cx.notify();
+                });
+            }
+            Err(err) => {
+                session.update(cx, |sess, cx| {
+                    sess.push_notification(
+                        format!("Cannot update NRMM Auto-Launch: {err}"),
+                        true,
+                        Some(err.to_string()),
+                        "ui::settings_nrmm",
                     );
                     cx.notify();
                 });
@@ -4208,6 +4340,193 @@ impl SettingsPanel {
             );
         }
 
+        // 2.5 No Reload Mod Manager (Companion AppImage)
+        let nrmm = overview.nrmm.clone();
+        let nrmm_status = if nrmm.busy {
+            "Downloading...".to_string()
+        } else if nrmm.update_available {
+            let latest = nrmm.latest_version.as_deref().unwrap_or("new");
+            format!("Update v{latest}")
+        } else if nrmm.installed {
+            let ver = nrmm.installed_version.as_deref().unwrap_or("installed");
+            format!("v{ver}")
+        } else {
+            "Not Downloaded".to_string()
+        };
+        let nrmm_card = if !nrmm.installed && !nrmm.busy {
+            self.row_container(
+                "gp_set_row_nrmm_download",
+                SettingsRow::NrmmDownloadOrUpdate,
+                cx,
+                t,
+            )
+        } else if nrmm.installed {
+            self.row_container("gp_set_row_nrmm_launch", SettingsRow::NrmmLaunch, cx, t)
+        } else {
+            div()
+                .id("gp_set_row_nrmm_busy")
+                .w_full()
+                .p(t.scale.space_md())
+                .bg(t.colors.bg_surface)
+                .border_1()
+                .border_color(t.colors.border_subtle)
+                .rounded(t.radius.md)
+        };
+        let mut nrmm_info = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(t.scale.space_xxs())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.scale.space_xs())
+                    .child(
+                        div()
+                            .text_size(t.typography.sm())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(t.colors.text_primary)
+                            .child("No Reload Mod Manager (NRMM)"),
+                    )
+                    .child(
+                        div()
+                            .px(t.scale.space_xs())
+                            .py(t.scale.space_xxs())
+                            .rounded(t.radius.sm)
+                            .bg(t.colors.bg_surface_elevated)
+                            .text_size(t.typography.xs())
+                            .text_color(if nrmm.update_available {
+                                t.colors.warning
+                            } else if nrmm.installed {
+                                t.colors.success
+                            } else {
+                                t.colors.text_muted
+                            })
+                            .child(nrmm_status),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(t.typography.xs())
+                    .text_color(t.colors.text_muted)
+                    .child("Aglglg/No-Reload-Mod-Manager · Auto-syncs XXMI Mods folders; press Alt+W in-game or open from System Tray."),
+            );
+        if let Some(err) = nrmm.error.as_deref() {
+            nrmm_info = nrmm_info.child(
+                div()
+                    .text_size(t.typography.xs())
+                    .text_color(t.colors.danger)
+                    .child(err.to_string()),
+            );
+        }
+        let mut nrmm_actions = div().flex().items_center().gap(t.scale.space_xs());
+        if !nrmm.installed {
+            nrmm_actions = nrmm_actions.child(
+                Button::new(if nrmm.busy { "Downloading..." } else { "Download" })
+                    .id("gp_set_nrmm_download_btn")
+                    .tone(ButtonTone::Primary)
+                    .size(ButtonSize::Sm)
+                    .disabled(nrmm.busy)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.download_or_update_nrmm(cx);
+                    })),
+            );
+        } else {
+            nrmm_actions = nrmm_actions
+                .child(
+                    Button::new("Launch")
+                        .id("gp_set_nrmm_launch_btn")
+                        .tone(ButtonTone::Primary)
+                        .size(ButtonSize::Sm)
+                        .disabled(nrmm.busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.launch_nrmm(cx);
+                        })),
+                )
+                .child(
+                    Button::new(if nrmm.busy { "Updating..." } else { "Update" })
+                        .id("gp_set_nrmm_update_btn")
+                        .tone(if nrmm.update_available {
+                            ButtonTone::Primary
+                        } else {
+                            ButtonTone::Secondary
+                        })
+                        .size(ButtonSize::Sm)
+                        .disabled(!nrmm.update_available || checking || nrmm.busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.download_or_update_nrmm(cx);
+                        })),
+                );
+        }
+        items.push(
+            nrmm_card
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(t.scale.space_md())
+                .child(nrmm_info)
+                .child(nrmm_actions)
+                .into_any_element(),
+        );
+
+        let nrmm_auto_row = if nrmm.installed {
+            self.row_container(
+                "gp_set_row_nrmm_auto_launch",
+                SettingsRow::NrmmAutoLaunchToggle,
+                cx,
+                t,
+            )
+        } else {
+            div()
+                .id("gp_set_row_nrmm_auto_launch_disabled")
+                .w_full()
+                .p(t.scale.space_md())
+                .bg(t.colors.bg_surface)
+                .border_1()
+                .border_color(t.colors.border_subtle)
+                .rounded(t.radius.md)
+        };
+        items.push(
+            nrmm_auto_row
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(t.scale.space_md())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(t.scale.space_xxs())
+                        .child(
+                            div()
+                                .text_size(t.typography.sm())
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(if nrmm.installed {
+                                    t.colors.text_primary
+                                } else {
+                                    t.colors.text_muted
+                                })
+                                .child("Auto-launch NRMM with XXMI"),
+                        )
+                        .child(
+                            div()
+                                .text_size(t.typography.xs())
+                                .text_color(t.colors.text_muted)
+                                .child(if nrmm.installed {
+                                    "Automatically sync Mods paths and start NRMM in the background when launching a game with XXMI active."
+                                } else {
+                                    "Download No Reload Mod Manager above to enable auto-launch."
+                                }),
+                        ),
+                )
+                .child(self.nrmm_auto_launch_toggle.clone())
+                .into_any_element(),
+        );
+
         // 3. Per-Game Official Importer Cards (6 Games)
         for pkg_id in dolphin_domain::XxmiPackageId::GAME_PACKAGES {
             let state = overview.package(pkg_id);
@@ -6329,6 +6648,7 @@ mod tests {
                     session.update(cx, |s, _| {
                         s.xxmi = dolphin_domain::XxmiOverview {
                             enabled: false,
+                            nrmm: dolphin_domain::NrmmState::default(),
                             checking_updates: false,
                             last_checked_at: None,
                             packages: dolphin_domain::XxmiPackageId::ALL

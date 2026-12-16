@@ -653,6 +653,23 @@ impl LauncherBackend for LinuxBackend {
         self.open_xxmi_mods_dir_impl(game_id)
     }
 
+    fn download_or_update_nrmm(
+        &self,
+    ) -> BackendFuture<Result<dolphin_domain::XxmiOverview, BackendError>> {
+        self.download_or_update_nrmm_impl()
+    }
+
+    fn launch_nrmm(&self) -> BackendFuture<Result<(), BackendError>> {
+        self.launch_nrmm_impl()
+    }
+
+    fn set_nrmm_auto_launch(
+        &self,
+        enabled: bool,
+    ) -> BackendFuture<Result<dolphin_domain::XxmiOverview, BackendError>> {
+        self.set_nrmm_auto_launch_impl(enabled)
+    }
+
     fn subscribe_events(&self) -> async_channel::Receiver<BackendEvent> {
         let (tx, rx) = async_channel::unbounded();
         let mut subs = self

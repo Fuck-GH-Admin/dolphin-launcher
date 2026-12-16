@@ -9,6 +9,8 @@ pub struct XxmiSettings {
     pub enabled: bool,
     /// Per-game opt-in toggles keyed by canonical `game_id` (default `false`).
     pub enabled_games: BTreeMap<String, bool>,
+    /// Auto-launch No Reload Mod Manager (NRMM) when starting a game with XXMI active (default `false`).
+    pub nrmm_auto_launch: bool,
 }
 
 impl XxmiSettings {
@@ -171,11 +173,27 @@ pub struct XxmiPackageState {
     pub error: Option<String>,
 }
 
+/// Official GitHub repository for No Reload Mod Manager (NRMM).
+pub const NRMM_GITHUB_REPO: &str = "Aglglg/No-Reload-Mod-Manager";
+
+/// Live UI/backend status of No Reload Mod Manager (Linux AppImage companion utility).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NrmmState {
+    pub installed: bool,
+    pub installed_version: Option<String>,
+    pub latest_version: Option<String>,
+    pub update_available: bool,
+    pub auto_launch: bool,
+    pub busy: bool,
+    pub error: Option<String>,
+}
+
 /// Complete live XXMI state snapshot rendered by Global Settings and checked by Game Settings.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct XxmiOverview {
     pub enabled: bool,
     pub packages: Vec<XxmiPackageState>,
+    pub nrmm: NrmmState,
     pub checking_updates: bool,
     pub last_checked_at: Option<u64>,
 }

@@ -7,7 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use dolphin_backend_api::BackendFuture;
 use dolphin_domain::{
-    BackendError, BackendEvent, XxmiOverview, XxmiPackageId, XxmiPackageState, XxmiSettings,
+    BackendError, BackendEvent, NRMM_GITHUB_REPO, NrmmState, XxmiOverview, XxmiPackageId,
+    XxmiPackageState, XxmiSettings,
 };
 use dolphin_storage::{LinuxDirs, atomic_write_bytes};
 use serde::{Deserialize, Serialize};
@@ -22,6 +23,9 @@ const GITHUB_USER_AGENT: &str = "dolphin-launcher";
 pub struct XxmiRuntimeState {
     pub latest_versions: HashMap<XxmiPackageId, String>,
     pub busy_package: Option<XxmiPackageId>,
+    pub nrmm_latest_version: Option<String>,
+    pub nrmm_busy: bool,
+    pub nrmm_error: Option<String>,
     pub checking_updates: bool,
     pub last_checked_at: Option<u64>,
     pub errors: HashMap<XxmiPackageId, String>,
@@ -74,6 +78,142 @@ pub fn xxmi_package_dir(dirs: &LinuxDirs, pkg: XxmiPackageId) -> PathBuf {
 /// Mods folder `<data_dir>/xxmi/packages/<dir_name>/Mods`.
 pub fn xxmi_mods_dir(dirs: &LinuxDirs, pkg: XxmiPackageId) -> PathBuf {
     xxmi_package_dir(dirs, pkg).join("Mods")
+}
+
+/// Directory for No Reload Mod Manager `<data_dir>/xxmi/nrmm`.
+pub fn nrmm_dir(dirs: &LinuxDirs) -> PathBuf {
+    xxmi_root_dir(dirs).join("nrmm")
+}
+
+/// Executable Linux AppImage path `<data_dir>/xxmi/nrmm/no_reload_mod_manager.AppImage`.
+pub fn nrmm_appimage_path(dirs: &LinuxDirs) -> PathBuf {
+    nrmm_dir(dirs).join("no_reload_mod_manager.AppImage")
+}
+
+/// Returns `true` when the NRMM Linux AppImage is installed on disk.
+pub fn is_nrmm_installed(dirs: &LinuxDirs) -> bool {
+    nrmm_appimage_path(dirs).is_file()
+}
+
+/// Resolves NRMM's Flutter data directory (`~/.local/share/no_reload_mod_manager`).
+fn nrmm_user_data_dir() -> Option<PathBuf> {
+    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+        let trimmed = xdg.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed).join("no_reload_mod_manager"));
+        }
+    }
+    std::env::var_os("HOME").map(|home| {
+        PathBuf::from(home)
+            .join(".local")
+            .join("share")
+            .join("no_reload_mod_manager")
+    })
+}
+
+/// Exact `shared_preferences.json` keys used by No Reload Mod Manager for each XXMI package.
+const NRMM_MODS_PATH_KEYS: &[(XxmiPackageId, &str)] = &[
+    (XxmiPackageId::Gimi, "flutter.modsPathGenshin"),
+    (XxmiPackageId::Srmi, "flutter.modsPathHsr"),
+    (XxmiPackageId::Zzmi, "flutter.modsPathZzz"),
+    (XxmiPackageId::Wwmi, "flutter.modsPathWuwa"),
+    (XxmiPackageId::Efmi, "flutter.modsPathEndfield2"),
+];
+
+/// Safely merges installed XXMI package `Mods/` paths into NRMM's `shared_preferences.json`
+/// without overwriting any other user preferences (hotkeys, language, window geometry, etc.).
+pub fn sync_nrmm_mods_paths_to(dirs: &LinuxDirs, prefs_path: &Path) -> Result<usize, BackendError> {
+    let mut map: serde_json::Map<String, serde_json::Value> = std::fs::read_to_string(prefs_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+
+    let mut updated = 0usize;
+    for &(pkg, key) in NRMM_MODS_PATH_KEYS {
+        let mods_dir = xxmi_mods_dir(dirs, pkg);
+        if is_package_installed(dirs, pkg) || mods_dir.is_dir() {
+            let _ = std::fs::create_dir_all(&mods_dir);
+            let path_str = mods_dir.to_string_lossy().into_owned();
+            if map.get(key).and_then(|v| v.as_str()) != Some(path_str.as_str()) {
+                map.insert(key.to_string(), serde_json::Value::String(path_str));
+                updated += 1;
+            }
+        }
+    }
+
+    if updated > 0 || !prefs_path.is_file() {
+        let bytes = serde_json::to_vec(&serde_json::Value::Object(map)).map_err(|e| {
+            BackendError::Io(format!("Failed serializing NRMM shared_preferences.json: {e}"))
+        })?;
+        atomic_write_bytes(prefs_path, &bytes).map_err(|e| {
+            BackendError::Io(format!(
+                "Failed writing NRMM preferences at {}: {e}",
+                prefs_path.display()
+            ))
+        })?;
+    }
+    Ok(updated)
+}
+
+/// Auto-syncs installed XXMI `Mods/` paths into the user's NRMM `shared_preferences.json`.
+pub fn sync_nrmm_mods_paths(dirs: &LinuxDirs) -> Result<usize, BackendError> {
+    let Some(user_dir) = nrmm_user_data_dir() else {
+        return Ok(0);
+    };
+    sync_nrmm_mods_paths_to(dirs, &user_dir.join("shared_preferences.json"))
+}
+
+/// Returns `true` when NRMM's single-instance Unix socket is currently accepting connections.
+pub fn is_nrmm_running() -> bool {
+    #[cfg(unix)]
+    {
+        if let Some(user_dir) = nrmm_user_data_dir() {
+            let sock = user_dir.join("socket");
+            if sock.exists() && std::os::unix::net::UnixStream::connect(&sock).is_ok() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Launches the installed NRMM Linux AppImage after auto-syncing `Mods/` paths.
+/// When `skip_if_running` is `true` and NRMM's socket is already live, returns `Ok(false)`.
+pub fn launch_nrmm_process(dirs: &LinuxDirs, skip_if_running: bool) -> Result<bool, BackendError> {
+    let appimage = nrmm_appimage_path(dirs);
+    if !appimage.is_file() {
+        return Err(BackendError::NotFound(
+            "No Reload Mod Manager is not downloaded yet. Download it in Settings → XXMI Mods."
+                .into(),
+        ));
+    }
+    let _ = sync_nrmm_mods_paths(dirs);
+
+    if skip_if_running && is_nrmm_running() {
+        return Ok(false);
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&appimage, std::fs::Permissions::from_mode(0o755));
+    }
+
+    let mut cmd = std::process::Command::new(&appimage);
+    if !Path::new("/dev/fuse").exists() {
+        cmd.env("APPIMAGE_EXTRACT_AND_RUN", "1");
+    }
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| {
+            BackendError::Runtime(format!(
+                "Failed to launch No Reload Mod Manager ({}): {e}",
+                appimage.display()
+            ))
+        })?;
+    Ok(true)
 }
 
 /// Returns `true` when core `XXMI-Libs` DLLs exist on disk.
@@ -246,9 +386,25 @@ pub fn build_xxmi_overview_with_errors(
         })
         .collect();
 
+    let nrmm_installed = is_nrmm_installed(dirs);
+    let nrmm_installed_version = if nrmm_installed {
+        read_version_marker(&nrmm_dir(dirs))
+    } else {
+        None
+    };
+
     XxmiOverview {
         enabled: settings.enabled,
         packages,
+        nrmm: NrmmState {
+            installed: nrmm_installed,
+            installed_version: nrmm_installed_version,
+            latest_version: None,
+            update_available: false,
+            auto_launch: nrmm_installed && settings.nrmm_auto_launch,
+            busy: false,
+            error: None,
+        },
         checking_updates: checking,
         last_checked_at,
     }
@@ -487,6 +643,77 @@ async fn download_and_install_single_package(
 
     let normalized_tag = normalize_version_tag(&release.tag_name);
     write_version_marker(&dest_dir, &normalized_tag, pkg.repo())?;
+    if pkg != XxmiPackageId::Libs && is_nrmm_installed(dirs) {
+        let _ = sync_nrmm_mods_paths(dirs);
+    }
+    Ok(normalized_tag)
+}
+
+async fn download_and_install_nrmm(
+    http: &reqwest::Client,
+    dirs: &LinuxDirs,
+) -> Result<String, BackendError> {
+    let release = fetch_latest_github_release(http, NRMM_GITHUB_REPO).await?;
+    let asset = release
+        .assets
+        .iter()
+        .find(|a| {
+            let lower = a.name.to_ascii_lowercase();
+            lower.ends_with(".appimage") && lower.contains("linux")
+        })
+        .or_else(|| {
+            release
+                .assets
+                .iter()
+                .find(|a| a.name.to_ascii_lowercase().ends_with(".appimage"))
+        })
+        .ok_or_else(|| {
+            BackendError::Runtime(format!(
+                "No Linux .AppImage asset found in {NRMM_GITHUB_REPO} release {}",
+                release.tag_name
+            ))
+        })?;
+
+    let resp = http
+        .get(&asset.browser_download_url)
+        .header(reqwest::header::USER_AGENT, GITHUB_USER_AGENT)
+        .send()
+        .await
+        .map_err(|e| BackendError::Network(format!("Failed downloading {}: {e}", asset.name)))?;
+    if !resp.status().is_success() {
+        return Err(BackendError::Network(format!(
+            "Downloading {} returned HTTP {}",
+            asset.name,
+            resp.status()
+        )));
+    }
+    let bytes = resp.bytes().await.map_err(|e| {
+        BackendError::Network(format!("Failed reading {} body: {e}", asset.name))
+    })?;
+
+    let dest_dir = nrmm_dir(dirs);
+    std::fs::create_dir_all(&dest_dir).map_err(|e| {
+        BackendError::Io(format!(
+            "Failed creating NRMM directory {}: {e}",
+            dest_dir.display()
+        ))
+    })?;
+    let appimage_path = nrmm_appimage_path(dirs);
+    atomic_write_bytes(&appimage_path, &bytes).map_err(|e| {
+        BackendError::Io(format!(
+            "Failed writing NRMM AppImage {}: {e}",
+            appimage_path.display()
+        ))
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&appimage_path, std::fs::Permissions::from_mode(0o755));
+    }
+
+    let normalized_tag = normalize_version_tag(&release.tag_name);
+    write_version_marker(&dest_dir, &normalized_tag, NRMM_GITHUB_REPO)?;
+    let _ = sync_nrmm_mods_paths(dirs);
     Ok(normalized_tag)
 }
 
@@ -503,7 +730,7 @@ impl LinuxBackendInner {
             .xxmi_runtime
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        build_xxmi_overview_with_errors(
+        let mut overview = build_xxmi_overview_with_errors(
             &self.config.dirs,
             &settings,
             &rt.latest_versions,
@@ -511,7 +738,17 @@ impl LinuxBackendInner {
             rt.checking_updates,
             rt.last_checked_at,
             &rt.errors,
-        )
+        );
+        let nrmm_latest = rt.nrmm_latest_version.as_deref().map(normalize_version_tag);
+        let nrmm_update = match (&overview.nrmm.installed_version, &nrmm_latest) {
+            (Some(inst), Some(lat)) => is_newer_version(inst, lat),
+            _ => false,
+        };
+        overview.nrmm.latest_version = nrmm_latest;
+        overview.nrmm.update_available = nrmm_update;
+        overview.nrmm.busy = rt.nrmm_busy;
+        overview.nrmm.error = rt.nrmm_error.clone();
+        overview
     }
 }
 
@@ -588,6 +825,7 @@ impl LinuxBackend {
                 }
                 rt.checking_updates = true;
                 rt.errors.clear();
+                rt.nrmm_error = None;
             }
             inner.emit(BackendEvent::XxmiUpdated(inner.snapshot_xxmi_overview()));
 
@@ -596,26 +834,44 @@ impl LinuxBackend {
                 let http = inner.http.clone();
                 tasks.spawn(async move {
                     let res = fetch_latest_github_release(&http, pkg.repo()).await;
-                    (pkg, res)
+                    (Some(pkg), res)
+                });
+            }
+            {
+                let http = inner.http.clone();
+                tasks.spawn(async move {
+                    let res = fetch_latest_github_release(&http, NRMM_GITHUB_REPO).await;
+                    (None, res)
                 });
             }
 
             let mut any_error: Option<String> = None;
             while let Some(joined) = tasks.join_next().await {
-                if let Ok((pkg, res)) = joined {
+                if let Ok((pkg_opt, res)) = joined {
                     let mut rt = inner
                         .xxmi_runtime
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    match res {
-                        Ok(release) => {
+                    match (pkg_opt, res) {
+                        (Some(pkg), Ok(release)) => {
                             rt.latest_versions
                                 .insert(pkg, normalize_version_tag(&release.tag_name));
                             rt.errors.remove(&pkg);
                         }
-                        Err(err) => {
+                        (Some(pkg), Err(err)) => {
                             let msg = err.to_string();
                             rt.errors.insert(pkg, msg.clone());
+                            if any_error.is_none() {
+                                any_error = Some(msg);
+                            }
+                        }
+                        (None, Ok(release)) => {
+                            rt.nrmm_latest_version = Some(normalize_version_tag(&release.tag_name));
+                            rt.nrmm_error = None;
+                        }
+                        (None, Err(err)) => {
+                            let msg = err.to_string();
+                            rt.nrmm_error = Some(msg.clone());
                             if any_error.is_none() {
                                 any_error = Some(msg);
                             }
@@ -754,6 +1010,101 @@ impl LinuxBackend {
                     ))
                 })?;
             Ok(())
+        })
+    }
+
+    pub(crate) fn download_or_update_nrmm_impl(
+        &self,
+    ) -> BackendFuture<Result<XxmiOverview, BackendError>> {
+        self.bridge(|inner| async move {
+            {
+                let mut rt = inner
+                    .xxmi_runtime
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if rt.nrmm_busy {
+                    return Err(BackendError::Validation(
+                        "No Reload Mod Manager download is already in progress.".into(),
+                    ));
+                }
+                rt.nrmm_busy = true;
+                rt.nrmm_error = None;
+            }
+            inner.emit(BackendEvent::XxmiUpdated(inner.snapshot_xxmi_overview()));
+
+            let result = download_and_install_nrmm(&inner.http, &inner.config.dirs).await;
+
+            {
+                let mut rt = inner
+                    .xxmi_runtime
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                rt.nrmm_busy = false;
+                match &result {
+                    Ok(ver) => {
+                        rt.nrmm_latest_version = Some(ver.clone());
+                        rt.nrmm_error = None;
+                    }
+                    Err(err) => {
+                        rt.nrmm_error = Some(err.to_string());
+                    }
+                }
+            }
+
+            let overview = inner.snapshot_xxmi_overview();
+            inner.emit(BackendEvent::XxmiUpdated(overview.clone()));
+            match result {
+                Ok(ver) => {
+                    inner.emit(BackendEvent::info_toast(format!(
+                        "No Reload Mod Manager v{ver} is ready (Mods paths auto-synced)."
+                    )));
+                    Ok(overview)
+                }
+                Err(err) => {
+                    inner.emit(BackendEvent::error_toast(
+                        "Failed to download No Reload Mod Manager",
+                        err.to_string(),
+                    ));
+                    Err(err)
+                }
+            }
+        })
+    }
+
+    pub(crate) fn launch_nrmm_impl(&self) -> BackendFuture<Result<(), BackendError>> {
+        self.bridge(|inner| async move {
+            let dirs = inner.config.dirs.clone();
+            tokio::task::spawn_blocking(move || launch_nrmm_process(&dirs, false))
+                .await
+                .map_err(|e| BackendError::Runtime(format!("NRMM launch task failed: {e}")))??;
+            inner.emit(BackendEvent::info_toast(
+                "No Reload Mod Manager launched (check System Tray or press Alt+W in-game).",
+            ));
+            Ok(())
+        })
+    }
+
+    pub(crate) fn set_nrmm_auto_launch_impl(
+        &self,
+        enabled: bool,
+    ) -> BackendFuture<Result<XxmiOverview, BackendError>> {
+        self.bridge(move |inner| async move {
+            if enabled && !is_nrmm_installed(&inner.config.dirs) {
+                return Err(BackendError::Validation(
+                    "Download No Reload Mod Manager before enabling Auto-Launch.".into(),
+                ));
+            }
+            {
+                let mut guard = inner
+                    .schema
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                guard.global.xxmi.nrmm_auto_launch = enabled;
+                inner.store.save_atomic(&guard)?;
+            }
+            let overview = inner.snapshot_xxmi_overview();
+            inner.emit(BackendEvent::XxmiUpdated(overview.clone()));
+            Ok(overview)
         })
     }
 }
@@ -898,6 +1249,61 @@ mod tests {
         assert_eq!(
             std::fs::read(pkg_dir.join("d3dcompiler_47.dll")).unwrap(),
             b"d3dcomp-bytes"
+        );
+    }
+
+    #[test]
+    fn sync_nrmm_mods_paths_merges_installed_games_and_preserves_user_prefs() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = LinuxDirs {
+            config_dir: tmp.path().join("config"),
+            data_dir: tmp.path().join("data"),
+            cache_dir: tmp.path().join("cache"),
+        };
+        for pkg in [
+            XxmiPackageId::Gimi,
+            XxmiPackageId::Srmi,
+            XxmiPackageId::Zzmi,
+            XxmiPackageId::Wwmi,
+            XxmiPackageId::Efmi,
+        ] {
+            std::fs::create_dir_all(xxmi_mods_dir(&dirs, pkg)).unwrap();
+        }
+
+        let prefs = tmp.path().join("nrmm/shared_preferences.json");
+        std::fs::create_dir_all(prefs.parent().unwrap()).unwrap();
+        std::fs::write(
+            &prefs,
+            r#"{"flutter.windowWidth":750.0,"flutter.customHotkey":"Alt+M"}"#,
+        )
+        .unwrap();
+
+        let count = sync_nrmm_mods_paths_to(&dirs, &prefs).expect("sync prefs");
+        assert_eq!(count, 5);
+
+        let parsed: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&prefs).unwrap()).unwrap();
+        assert_eq!(parsed["flutter.windowWidth"], 750.0);
+        assert_eq!(parsed["flutter.customHotkey"], "Alt+M");
+        assert_eq!(
+            parsed["flutter.modsPathGenshin"].as_str(),
+            Some(xxmi_mods_dir(&dirs, XxmiPackageId::Gimi).to_string_lossy().as_ref())
+        );
+        assert_eq!(
+            parsed["flutter.modsPathHsr"].as_str(),
+            Some(xxmi_mods_dir(&dirs, XxmiPackageId::Srmi).to_string_lossy().as_ref())
+        );
+        assert_eq!(
+            parsed["flutter.modsPathZzz"].as_str(),
+            Some(xxmi_mods_dir(&dirs, XxmiPackageId::Zzmi).to_string_lossy().as_ref())
+        );
+        assert_eq!(
+            parsed["flutter.modsPathWuwa"].as_str(),
+            Some(xxmi_mods_dir(&dirs, XxmiPackageId::Wwmi).to_string_lossy().as_ref())
+        );
+        assert_eq!(
+            parsed["flutter.modsPathEndfield2"].as_str(),
+            Some(xxmi_mods_dir(&dirs, XxmiPackageId::Efmi).to_string_lossy().as_ref())
         );
     }
 }
