@@ -247,6 +247,8 @@ impl LinuxBackend {
             handle: handle.clone(),
             proton_op_in_progress: std::sync::atomic::AtomicBool::new(false),
             proton_status: std::sync::Mutex::new(initial_proton_status),
+            hud_op_in_progress: std::sync::atomic::AtomicBool::new(false),
+            hud_status: std::sync::Mutex::new(dolphin_domain::DolphinHudStatus::default()),
             app_update_op_in_progress: std::sync::atomic::AtomicBool::new(false),
             app_update_status: std::sync::Mutex::new(initial_app_update),
             cached_app_manifest: std::sync::Mutex::new(None),
@@ -509,6 +511,24 @@ impl LauncherBackend for LinuxBackend {
         &self,
     ) -> BackendFuture<Result<dolphin_domain::NativeProtonStatus, BackendError>> {
         self.repair_proton_impl()
+    }
+
+    fn check_dolphin_hud_update(
+        &self,
+    ) -> BackendFuture<Result<dolphin_domain::DolphinHudStatus, BackendError>> {
+        self.check_dolphin_hud_update_impl()
+    }
+
+    fn install_or_update_dolphin_hud(
+        &self,
+    ) -> BackendFuture<Result<dolphin_domain::DolphinHudStatus, BackendError>> {
+        self.install_or_update_dolphin_hud_impl()
+    }
+
+    fn repair_dolphin_hud(
+        &self,
+    ) -> BackendFuture<Result<dolphin_domain::DolphinHudStatus, BackendError>> {
+        self.repair_dolphin_hud_impl()
     }
 
     fn check_app_update(

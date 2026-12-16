@@ -221,6 +221,19 @@ impl LinuxBackend {
                 .proton_status
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = native_proton.clone();
+            let mut dolphin_hud = crate::ops::hud_ops::probe_dolphin_hud_for_settings(
+                &inner.config.dirs,
+                crate::ops::proton_ops::current_exe_dir().as_deref(),
+            );
+            dolphin_hud.changelog_history = crate::ops::changelog_cache::load_cached_changelog(
+                &crate::ops::changelog_cache::hud_changelog_cache_path(
+                    &inner.config.dirs.cache_dir,
+                ),
+            );
+            *inner
+                .hud_status
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = dolphin_hud.clone();
             let connectivity = *inner
                 .connectivity
                 .lock()
@@ -249,7 +262,7 @@ impl LinuxBackend {
                 active_install_id,
                 queue: inner.queue.snapshot(),
                 native_proton,
-                dolphin_hud: dolphin_domain::DolphinHudStatus::default(),
+                dolphin_hud,
                 app_update,
                 catalog,
                 install_settings,
@@ -280,6 +293,12 @@ impl LinuxBackend {
             inner.handle.spawn(async move {
                 tokio::time::sleep(fast_startup::POST_RENDER_SYNC_DELAY).await;
                 crate::ops::proton_ops::run_startup_proton_sync(inner_proton_bg).await;
+            });
+
+            let inner_hud_bg = Arc::clone(&inner);
+            inner.handle.spawn(async move {
+                tokio::time::sleep(fast_startup::POST_RENDER_SYNC_DELAY).await;
+                crate::ops::hud_ops::run_startup_hud_sync(inner_hud_bg).await;
             });
 
             let inner_app_bg = Arc::clone(&inner);
@@ -415,6 +434,14 @@ impl LinuxBackend {
                         inner_periodic.handle.spawn(async move {
                             crate::ops::proton_ops::run_periodic_proton_update_check(
                                 inner_proton_periodic,
+                            )
+                            .await;
+                        });
+
+                        let inner_hud_periodic = Arc::clone(&inner_periodic);
+                        inner_periodic.handle.spawn(async move {
+                            crate::ops::hud_ops::run_periodic_hud_update_check(
+                                inner_hud_periodic,
                             )
                             .await;
                         });
