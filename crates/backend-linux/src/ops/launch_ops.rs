@@ -370,6 +370,8 @@ impl LinuxBackend {
             for (k, v) in user_pairs {
                 env_map.insert(k, v);
             }
+            let host_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+            apply_game_launch_env_defaults(&inst.game_id, host_wayland, &mut env_map);
             if active_xxmi_pkg.is_some() {
                 apply_xxmi_proton_game_rule_env(&inst.game_id, &mut env_map);
             }
@@ -792,6 +794,56 @@ pub(crate) fn resolve_effective_launch_args(
     (resolved, forced_notice)
 }
 
+fn set_env_if_absent(map: &mut BTreeMap<String, String>, k: &str, v: &str) {
+    map.entry(k.to_string()).or_insert_with(|| v.to_string());
+}
+
+fn append_wine_dll_override(map: &mut BTreeMap<String, String>, entry: &str) {
+    let dll_key = entry.split('=').next().unwrap_or(entry).to_ascii_lowercase();
+    match map.get_mut("WINEDLLOVERRIDES") {
+        Some(existing) if !existing.trim().is_empty() => {
+            if !existing.to_ascii_lowercase().contains(&dll_key) {
+                existing.push(';');
+                existing.push_str(entry);
+            }
+        }
+        _ => {
+            map.insert("WINEDLLOVERRIDES".to_string(), entry.to_string());
+        }
+    }
+}
+
+fn set_proton_steam_shim(map: &mut BTreeMap<String, String>, force: bool) {
+    if map.contains_key("DOLPHIN_PROTON_FORCE_STEAM_SHIM")
+        || map.contains_key("DOLPHIN_PROTON_NO_STEAM_SHIM")
+    {
+        return;
+    }
+    if force {
+        map.insert("DOLPHIN_PROTON_FORCE_STEAM_SHIM".to_string(), "1".to_string());
+    } else {
+        map.insert("DOLPHIN_PROTON_NO_STEAM_SHIM".to_string(), "1".to_string());
+    }
+}
+
+/// Applies per-game default Proton environment variables for titles that do not yet have
+/// built-in filename rules in Dolphin-Proton (e.g. Petit Planet). Explicit user overrides
+/// already present in `env_map` are always preserved.
+pub(crate) fn apply_game_launch_env_defaults(
+    game_id: &str,
+    host_wayland: bool,
+    env_map: &mut BTreeMap<String, String>,
+) {
+    if game_id.eq_ignore_ascii_case("petit_planet") {
+        set_proton_steam_shim(env_map, true);
+        set_env_if_absent(env_map, "STUB_WINTRUST", "1");
+        append_wine_dll_override(env_map, "jsproxy=n,b");
+        if host_wayland {
+            set_env_if_absent(env_map, "PROTON_ENABLE_WAYLAND", "1");
+        }
+    }
+}
+
 /// Forwards Dolphin-Proton's built-in per-game `GameRule` environment variables and Steam Shim
 /// policy when `XXMI Launcher.exe` wraps the game executable (preventing Dolphin-Proton's
 /// filename-based rule matcher from seeing the original game `.exe`). Explicit user overrides
@@ -800,63 +852,33 @@ pub(crate) fn apply_xxmi_proton_game_rule_env(
     game_id: &str,
     env_map: &mut BTreeMap<String, String>,
 ) {
-    let set_if_absent = |map: &mut BTreeMap<String, String>, k: &str, v: &str| {
-        map.entry(k.to_string()).or_insert_with(|| v.to_string());
-    };
-    let append_dll_override = |map: &mut BTreeMap<String, String>, entry: &str| {
-        let dll_key = entry.split('=').next().unwrap_or(entry).to_ascii_lowercase();
-        match map.get_mut("WINEDLLOVERRIDES") {
-            Some(existing) if !existing.trim().is_empty() => {
-                if !existing.to_ascii_lowercase().contains(&dll_key) {
-                    existing.push(';');
-                    existing.push_str(entry);
-                }
-            }
-            _ => {
-                map.insert("WINEDLLOVERRIDES".to_string(), entry.to_string());
-            }
-        }
-    };
-    let set_steam_shim = |map: &mut BTreeMap<String, String>, force: bool| {
-        if map.contains_key("DOLPHIN_PROTON_FORCE_STEAM_SHIM")
-            || map.contains_key("DOLPHIN_PROTON_NO_STEAM_SHIM")
-        {
-            return;
-        }
-        if force {
-            map.insert("DOLPHIN_PROTON_FORCE_STEAM_SHIM".to_string(), "1".to_string());
-        } else {
-            map.insert("DOLPHIN_PROTON_NO_STEAM_SHIM".to_string(), "1".to_string());
-        }
-    };
-
     match game_id.to_ascii_lowercase().as_str() {
         "zzz" => {
-            set_steam_shim(env_map, true);
-            set_if_absent(env_map, "WINE_DISABLE_VULKAN_OPWR", "1");
+            set_proton_steam_shim(env_map, true);
+            set_env_if_absent(env_map, "WINE_DISABLE_VULKAN_OPWR", "1");
         }
         "hsr" => {
-            set_steam_shim(env_map, true);
-            set_if_absent(env_map, "STUB_WINTRUST", "1");
-            append_dll_override(env_map, "jsproxy=n,b");
+            set_proton_steam_shim(env_map, true);
+            set_env_if_absent(env_map, "STUB_WINTRUST", "1");
+            append_wine_dll_override(env_map, "jsproxy=n,b");
         }
         "genshin" => {
-            set_steam_shim(env_map, true);
-            set_if_absent(env_map, "WINE_ENABLE_TIMEOUT_FIX", "1");
-            set_if_absent(env_map, "WINE_DISABLE_VULKAN_OPWR", "1");
+            set_proton_steam_shim(env_map, true);
+            set_env_if_absent(env_map, "WINE_ENABLE_TIMEOUT_FIX", "1");
+            set_env_if_absent(env_map, "WINE_DISABLE_VULKAN_OPWR", "1");
         }
         "hi3" => {
-            set_steam_shim(env_map, true);
+            set_proton_steam_shim(env_map, true);
         }
         "wuwa" => {
-            set_steam_shim(env_map, false);
-            set_if_absent(env_map, "SteamGameId", "3513350");
-            set_if_absent(env_map, "SteamAppId", "3513350");
-            set_if_absent(env_map, "STEAM_COMPAT_APP_ID", "3513350");
-            append_dll_override(env_map, "KRSDKExternal.exe=d");
+            set_proton_steam_shim(env_map, false);
+            set_env_if_absent(env_map, "SteamGameId", "3513350");
+            set_env_if_absent(env_map, "SteamAppId", "3513350");
+            set_env_if_absent(env_map, "STEAM_COMPAT_APP_ID", "3513350");
+            append_wine_dll_override(env_map, "KRSDKExternal.exe=d");
         }
         "endfield" => {
-            set_steam_shim(env_map, false);
+            set_proton_steam_shim(env_map, false);
         }
         _ => {}
     }
@@ -1964,6 +1986,53 @@ mod tests {
         super::apply_xxmi_proton_game_rule_env("zzz", &mut custom_zzz);
         assert_eq!(custom_zzz.get("WINE_DISABLE_VULKAN_OPWR").map(String::as_str), Some("0"));
         assert!(!custom_zzz.contains_key("DOLPHIN_PROTON_FORCE_STEAM_SHIM"));
+    }
+
+    #[test]
+    fn apply_game_launch_env_defaults_configures_petit_planet_and_respects_overrides() {
+        let mut wayland_env = std::collections::BTreeMap::new();
+        super::apply_game_launch_env_defaults("petit_planet", true, &mut wayland_env);
+        assert_eq!(
+            wayland_env
+                .get("DOLPHIN_PROTON_FORCE_STEAM_SHIM")
+                .map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(wayland_env.get("STUB_WINTRUST").map(String::as_str), Some("1"));
+        assert_eq!(
+            wayland_env.get("WINEDLLOVERRIDES").map(String::as_str),
+            Some("jsproxy=n,b")
+        );
+        assert_eq!(
+            wayland_env.get("PROTON_ENABLE_WAYLAND").map(String::as_str),
+            Some("1")
+        );
+
+        let mut x11_env = std::collections::BTreeMap::new();
+        super::apply_game_launch_env_defaults("petit_planet", false, &mut x11_env);
+        assert_eq!(x11_env.get("STUB_WINTRUST").map(String::as_str), Some("1"));
+        assert!(!x11_env.contains_key("PROTON_ENABLE_WAYLAND"));
+
+        let mut custom_env = std::collections::BTreeMap::new();
+        custom_env.insert("PROTON_ENABLE_WAYLAND".into(), "0".into());
+        custom_env.insert("STUB_WINTRUST".into(), "0".into());
+        custom_env.insert("DOLPHIN_PROTON_NO_STEAM_SHIM".into(), "1".into());
+        custom_env.insert("WINEDLLOVERRIDES".into(), "foo=n".into());
+        super::apply_game_launch_env_defaults("petit_planet", true, &mut custom_env);
+        assert_eq!(
+            custom_env.get("PROTON_ENABLE_WAYLAND").map(String::as_str),
+            Some("0")
+        );
+        assert_eq!(custom_env.get("STUB_WINTRUST").map(String::as_str), Some("0"));
+        assert!(!custom_env.contains_key("DOLPHIN_PROTON_FORCE_STEAM_SHIM"));
+        assert_eq!(
+            custom_env.get("WINEDLLOVERRIDES").map(String::as_str),
+            Some("foo=n;jsproxy=n,b")
+        );
+
+        let mut other_game = std::collections::BTreeMap::new();
+        super::apply_game_launch_env_defaults("genshin", true, &mut other_game);
+        assert!(other_game.is_empty());
     }
 
     #[test]

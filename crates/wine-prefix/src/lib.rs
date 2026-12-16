@@ -622,6 +622,10 @@ pub fn game_appdata_subpaths(game_id: &str) -> &'static [&'static str] {
             "AppData/LocalLow/Aniimo",
             "AppData/LocalLow/Kingsgroup",
         ],
+        "petit_planet" => &[
+            "AppData/LocalLow/miHoYo/PetitPlanet",
+            "AppData/Local/Temp/miHoYo/PetitPlanet",
+        ],
         _ => &[],
     }
 }

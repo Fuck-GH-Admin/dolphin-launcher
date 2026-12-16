@@ -2,9 +2,9 @@ use dolphin_domain::ManifestProviderKind;
 use dolphin_game_manifest::{builtin_game_manifests, GameManifestRegistry};
 
 #[test]
-fn test_builtin_manifests_cover_10_global_games_without_static_versions() {
+fn test_builtin_manifests_cover_11_global_games_without_static_versions() {
     let specs = builtin_game_manifests();
-    assert_eq!(specs.len(), 10);
+    assert_eq!(specs.len(), 11);
 
     for spec in &specs {
         assert!(
@@ -89,6 +89,14 @@ fn test_builtin_manifests_cover_10_global_games_without_static_versions() {
     assert_eq!(aniimo.global_app_id, "worldx.global.prod");
     assert_eq!(aniimo.executable_rel_path, "Aniimo.exe");
     assert!(aniimo.version_marker_file.is_none());
+
+    let pp = reg
+        .get("petit_planet")
+        .expect("petit_planet manifest missing");
+    assert_eq!(pp.provider, ManifestProviderKind::HoyoverseSophon);
+    assert_eq!(pp.global_app_id, "viiywh5G2H");
+    assert_eq!(pp.executable_rel_path, "PetitPlanet.exe");
+    assert_eq!(pp.version_marker_file.as_deref(), Some("config.ini"));
 }
 
 #[test]

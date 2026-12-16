@@ -27,6 +27,8 @@ const IGNORED_HELPER_PREFIXES: &[&str] = &[
     "zfgamebrowser",
     "epicwebhelper",
     "silverpalacemonitor",
+    "crashreport",
+    "apm4webcrashr",
 ];
 
 /// Output of resolving and validating an existing on-disk installation folder.
@@ -534,5 +536,22 @@ mod tests {
 
         let resolved = resolve_existing_install(&aniimo_dir, None, None).unwrap();
         assert_eq!(resolved.executable_path, aniimo_exe);
+    }
+
+    #[test]
+    fn resolve_existing_install_filters_petit_planet_helpers_and_picks_main_exe() {
+        let tmp = tempdir().unwrap();
+        let pp_dir = tmp.path().join("PetitPlanet");
+        let plugins_dir = pp_dir.join("PetitPlanet_Data/Plugins/x86_64");
+        std::fs::create_dir_all(&plugins_dir).unwrap();
+        std::fs::write(pp_dir.join("UnityCrashHandler64.exe"), b"MZ").unwrap();
+        std::fs::write(plugins_dir.join("ZFGameBrowser.exe"), b"MZ").unwrap();
+        std::fs::write(plugins_dir.join("crashreport.exe"), b"MZ").unwrap();
+        std::fs::write(plugins_dir.join("APM4webCrashR.exe"), b"MZ").unwrap();
+        let pp_exe = pp_dir.join("PetitPlanet.exe");
+        std::fs::write(&pp_exe, b"MZ-petit-planet").unwrap();
+
+        let resolved = resolve_existing_install(&pp_dir, None, None).unwrap();
+        assert_eq!(resolved.executable_path, pp_exe);
     }
 }

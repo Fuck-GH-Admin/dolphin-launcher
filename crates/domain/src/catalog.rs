@@ -109,6 +109,15 @@ pub const BUILTIN_CATALOG_SEEDS: &[CatalogSeed] = &[
         download_size_bytes: 511 * MB,
         installed_size_bytes: 42 * GB,
     },
+    CatalogSeed {
+        id: "petit_planet",
+        title: "Petit Planet",
+        description: "Cozy galactic life simulation where you nurture your own planet, befriend charming neighbors, and explore starlit worlds across the cosmos.",
+        icon: "game_icons/petit_planet.png",
+        latest_version: "1.0.0",
+        download_size_bytes: 13 * GB,
+        installed_size_bytes: 15 * GB,
+    },
 ];
 
 /// Generates baseline [`GameEntry`] models from [`BUILTIN_CATALOG_SEEDS`] with `installed: false`.
