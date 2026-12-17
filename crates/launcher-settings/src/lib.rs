@@ -3,6 +3,7 @@
 
 use dolphin_domain::{
     AfterLaunchAction, GlobalSettings, GlobalSettingsPatch, PrefixEntryInfo, UpdateChannel,
+    XxmiDeleteMode, XxmiPackageId,
 };
 
 /// Validates download workers count string (`1..=8`).
@@ -174,6 +175,48 @@ pub fn delete_game_in_prefix_warning_message(prefix_name: &str, install_id: &str
     )
 }
 
+/// Formats the confirmation warning message when deleting Dolphin HUD.
+pub fn delete_dolphin_hud_warning_message() -> &'static str {
+    "Delete Dolphin HUD? This removes the installed Dolphin HUD runtime files, cleans up the user Vulkan implicit layer manifest, and turns off per-game Dolphin HUD toggles."
+}
+
+/// Formats the confirmation warning message when deleting XXMI Mods.
+pub fn delete_xxmi_warning_message(mode: XxmiDeleteMode, preserved_codes: &[&str]) -> String {
+    match mode {
+        XxmiDeleteMode::RuntimeOnly => {
+            "Delete XXMI Only? This removes XXMI Core Libs, NRMM, and game importer runtime files while keeping your existing Mods/, ShaderFixes/, and d3dx_user.ini data on disk.".to_string()
+        }
+        XxmiDeleteMode::CleanRemove => {
+            if preserved_codes.is_empty() {
+                "Clean Remove XXMI? This permanently deletes all XXMI files including Core Libs, NRMM, game importers, and any Mods/, ShaderFixes/, and d3dx_user.ini data.".to_string()
+            } else {
+                let list = preserved_codes.join(", ");
+                format!(
+                    "Clean Remove XXMI? This permanently deletes all XXMI files including saved mod data (Mods/, ShaderFixes/, d3dx_user.ini) for: {list}."
+                )
+            }
+        }
+    }
+}
+
+/// Formats the inline prompt message when reinstalling an XXMI game package that still has saved user data on disk.
+pub fn xxmi_existing_data_reinstall_message(pkg: XxmiPackageId) -> String {
+    format!(
+        "Existing client/mod data detected for {} ({}) (Mods/, ShaderFixes/, d3dx_user.ini). Keep your existing data or wipe it for a clean install?",
+        pkg.display_name(),
+        pkg.short_code()
+    )
+}
+
+/// Two-step inline prompt state for deleting XXMI Mods.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum XxmiDeletePrompt {
+    /// Step 1: User clicked "Delete XXMI" and is choosing between `RuntimeOnly` vs `CleanRemove`.
+    ChooseMode,
+    /// Step 2: User picked a mode and must confirm before deletion executes.
+    Confirm(XxmiDeleteMode),
+}
+
 /// Headless controller state for the launcher global settings panel.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LauncherSettingsState {
@@ -181,6 +224,9 @@ pub struct LauncherSettingsState {
     downloads_error: Option<String>,
     confirm_delete_prefix: Option<PrefixEntryInfo>,
     confirm_delete_game_in_prefix: Option<(String, String)>,
+    confirm_delete_hud: bool,
+    xxmi_delete_prompt: Option<XxmiDeletePrompt>,
+    xxmi_reinstall_prompt: Option<XxmiPackageId>,
     last_synced_settings: GlobalSettings,
 }
 
@@ -198,6 +244,9 @@ impl LauncherSettingsState {
             downloads_error: None,
             confirm_delete_prefix: None,
             confirm_delete_game_in_prefix: None,
+            confirm_delete_hud: false,
+            xxmi_delete_prompt: None,
+            xxmi_reinstall_prompt: None,
             last_synced_settings: initial_settings,
         }
     }
@@ -413,9 +462,9 @@ impl LauncherSettingsState {
         })
     }
 
-    /// Arms confirmation for deleting an entire prefix (clearing any pending game-data confirmation).
+    /// Arms confirmation for deleting an entire prefix (clearing any other inline prompt).
     pub fn request_delete_prefix(&mut self, prefix: PrefixEntryInfo) {
-        self.confirm_delete_game_in_prefix = None;
+        self.clear_all_delete_prompts();
         self.confirm_delete_prefix = Some(prefix);
     }
 
@@ -430,13 +479,13 @@ impl LauncherSettingsState {
     }
 
     /// Arms confirmation for deleting per-game AppData inside a shared prefix
-    /// (clearing any pending whole-prefix confirmation).
+    /// (clearing any other inline prompt).
     pub fn request_delete_game_in_prefix(
         &mut self,
         prefix_name: impl Into<String>,
         install_id: impl Into<String>,
     ) {
-        self.confirm_delete_prefix = None;
+        self.clear_all_delete_prompts();
         self.confirm_delete_game_in_prefix = Some((prefix_name.into(), install_id.into()));
     }
 
@@ -448,6 +497,114 @@ impl LauncherSettingsState {
     /// Consumes and returns the confirmed `(prefix_name, install_id)` pair for deletion.
     pub fn confirm_delete_game_in_prefix_target(&mut self) -> Option<(String, String)> {
         self.confirm_delete_game_in_prefix.take()
+    }
+
+    /// Returns whether Dolphin HUD deletion confirmation is armed.
+    pub fn confirm_delete_hud(&self) -> bool {
+        self.confirm_delete_hud
+    }
+
+    /// Arms Dolphin HUD deletion confirmation (clearing any other inline prompt).
+    pub fn request_delete_hud(&mut self) {
+        self.clear_all_delete_prompts();
+        self.confirm_delete_hud = true;
+    }
+
+    /// Cancels Dolphin HUD deletion confirmation.
+    pub fn cancel_delete_hud(&mut self) {
+        self.confirm_delete_hud = false;
+    }
+
+    /// Consumes and returns whether Dolphin HUD deletion confirmation was armed.
+    pub fn consume_delete_hud_confirmation(&mut self) -> bool {
+        std::mem::take(&mut self.confirm_delete_hud)
+    }
+
+    /// Returns the active two-step XXMI delete prompt, if any.
+    pub fn xxmi_delete_prompt(&self) -> Option<XxmiDeletePrompt> {
+        self.xxmi_delete_prompt
+    }
+
+    /// Opens Step 1 (`ChooseMode`) of the XXMI delete prompt (clearing any other inline prompt).
+    pub fn request_xxmi_delete_menu(&mut self) {
+        self.clear_all_delete_prompts();
+        self.xxmi_delete_prompt = Some(XxmiDeletePrompt::ChooseMode);
+    }
+
+    /// Transitions the XXMI delete prompt to Step 2 (`Confirm(mode)`).
+    pub fn select_xxmi_delete_mode(&mut self, mode: XxmiDeleteMode) {
+        self.clear_all_delete_prompts();
+        self.xxmi_delete_prompt = Some(XxmiDeletePrompt::Confirm(mode));
+    }
+
+    /// Steps back one level in the XXMI delete prompt (`Confirm(_) -> ChooseMode`, `ChooseMode -> None`).
+    pub fn step_back_xxmi_delete_prompt(&mut self) -> bool {
+        match self.xxmi_delete_prompt {
+            Some(XxmiDeletePrompt::Confirm(_)) => {
+                self.xxmi_delete_prompt = Some(XxmiDeletePrompt::ChooseMode);
+                true
+            }
+            Some(XxmiDeletePrompt::ChooseMode) => {
+                self.xxmi_delete_prompt = None;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Closes the XXMI delete prompt completely.
+    pub fn cancel_xxmi_delete_prompt(&mut self) {
+        self.xxmi_delete_prompt = None;
+    }
+
+    /// Consumes and returns the confirmed [`XxmiDeleteMode`] when in `Confirm(mode)`.
+    pub fn consume_xxmi_delete_confirmation(&mut self) -> Option<XxmiDeleteMode> {
+        match self.xxmi_delete_prompt {
+            Some(XxmiDeletePrompt::Confirm(mode)) => {
+                self.xxmi_delete_prompt = None;
+                Some(mode)
+            }
+            _ => None,
+        }
+    }
+
+    /// Returns the active XXMI reinstall existing-data prompt target package, if any.
+    pub fn xxmi_reinstall_prompt(&self) -> Option<XxmiPackageId> {
+        self.xxmi_reinstall_prompt
+    }
+
+    /// Opens the inline reinstall prompt for `pkg` when existing user data is detected.
+    pub fn request_xxmi_reinstall_prompt(&mut self, pkg: XxmiPackageId) {
+        self.clear_all_delete_prompts();
+        self.xxmi_reinstall_prompt = Some(pkg);
+    }
+
+    /// Cancels the active XXMI reinstall prompt.
+    pub fn cancel_xxmi_reinstall_prompt(&mut self) {
+        self.xxmi_reinstall_prompt = None;
+    }
+
+    /// Consumes and returns the active XXMI reinstall prompt target package.
+    pub fn consume_xxmi_reinstall_prompt(&mut self) -> Option<XxmiPackageId> {
+        self.xxmi_reinstall_prompt.take()
+    }
+
+    /// Returns `true` when any inline delete or reinstall confirmation prompt is active.
+    pub fn has_any_delete_or_reinstall_prompt(&self) -> bool {
+        self.confirm_delete_prefix.is_some()
+            || self.confirm_delete_game_in_prefix.is_some()
+            || self.confirm_delete_hud
+            || self.xxmi_delete_prompt.is_some()
+            || self.xxmi_reinstall_prompt.is_some()
+    }
+
+    /// Clears every active inline delete or reinstall prompt.
+    pub fn clear_all_delete_prompts(&mut self) {
+        self.confirm_delete_prefix = None;
+        self.confirm_delete_game_in_prefix = None;
+        self.confirm_delete_hud = false;
+        self.xxmi_delete_prompt = None;
+        self.xxmi_reinstall_prompt = None;
     }
 }
 
@@ -747,5 +904,68 @@ mod tests {
             Some(dolphin_domain::UpdateChannel::Stable)
         );
         assert_eq!(diff.auto_check_updates, Some(false));
+    }
+
+    #[test]
+    fn hud_and_xxmi_prompt_state_transitions_and_mutual_exclusion() {
+        let mut state = LauncherSettingsState::default();
+        assert!(!state.has_any_delete_or_reinstall_prompt());
+
+        state.request_delete_hud();
+        assert!(state.confirm_delete_hud());
+        assert!(state.has_any_delete_or_reinstall_prompt());
+
+        state.request_xxmi_delete_menu();
+        assert!(!state.confirm_delete_hud());
+        assert_eq!(state.xxmi_delete_prompt(), Some(XxmiDeletePrompt::ChooseMode));
+
+        state.select_xxmi_delete_mode(XxmiDeleteMode::RuntimeOnly);
+        assert_eq!(
+            state.xxmi_delete_prompt(),
+            Some(XxmiDeletePrompt::Confirm(XxmiDeleteMode::RuntimeOnly))
+        );
+
+        assert!(state.step_back_xxmi_delete_prompt());
+        assert_eq!(state.xxmi_delete_prompt(), Some(XxmiDeletePrompt::ChooseMode));
+        assert!(state.step_back_xxmi_delete_prompt());
+        assert_eq!(state.xxmi_delete_prompt(), None);
+        assert!(!state.step_back_xxmi_delete_prompt());
+
+        state.request_xxmi_reinstall_prompt(XxmiPackageId::Gimi);
+        assert_eq!(state.xxmi_reinstall_prompt(), Some(XxmiPackageId::Gimi));
+        assert!(state.has_any_delete_or_reinstall_prompt());
+
+        state.request_delete_game_in_prefix("SHARED", "genshin");
+        assert_eq!(state.xxmi_reinstall_prompt(), None);
+        assert!(state.confirm_delete_game_in_prefix().is_some());
+
+        state.clear_all_delete_prompts();
+        assert!(!state.has_any_delete_or_reinstall_prompt());
+    }
+
+    #[test]
+    fn hud_and_xxmi_warning_messages_match_expected_semantics() {
+        let hud_msg = delete_dolphin_hud_warning_message();
+        assert!(hud_msg.contains("Dolphin HUD"));
+        assert!(hud_msg.contains("Vulkan"));
+
+        let runtime_msg = delete_xxmi_warning_message(XxmiDeleteMode::RuntimeOnly, &["GIMI"]);
+        assert!(runtime_msg.contains("Core Libs"));
+        assert!(runtime_msg.contains("NRMM"));
+        assert!(runtime_msg.contains("Mods/"));
+        assert!(runtime_msg.contains("ShaderFixes/"));
+        assert!(runtime_msg.contains("d3dx_user.ini"));
+
+        let clean_msg =
+            delete_xxmi_warning_message(XxmiDeleteMode::CleanRemove, &["GIMI", "WWMI"]);
+        assert!(clean_msg.contains("permanently"));
+        assert!(clean_msg.contains("Mods/"));
+        assert!(clean_msg.contains("GIMI, WWMI"));
+
+        let reinstall_msg = xxmi_existing_data_reinstall_message(XxmiPackageId::Gimi);
+        assert!(reinstall_msg.contains("GIMI"));
+        assert!(reinstall_msg.contains("Mods/"));
+        assert!(reinstall_msg.contains("ShaderFixes/"));
+        assert!(reinstall_msg.contains("d3dx_user.ini"));
     }
 }
