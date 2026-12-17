@@ -676,6 +676,21 @@ impl LauncherBackend for LinuxBackend {
         self.download_or_update_xxmi_package_impl(pkg)
     }
 
+    fn download_or_update_xxmi_package_with_options(
+        &self,
+        pkg: dolphin_domain::XxmiPackageId,
+        clean_existing_user_data: bool,
+    ) -> BackendFuture<Result<dolphin_domain::XxmiOverview, BackendError>> {
+        self.download_or_update_xxmi_package_with_options_impl(pkg, clean_existing_user_data)
+    }
+
+    fn delete_xxmi(
+        &self,
+        mode: dolphin_domain::XxmiDeleteMode,
+    ) -> BackendFuture<Result<dolphin_domain::XxmiOverview, BackendError>> {
+        self.delete_xxmi_impl(mode)
+    }
+
     fn open_xxmi_mods_dir(&self, game_id: &str) -> BackendFuture<Result<(), BackendError>> {
         self.open_xxmi_mods_dir_impl(game_id)
     }
