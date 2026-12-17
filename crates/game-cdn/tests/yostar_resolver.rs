@@ -217,4 +217,21 @@ async fn yostar_resolver_resolves_version_preflight_release_and_media() {
         media.image_url.as_deref(),
         Some("https://cdn.example/arknights-hero.jpg")
     );
+
+    // When /api/launcher/base/config returns launcher_background_img, prefer it dynamically.
+    let mut base_cfg_routes = HashMap::new();
+    base_cfg_routes.insert(
+        "/api/launcher/base/config".to_string(),
+        r#"{"code":200,"data":{"launcher_background_img":"https://launcher-pkg-ss-en.yo-star.com/prod/StellaSora_EN/launcher_background_img/dynamic.png"},"msg":"OK"}"#
+            .to_string(),
+    );
+    let dyn_api_url = spawn_mock_yostar_server(base_cfg_routes).await;
+    let dyn_spec = sample_arknights_spec(&dyn_api_url);
+    let dyn_media = resolve_media(&http, &dyn_spec)
+        .await
+        .expect("dynamic media");
+    assert_eq!(
+        dyn_media.image_url.as_deref(),
+        Some("https://launcher-pkg-ss-en.yo-star.com/prod/StellaSora_EN/launcher_background_img/dynamic.png")
+    );
 }

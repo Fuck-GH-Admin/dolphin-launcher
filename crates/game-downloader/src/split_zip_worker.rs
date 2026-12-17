@@ -139,6 +139,33 @@ fn has_non_empty_primary_exe(dir: &Path, depth: usize) -> bool {
     false
 }
 
+async fn split_zip_part_matches(
+    path: &Path,
+    expected_size: u64,
+    expected_md5: &str,
+    tracker: Option<Arc<ProgressTracker>>,
+    report_progress: bool,
+) -> bool {
+    if expected_md5.trim().is_empty() {
+        if expected_size == 0 {
+            return false;
+        }
+        let Ok(meta) = tokio::fs::metadata(path).await else {
+            return false;
+        };
+        if !meta.is_file() || meta.len() != expected_size {
+            return false;
+        }
+        if report_progress && let Some(ref t) = tracker {
+            t.add_verify_disk(expected_size, true);
+        }
+        return true;
+    }
+
+    file_matches_size_and_md5_with_progress(path, expected_size, expected_md5, tracker, report_progress)
+        .await
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn download_split_zip_part(
     http: &reqwest::Client,
@@ -150,7 +177,7 @@ async fn download_split_zip_part(
 ) -> Result<Option<PathBuf>, BackendError> {
     let rel = validate_safe_relative_path(&part.filename)?;
     let target_path = staging_dir.join(&rel);
-    if file_matches_size_and_md5_with_progress(
+    if split_zip_part_matches(
         &target_path,
         part.size,
         &part.md5,
@@ -176,7 +203,7 @@ async fn download_split_zip_part(
         .unwrap_or(0);
     if initial_len >= part.size {
         if initial_len == part.size
-            && file_matches_size_and_md5_with_progress(
+            && split_zip_part_matches(
                 &part_path,
                 part.size,
                 &part.md5,
@@ -258,7 +285,7 @@ async fn download_split_zip_part(
     let _ = f.flush().await;
     drop(f);
 
-    if !file_matches_size_and_md5_with_progress(
+    if !split_zip_part_matches(
         &part_path,
         part.size,
         &part.md5,
@@ -268,8 +295,13 @@ async fn download_split_zip_part(
     .await
     {
         let _ = tokio::fs::remove_file(&part_path).await;
+        let kind = if part.md5.trim().is_empty() {
+            "Size"
+        } else {
+            "MD5"
+        };
         return Err(BackendError::Validation(format!(
-            "MD5 verification failed for {}",
+            "{kind} verification failed for {}",
             part.filename
         )));
     }
@@ -444,5 +476,39 @@ pub(super) async fn run_split_zip_job(
         Ok(Some((files, sizes)))
     } else {
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_zip_part_matches;
+
+    #[tokio::test]
+    async fn split_zip_part_matches_handles_empty_md5_and_explicit_md5() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let file_path = tmp.path().join("GF2_Exilium_Origin.zip");
+        let payload = b"sunborn-zip-payload";
+        std::fs::write(&file_path, payload).expect("write payload");
+        let size = payload.len() as u64;
+
+        // Empty MD5 accepts exact non-zero size, rejects mismatched or zero expected size.
+        assert!(split_zip_part_matches(&file_path, size, "", None, false).await);
+        assert!(!split_zip_part_matches(&file_path, size + 1, "", None, false).await);
+        assert!(!split_zip_part_matches(&file_path, 0, "", None, false).await);
+
+        // Explicit MD5 still validates digest strictly.
+        use md5::Digest;
+        let expected_md5 = hex::encode(md5::Md5::digest(payload));
+        assert!(split_zip_part_matches(&file_path, size, &expected_md5, None, false).await);
+        assert!(
+            !split_zip_part_matches(
+                &file_path,
+                size,
+                "00000000000000000000000000000000",
+                None,
+                false,
+            )
+            .await
+        );
     }
 }

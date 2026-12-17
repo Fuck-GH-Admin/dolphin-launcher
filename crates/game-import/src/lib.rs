@@ -32,6 +32,8 @@ const IGNORED_HELPER_PREFIXES: &[&str] = &[
     "cefviewwing",
     "platformprocess",
     "qtwebengineprocess",
+    "crashpad_handler",
+    "kerneldumpanalyzer",
 ];
 
 /// Output of resolving and validating an existing on-disk installation folder.
@@ -588,5 +590,22 @@ mod tests {
 
         let resolved = resolve_existing_install(&ss_dir, None, None).unwrap();
         assert_eq!(resolved.executable_path, ss_exe);
+    }
+
+    #[test]
+    fn resolve_existing_install_filters_gfl2_helpers_and_picks_main_exe() {
+        let tmp = tempdir().unwrap();
+        let gfl2_dir = tmp.path().join("GFL2");
+        let plugins_dir = gfl2_dir.join("GF2_Exilium_Data/Plugins");
+        std::fs::create_dir_all(&plugins_dir).unwrap();
+        std::fs::write(gfl2_dir.join("crashpad_handler.exe"), b"MZ").unwrap();
+        std::fs::write(gfl2_dir.join("KernelDumpAnalyzer.exe"), b"MZ").unwrap();
+        std::fs::write(gfl2_dir.join("UnityCrashHandler64.exe"), b"MZ").unwrap();
+        std::fs::write(plugins_dir.join("ZFGameBrowser.exe"), b"MZ").unwrap();
+        let gfl2_exe = gfl2_dir.join("GF2_Exilium.exe");
+        std::fs::write(&gfl2_exe, b"MZ-gfl2").unwrap();
+
+        let resolved = resolve_existing_install(&gfl2_dir, None, None).unwrap();
+        assert_eq!(resolved.executable_path, gfl2_exe);
     }
 }

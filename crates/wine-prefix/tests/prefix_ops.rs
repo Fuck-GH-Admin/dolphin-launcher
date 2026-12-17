@@ -53,6 +53,8 @@ fn test_game_appdata_subpaths_and_detection_including_wuwa_kr_g153() {
         game_appdata_subpaths("stella_sora")
             .contains(&"AppData/Local/Temp/YOSTAR (HONG KONG) LIMITED/StellaSora")
     );
+    assert!(game_appdata_subpaths("gfl2").contains(&"AppData/LocalLow/SunBorn/EXILIUM"));
+    assert!(game_appdata_subpaths("gfl2").contains(&"AppData/Local/Temp/SunBorn/EXILIUM"));
     assert!(game_appdata_subpaths("unknown").is_empty());
 
     let tmp = tempdir().expect("tempdir");

@@ -544,6 +544,7 @@ impl LinuxBackend {
                     &overlay_install_id,
                 )?;
                 let _ = dolphin_wine_prefix::ensure_game_drive_symlink(&pfx, &overlay_game_dir);
+                let _ = dolphin_wine_prefix::ensure_unity_arial_font(&pfx);
                 if hide_systray {
                     let _ = dolphin_wine_prefix::ensure_wine_systray_hidden(&pfx);
                 }
@@ -841,6 +842,8 @@ pub(crate) fn apply_game_launch_env_defaults(
         if host_wayland {
             set_env_if_absent(env_map, "PROTON_ENABLE_WAYLAND", "1");
         }
+    } else if game_id.eq_ignore_ascii_case("gfl2") && host_wayland {
+        set_env_if_absent(env_map, "PROTON_ENABLE_WAYLAND", "1");
     }
 }
 
@@ -2033,6 +2036,29 @@ mod tests {
         let mut other_game = std::collections::BTreeMap::new();
         super::apply_game_launch_env_defaults("genshin", true, &mut other_game);
         assert!(other_game.is_empty());
+
+        let mut gfl2_wayland = std::collections::BTreeMap::new();
+        super::apply_game_launch_env_defaults("gfl2", true, &mut gfl2_wayland);
+        assert_eq!(
+            gfl2_wayland
+                .get("PROTON_ENABLE_WAYLAND")
+                .map(String::as_str),
+            Some("1")
+        );
+
+        let mut gfl2_x11 = std::collections::BTreeMap::new();
+        super::apply_game_launch_env_defaults("gfl2", false, &mut gfl2_x11);
+        assert!(gfl2_x11.is_empty());
+
+        let mut gfl2_override = std::collections::BTreeMap::new();
+        gfl2_override.insert("PROTON_ENABLE_WAYLAND".into(), "0".into());
+        super::apply_game_launch_env_defaults("gfl2", true, &mut gfl2_override);
+        assert_eq!(
+            gfl2_override
+                .get("PROTON_ENABLE_WAYLAND")
+                .map(String::as_str),
+            Some("0")
+        );
     }
 
     #[test]

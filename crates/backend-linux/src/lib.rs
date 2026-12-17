@@ -240,6 +240,7 @@ impl LinuxBackend {
             media_cache,
             manifest_registry,
             latest_versions: std::sync::Mutex::new(std::collections::HashMap::new()),
+            preflight_sizes: std::sync::Mutex::new(std::collections::HashMap::new()),
             download_slots: Arc::new(DownloadSlotCoordinator::new()),
             worker_pool: Arc::new(game_downloader::WorkerPool::new(initial_workers)),
             rate_limiter: Arc::new(game_downloader::SharedRateLimiter::new(initial_speed_kbps)),

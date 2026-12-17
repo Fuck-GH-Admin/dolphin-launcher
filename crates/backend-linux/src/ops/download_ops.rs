@@ -32,7 +32,37 @@ impl LinuxBackend {
                     optional_packages: Vec::new(),
                 });
             };
-            resolve_preflight_for_spec(&inner.http, &spec, &install_dir).await
+            let info = resolve_preflight_for_spec(&inner.http, &spec, &install_dir).await?;
+            let mut changed = false;
+            if !info.latest_version.trim().is_empty() {
+                let mut lv = inner
+                    .latest_versions
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                if lv.get(&spec.game_id).map(String::as_str) != Some(info.latest_version.as_str()) {
+                    lv.insert(spec.game_id.clone(), info.latest_version.clone());
+                    changed = true;
+                }
+            }
+            if info.download_size_bytes > 0 {
+                let mut ps = inner
+                    .preflight_sizes
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                if ps.get(&spec.game_id).copied() != Some(info.download_size_bytes) {
+                    ps.insert(spec.game_id.clone(), info.download_size_bytes);
+                    changed = true;
+                }
+            }
+            if changed {
+                let cards = {
+                    let guard = inner.schema.lock().unwrap_or_else(|p| p.into_inner());
+                    inner.sync_cards_and_selected_details(&guard).0
+                };
+                let catalog = inner.build_catalog(&cards);
+                inner.emit(BackendEvent::CatalogSynced(catalog));
+            }
+            Ok(info)
         })
     }
 

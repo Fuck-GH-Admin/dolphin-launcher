@@ -10,6 +10,7 @@ pub mod patcher_xml0;
 pub mod perfectworld;
 pub mod perfectworld_launcher;
 pub mod sophon;
+pub mod sunborn;
 pub mod yostar;
 
 use std::path::Path;
@@ -132,6 +133,9 @@ pub async fn resolve_preflight(
         ManifestProviderKind::YostarCdn => {
             yostar::resolve_yostar_preflight(http, spec).await
         }
+        ManifestProviderKind::SunbornCdn => {
+            sunborn::resolve_sunborn_preflight(http, spec).await
+        }
     }
 }
 
@@ -168,6 +172,10 @@ pub async fn resolve_release(
         ManifestProviderKind::YostarCdn => {
             let rel = yostar::resolve_yostar_release(http, spec).await?;
             Ok(UnifiedResolvedRelease::DirectFiles(rel))
+        }
+        ManifestProviderKind::SunbornCdn => {
+            let rel = sunborn::resolve_sunborn_release(http, spec).await?;
+            Ok(UnifiedResolvedRelease::SplitZip(rel))
         }
     }
 }
@@ -227,6 +235,9 @@ pub async fn resolve_pack_only(
         ManifestProviderKind::YostarCdn => Err(BackendError::Validation(
             "YostarCdn does not support resolve_pack_only".to_string(),
         )),
+        ManifestProviderKind::SunbornCdn => Err(BackendError::Validation(
+            "SunbornCdn does not support resolve_pack_only".to_string(),
+        )),
     }
 }
 
@@ -254,6 +265,9 @@ pub async fn resolve_latest_version(
         ManifestProviderKind::YostarCdn => {
             yostar::resolve_yostar_latest_version(http, spec).await
         }
+        ManifestProviderKind::SunbornCdn => {
+            sunborn::resolve_sunborn_latest_version(http, spec).await
+        }
     }
 }
 
@@ -270,7 +284,8 @@ pub async fn fetch_latest_patch_date(
         | ManifestProviderKind::PerfectWorldCdn
         | ManifestProviderKind::ElementaCdn
         | ManifestProviderKind::FunplusCdn
-        | ManifestProviderKind::YostarCdn => Ok(None),
+        | ManifestProviderKind::YostarCdn
+        | ManifestProviderKind::SunbornCdn => Ok(None),
     }
 }
 
@@ -287,7 +302,8 @@ pub async fn resolve_media(
         }
         ManifestProviderKind::ElementaCdn => elementa::fetch_elementa_media(spec).await,
         ManifestProviderKind::FunplusCdn => funplus::fetch_funplus_media(spec).await,
-        ManifestProviderKind::YostarCdn => yostar::fetch_yostar_media(spec).await,
+        ManifestProviderKind::YostarCdn => yostar::fetch_yostar_media(http, spec).await,
+        ManifestProviderKind::SunbornCdn => sunborn::fetch_sunborn_media(http, spec).await,
     }
 }
 
@@ -304,7 +320,8 @@ pub fn detect_local_version(spec: Option<&GameManifestSpec>, install_dir: &Path)
             ManifestProviderKind::GryphlineCdn
             | ManifestProviderKind::PerfectWorldCdn
             | ManifestProviderKind::FunplusCdn
-            | ManifestProviderKind::YostarCdn => None,
+            | ManifestProviderKind::YostarCdn
+            | ManifestProviderKind::SunbornCdn => None,
         };
     }
     sophon::read_hoyo_config_ini_version(install_dir)
@@ -328,6 +345,7 @@ pub fn write_local_version(
         | ManifestProviderKind::GryphlineCdn
         | ManifestProviderKind::PerfectWorldCdn
         | ManifestProviderKind::FunplusCdn
-        | ManifestProviderKind::YostarCdn => Ok(()),
+        | ManifestProviderKind::YostarCdn
+        | ManifestProviderKind::SunbornCdn => Ok(()),
     }
 }

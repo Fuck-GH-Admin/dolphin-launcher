@@ -54,6 +54,7 @@ pub struct LinuxBackendInner {
     pub(crate) media_cache: media_cache::MediaCacheService,
     pub(crate) manifest_registry: game_manifest::GameManifestRegistry,
     pub(crate) latest_versions: std::sync::Mutex<HashMap<String, String>>,
+    pub(crate) preflight_sizes: std::sync::Mutex<HashMap<String, u64>>,
     pub(crate) download_slots: Arc<DownloadSlotCoordinator>,
     pub(crate) worker_pool: Arc<game_downloader::WorkerPool>,
     pub(crate) rate_limiter: Arc<game_downloader::SharedRateLimiter>,
@@ -231,7 +232,28 @@ impl LinuxBackendInner {
 
     pub fn build_catalog(&self, cards: &[dolphin_domain::InstallCard]) -> Vec<dolphin_domain::GameEntry> {
         let mut catalog = build_catalog_for_cards(cards, &self.manifest_registry);
+        let latest_versions = self
+            .latest_versions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let preflight_sizes = self
+            .preflight_sizes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
         for entry in &mut catalog {
+            if let Some(ver) = latest_versions.get(&entry.id)
+                && !ver.trim().is_empty()
+            {
+                entry.latest_version = ver.clone();
+            }
+            if let Some(&size) = preflight_sizes.get(&entry.id)
+                && size > 0
+            {
+                entry.download_size_bytes = size;
+                entry.installed_size_bytes = size;
+            }
             let cached = self.media_cache.read_cached(&entry.id);
             if let Some(img) = cached.image_path {
                 entry.background_image_path = Some(img.to_string_lossy().into_owned());

@@ -1,6 +1,8 @@
 //! `dolphin-wine-prefix`: Wine/Proton shared prefix path resolution,
 //! per-game AppData detection/cleanup, and prefix metadata scanning.
 
+mod arial_font;
+
 use std::fs;
 use std::io;
 use std::os::unix::fs as unix_fs;
@@ -11,6 +13,8 @@ use dolphin_storage::{
     atomic_write_bytes, calculate_dir_size_bytes, normalize_path, sanitize_session_filename,
     ConfigFileSchema, LinuxDirs,
 };
+
+pub use arial_font::ensure_unity_arial_font;
 
 /// Directory name under `<prefixes_root>` storing persistent per-game symlink overlays.
 pub const OVERLAYS_DIR_NAME: &str = "overlays";
@@ -634,16 +638,19 @@ pub fn game_appdata_subpaths(game_id: &str) -> &'static [&'static str] {
             "AppData/LocalLow/YOSTAR (HONG KONG) LIMITED/StellaSora",
             "AppData/Local/Temp/YOSTAR (HONG KONG) LIMITED/StellaSora",
         ],
+        "gfl2" => &[
+            "AppData/LocalLow/SunBorn/EXILIUM",
+            "AppData/Local/Temp/SunBorn/EXILIUM",
+        ],
         _ => &[],
     }
 }
 
-fn upsert_wine_reg_dword(content: &str, section: &str, key: &str, value: u32) -> String {
+fn upsert_wine_reg_entry(content: &str, section: &str, key: &str, desired_line: String) -> String {
     let section_bracket = format!("[{section}]");
     let section_lower = section_bracket.to_ascii_lowercase();
     let key_prefix = format!("\"{key}\"=");
     let key_prefix_lower = key_prefix.to_ascii_lowercase();
-    let desired_line = format!("\"{key}\"=dword:{value:08x}");
 
     let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
     let mut section_start: Option<usize> = None;
@@ -703,6 +710,19 @@ fn upsert_wine_reg_dword(content: &str, section: &str, key: &str, value: u32) ->
     out.push_str(&desired_line);
     out.push('\n');
     out
+}
+
+fn upsert_wine_reg_dword(content: &str, section: &str, key: &str, value: u32) -> String {
+    upsert_wine_reg_entry(content, section, key, format!("\"{key}\"=dword:{value:08x}"))
+}
+
+pub(crate) fn upsert_wine_reg_string(
+    content: &str,
+    section: &str,
+    key: &str,
+    value: &str,
+) -> String {
+    upsert_wine_reg_entry(content, section, key, format!("\"{key}\"=\"{value}\""))
 }
 
 /// Ensures Wine's `explorer.exe` does not show the floating Win32 system tray fallback bar

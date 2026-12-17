@@ -202,6 +202,7 @@ pub struct GamepadShell {
     controller: GamepadUiController,
     poster_cache: PosterCache,
     opened_target: Option<GamepadCardRef>,
+    preflighted_catalog_games: std::collections::HashSet<String>,
     detail_focus: DetailFocusZone,
     pending_launches: HashSet<InstallId>,
     check_update: CheckUpdateTracker,
@@ -465,6 +466,7 @@ impl GamepadShell {
             controller,
             poster_cache: PosterCache::new(64),
             opened_target: None,
+            preflighted_catalog_games: std::collections::HashSet::new(),
             detail_focus: DetailFocusZone::Tab(GamepadDetailTab::Overview),
             pending_launches: HashSet::new(),
             check_update: CheckUpdateTracker::new(),
@@ -775,11 +777,20 @@ impl GamepadShell {
                 });
                 self.start_morph_timer(false, cx);
             }
-            GamepadCardRef::Catalog(_) => {
+            GamepadCardRef::Catalog(game_id) => {
                 self.controller.set_opened_is_installed(false);
                 self.opened_target = Some(card.clone());
                 self.sync_selected_card(card, cx);
                 self.start_morph_timer(false, cx);
+                if self.preflighted_catalog_games.insert(game_id.clone()) {
+                    let backend = Arc::clone(&self.backend);
+                    let gid = game_id.clone();
+                    cx.background_executor()
+                        .spawn(async move {
+                            let _ = backend.resolve_game_preflight(&gid, "").await;
+                        })
+                        .detach();
+                }
             }
         }
     }

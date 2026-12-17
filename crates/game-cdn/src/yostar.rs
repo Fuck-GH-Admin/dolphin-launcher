@@ -390,9 +390,30 @@ pub async fn resolve_yostar_release(
     })
 }
 
-pub async fn fetch_yostar_media(spec: &GameManifestSpec) -> Result<MediaAssetInfo, BackendError> {
+#[derive(Debug, Deserialize)]
+struct YostarBaseConfigData {
+    #[serde(default)]
+    launcher_background_img: String,
+}
+
+pub async fn fetch_yostar_media(
+    http: &reqwest::Client,
+    spec: &GameManifestSpec,
+) -> Result<MediaAssetInfo, BackendError> {
+    let dynamic_image = yostar_api_get::<YostarBaseConfigData>(
+        http,
+        &spec.endpoint_url,
+        "/api/launcher/base/config",
+        &spec.global_app_id,
+        "base config",
+    )
+    .await
+    .ok()
+    .map(|cfg| cfg.launcher_background_img.trim().to_string())
+    .filter(|u| !u.is_empty());
+
     Ok(MediaAssetInfo {
-        image_url: spec.media_image_url.clone(),
+        image_url: dynamic_image.or_else(|| spec.media_image_url.clone()),
         icon_url: spec.icon_url.clone(),
     })
 }

@@ -2,9 +2,9 @@ use dolphin_domain::ManifestProviderKind;
 use dolphin_game_manifest::{builtin_game_manifests, GameManifestRegistry};
 
 #[test]
-fn test_builtin_manifests_cover_13_global_games_without_static_versions() {
+fn test_builtin_manifests_cover_14_global_games_without_static_versions() {
     let specs = builtin_game_manifests();
-    assert_eq!(specs.len(), 13);
+    assert_eq!(specs.len(), 14);
 
     for spec in &specs {
         assert!(
@@ -111,6 +111,19 @@ fn test_builtin_manifests_cover_13_global_games_without_static_versions() {
     assert_eq!(ss.global_app_id, "StellaSora_EN");
     assert_eq!(ss.executable_rel_path, "StellaSora.exe");
     assert!(ss.version_marker_file.is_none());
+
+    let gfl2 = reg.get("gfl2").expect("gfl2 manifest missing");
+    assert_eq!(gfl2.provider, ManifestProviderKind::SunbornCdn);
+    assert_eq!(gfl2.executable_rel_path, "GF2_Exilium.exe");
+    assert_eq!(
+        gfl2.endpoint_url,
+        "https://gf2-launcher-us.sunborngame.com/flexible_config"
+    );
+    assert_eq!(
+        gfl2.secondary_endpoint_url.as_deref(),
+        Some("https://gf2-launcher-us.sunborngame.com/check_update")
+    );
+    assert!(gfl2.version_marker_file.is_none());
 }
 
 #[test]

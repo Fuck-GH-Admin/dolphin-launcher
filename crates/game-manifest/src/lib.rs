@@ -1,4 +1,4 @@
-//! Pure built-in game API endpoint registry for all 13 supported Global titles.
+//! Pure built-in game API endpoint registry for all 14 supported Global titles.
 //!
 //! No local `manifests/*.json` files or static version strings are stored here;
 //! live versions are always resolved directly from each official game API.
@@ -15,7 +15,7 @@ fn str_vec(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_string()).collect()
 }
 
-/// Returns the pure Rust built-in API endpoint specs for all 13 supported Global games.
+/// Returns the pure Rust built-in API endpoint specs for all 14 supported Global games.
 ///
 /// Every spec intentionally sets `latest_version: None` so update checks always
 /// query the official live API instead of falling back to stale hardcoded versions.
@@ -641,10 +641,7 @@ pub fn builtin_game_manifests() -> Vec<GameManifestSpec> {
             version_marker_file: None,
             latest_version: None,
             pack_index_urls: Vec::new(),
-            media_image_url: Some(
-                "https://webusstatic.yo-star.com/web-cms-test/upload/content/2026/10/18/VemajPmb.jpg"
-                    .to_string(),
-            ),
+            media_image_url: None,
             overview: GameOverviewMetadata {
                 publisher: Some("Yostar Games / Hypergryph".to_string()),
                 release_date: Some("2020-01-16".to_string()),
@@ -678,10 +675,7 @@ pub fn builtin_game_manifests() -> Vec<GameManifestSpec> {
             version_marker_file: None,
             latest_version: None,
             pack_index_urls: Vec::new(),
-            media_image_url: Some(
-                "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4813850/e12d7adadce4efbcd2dcc93aa8dbefdab48608f5/ss_e12d7adadce4efbcd2dcc93aa8dbefdab48608f5.1920x1080.jpg"
-                    .to_string(),
-            ),
+            media_image_url: None,
             overview: GameOverviewMetadata {
                 publisher: Some("Yostar Games".to_string()),
                 release_date: Some("2025-10-19".to_string()),
@@ -698,6 +692,42 @@ pub fn builtin_game_manifests() -> Vec<GameManifestSpec> {
                     website: Some("https://stellasora.global/".to_string()),
                     youtube: Some("https://www.youtube.com/@StellaSoraEN".to_string()),
                     discord: Some("https://discord.com/invite/stellasoraofficial".to_string()),
+                    instagram: None,
+                },
+            },
+        },
+        GameManifestSpec {
+            game_id: "gfl2".to_string(),
+            title: "Girls' Frontline 2: Exilium".to_string(),
+            description: None,
+            icon_url: None,
+            provider: ManifestProviderKind::SunbornCdn,
+            global_app_id: "gfl2_us".to_string(),
+            launcher_id: None,
+            endpoint_url: "https://gf2-launcher-us.sunborngame.com/flexible_config".to_string(),
+            secondary_endpoint_url: Some(
+                "https://gf2-launcher-us.sunborngame.com/check_update".to_string(),
+            ),
+            media_endpoint_url: None,
+            extra_id: None,
+            executable_rel_path: "GF2_Exilium.exe".to_string(),
+            default_preset_id: "gfl2".to_string(),
+            minimal_components: Vec::new(),
+            exclude_prefixes: Vec::new(),
+            version_marker_file: None,
+            latest_version: None,
+            pack_index_urls: Vec::new(),
+            media_image_url: None,
+            overview: GameOverviewMetadata {
+                publisher: Some("Darkwinter / Sunborn".to_string()),
+                release_date: Some("2024-12-03".to_string()),
+                latest_update: Some("2026-10-20".to_string()),
+                text_languages: str_vec(&["English", "Chinese (Simplified)", "Chinese (Traditional)", "Japanese", "Korean"]),
+                audio_languages: str_vec(&["Japanese", "Chinese", "Korean"]),
+                links: GameOfficialLinks {
+                    website: Some("https://gf2exilium.sunborngame.com/".to_string()),
+                    youtube: Some("https://www.youtube.com/@GFL2EXILIUM".to_string()),
+                    discord: Some("https://discord.gg/gfl2".to_string()),
                     instagram: None,
                 },
             },
@@ -755,7 +785,7 @@ mod tests {
     #[test]
     fn test_builtin_manifests_include_overview_metadata_and_no_static_versions() {
         let manifests = builtin_game_manifests();
-        assert_eq!(manifests.len(), 13);
+        assert_eq!(manifests.len(), 14);
         for spec in &manifests {
             assert!(
                 spec.latest_version.is_none(),
