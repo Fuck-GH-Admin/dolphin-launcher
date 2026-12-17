@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-17
+
+### Added
+- **Dolphin HUD (`Settings → Dolphin HUD` & `Compatibility` tab):** Built-in download, update, repair, delete, and SHA256 verification for `budicuy/dolphin-hud`, plus a per-game toggle in the **Compatibility** tab with preview lightbox and direct Proton environment setup.
+- **XXMI Mods delete & reinstall prompts (`Settings → XXMI Mods`):** Added a single **Delete XXMI** control with **Delete XXMI Only** (keeps `Mods/`, `ShaderFixes/`, and `d3dx_user.ini`) and **Clean Remove** modes, plus an inline **Use Existing Data** vs **Clean Install** prompt when reinstalling over saved mod data.
+- **New catalog games:** Added **Petit Planet**, **Arknights**, **Stella Sora**, and **Girls' Frontline 2: Exilium** (Global) with full download, update, repair, existing installation import, dynamic official hero artwork, and Wine prefix AppData cleanup.
+- **Two-phase delta update verification:** Added two-phase verification during delta updates to catch mismatched or incomplete patch files earlier.
+- **Global Unity `Arial` font patch:** Automatically provisions an `Arial` TTF font into Wine prefixes on launch to fix missing text and input fields in Unity games under Proton.
+
+### Changed
+- **Live CDN install sizes:** Replaced static catalog size estimates with live CDN preflight sizes in Classic and Gamepad Overview views.
+- **Dynamic hero artwork:** Updated **Silver Palace** and **Wuthering Waves** to fetch hero backgrounds dynamically from their official launcher APIs.
+
+### Fixed
+- **Import toggle layout:** Fixed alignment of the existing-installation import toggle in the download modal.
+- **Silver Palace & Wuthering Waves manifest handling:** Fixed the broken Silver Palace launcher probe URL and added automatic failover to newer Kuro manifest endpoints for Wuthering Waves.
+
 ## [0.13.0] - 2026-12-16
 
 ### Added
