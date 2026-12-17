@@ -442,12 +442,59 @@ pub async fn resolve_kuro_latest_version(
         })
 }
 
+fn multipack_declared_version(spec: &GameManifestSpec) -> Option<String> {
+    spec.latest_version
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            spec.pack_index_urls
+                .first()
+                .and_then(|u| extract_version_from_kuro_pack_url(u))
+        })
+        .or_else(|| extract_version_from_kuro_pack_url(&spec.endpoint_url))
+}
+
+async fn fetch_dynamic_index_if_newer(
+    http: &reqwest::Client,
+    spec: &GameManifestSpec,
+) -> Option<KuroDefaultBlock> {
+    let dynamic_url = spec
+        .secondary_endpoint_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())?;
+    let index: KuroIndexResponse = fetch_json_maybe_gzip(http, dynamic_url).await.ok()?;
+    let live_ver = index.default.version.trim();
+    if live_ver.is_empty() {
+        return None;
+    }
+    let pack_ver = multipack_declared_version(spec);
+    if pack_ver
+        .as_deref()
+        .is_none_or(|pv| dolphin_domain::is_update_available(pv, live_ver))
+    {
+        Some(index.default)
+    } else {
+        None
+    }
+}
+
 /// Resolves latest version, core `common` size, and optional `SD`/`HD`/`UHD` quality packs.
 pub async fn resolve_kuro_preflight(
     http: &reqwest::Client,
     spec: &GameManifestSpec,
 ) -> Result<KuroPreflightMetadata, BackendError> {
     if !spec.pack_index_urls.is_empty() {
+        if let Some(def) = fetch_dynamic_index_if_newer(http, spec).await {
+            return Ok(KuroPreflightMetadata {
+                latest_version: def.version,
+                total_size_bytes: def.config.size,
+                optional_packages: Vec::new(),
+            });
+        }
+
         let mut total_size = 0u64;
         for pack_url in &spec.pack_index_urls {
             total_size = total_size.saturating_add(
@@ -499,11 +546,7 @@ pub async fn resolve_kuro_preflight(
             }
         }
 
-        let version = spec
-            .latest_version
-            .clone()
-            .filter(|v| !v.trim().is_empty())
-            .unwrap_or_else(|| "3.8.0".to_string());
+        let version = multipack_declared_version(spec).unwrap_or_default();
         return Ok(KuroPreflightMetadata {
             latest_version: version,
             total_size_bytes: total_size,
@@ -550,51 +593,55 @@ pub async fn resolve_kuro_release(
     spec: &GameManifestSpec,
     selected_components: &[String],
 ) -> Result<crate::DirectFileRelease, BackendError> {
+    let mut dynamic_override: Option<KuroDefaultBlock> = None;
     if !spec.pack_index_urls.is_empty() {
-        let (origin, base_path) = split_origin_and_base_path(&spec.endpoint_url);
-        let cdns = build_multipack_cdns(&origin);
-        let mut urls_to_fetch = spec.pack_index_urls.clone();
-        for (id, _, url) in derive_quality_pack_urls(&spec.pack_index_urls) {
-            if selected_components
-                .iter()
-                .any(|c| c.eq_ignore_ascii_case(id))
-                && !urls_to_fetch.contains(&url)
-            {
-                urls_to_fetch.push(url);
+        if let Some(def) = fetch_dynamic_index_if_newer(http, spec).await {
+            dynamic_override = Some(def);
+        } else {
+            let (origin, base_path) = split_origin_and_base_path(&spec.endpoint_url);
+            let cdns = build_multipack_cdns(&origin);
+            let mut urls_to_fetch = spec.pack_index_urls.clone();
+            for (id, _, url) in derive_quality_pack_urls(&spec.pack_index_urls) {
+                if selected_components
+                    .iter()
+                    .any(|c| c.eq_ignore_ascii_case(id))
+                    && !urls_to_fetch.contains(&url)
+                {
+                    urls_to_fetch.push(url);
+                }
             }
+
+            let mut files = Vec::new();
+            let mut total_size = 0u64;
+            let mut seen = std::collections::HashMap::new();
+
+            for pack_url in &urls_to_fetch {
+                let payload: KuroResourcePayload = fetch_json_maybe_gzip(http, pack_url).await?;
+                append_kuro_resources(
+                    payload.resource,
+                    &spec.exclude_prefixes,
+                    &mut files,
+                    &mut total_size,
+                    &mut seen,
+                )?;
+            }
+
+            let version = multipack_declared_version(spec).unwrap_or_default();
+
+            return Ok(crate::DirectFileRelease {
+                version,
+                cdn_base_urls: cdns,
+                total_size_bytes: total_size,
+                headers: Vec::new(),
+                files: into_direct_file_entries(&base_path, files),
+            });
         }
-
-        let mut files = Vec::new();
-        let mut total_size = 0u64;
-        let mut seen = std::collections::HashMap::new();
-
-        for pack_url in &urls_to_fetch {
-            let payload: KuroResourcePayload = fetch_json_maybe_gzip(http, pack_url).await?;
-            append_kuro_resources(
-                payload.resource,
-                &spec.exclude_prefixes,
-                &mut files,
-                &mut total_size,
-                &mut seen,
-            )?;
-        }
-
-        let version = spec
-            .latest_version
-            .clone()
-            .filter(|v| !v.trim().is_empty())
-            .unwrap_or_else(|| "3.8.0".to_string());
-
-        return Ok(crate::DirectFileRelease {
-            version,
-            cdn_base_urls: cdns,
-            total_size_bytes: total_size,
-            headers: Vec::new(),
-            files: into_direct_file_entries(&base_path, files),
-        });
     }
 
-    let def = fetch_kuro_index(http, spec).await?;
+    let def = match dynamic_override {
+        Some(d) => d,
+        None => fetch_kuro_index(http, spec).await?,
+    };
     let cdns = sorted_cdn_urls(&def.cdn_list);
     if cdns.is_empty() {
         return Err(BackendError::NotFound(

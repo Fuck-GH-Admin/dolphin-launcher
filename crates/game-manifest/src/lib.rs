@@ -199,8 +199,11 @@ pub fn builtin_game_manifests() -> Vec<GameManifestSpec> {
             endpoint_url: "https://hw-pcdownload-aws.aki-game.net/launcher/game/G153/50004/3.8.0/e79ed48f23f548028517adf8749ba73d/zip"
                 .to_string(),
             secondary_endpoint_url: Some(KURO_WUWA_DYNAMIC_INDEX_URL.to_string()),
-            media_endpoint_url: None,
-            extra_id: None,
+            media_endpoint_url: Some(
+                "https://prod-alicdn-gamestarter.kurogame.com/launcher/launcher/50004_obOHXFrFanqsaIEOmuKroCcbZkQRBC7c/G153/index.json"
+                    .to_string(),
+            ),
+            extra_id: Some("50004_obOHXFrFanqsaIEOmuKroCcbZkQRBC7c".to_string()),
             executable_rel_path: "Client/Binaries/Win64/Client-Win64-Shipping.exe".to_string(),
             default_preset_id: "wuwa".to_string(),
             minimal_components: Vec::new(),
@@ -210,10 +213,7 @@ pub fn builtin_game_manifests() -> Vec<GameManifestSpec> {
             pack_index_urls: str_vec(&[
                 "https://hw-pcdownload-aws.aki-game.net/launcher/game/G153/50004/3.8.0/e79ed48f23f548028517adf8749ba73d/common/indexFile.json",
             ]),
-            media_image_url: Some(
-                "https://hw-pcdownload-qcloud.aki-game.net/launcher/game/50019/G153/steam/assets/background/20261106/bbaf7234687942a09b65cd69a2667ce6.webp"
-                    .to_string(),
-            ),
+            media_image_url: None,
             overview: GameOverviewMetadata {
                 publisher: Some("Kuro Games".to_string()),
                 release_date: Some("2024-05-23".to_string()),
