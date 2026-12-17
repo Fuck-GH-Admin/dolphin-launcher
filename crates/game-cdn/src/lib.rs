@@ -300,7 +300,7 @@ pub async fn resolve_media(
         ManifestProviderKind::PerfectWorldCdn => {
             perfectworld::fetch_perfectworld_media(http, spec).await
         }
-        ManifestProviderKind::ElementaCdn => elementa::fetch_elementa_media(spec).await,
+        ManifestProviderKind::ElementaCdn => elementa::fetch_elementa_media(http, spec).await,
         ManifestProviderKind::FunplusCdn => funplus::fetch_funplus_media(spec).await,
         ManifestProviderKind::YostarCdn => yostar::fetch_yostar_media(http, spec).await,
         ManifestProviderKind::SunbornCdn => sunborn::fetch_sunborn_media(http, spec).await,

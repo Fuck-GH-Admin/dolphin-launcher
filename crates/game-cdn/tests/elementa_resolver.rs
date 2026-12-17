@@ -7,9 +7,9 @@ use base64::engine::general_purpose::STANDARD as B64;
 use dolphin_domain::{BackendError, GameManifestSpec, ManifestProviderKind};
 use dolphin_game_cdn::elementa::{
     LYS_SERVICE, SIGN_KEY, decrypt_elementa_manifest_envelope, detect_elementa_local_version,
-    lys_decrypt_response_data, lys_encrypt_and_sign_with_key, parse_launcher_version_from_location,
-    resolve_elementa_latest_version_with_pub_key, resolve_elementa_release_with_pub_key,
-    write_elementa_local_version,
+    fetch_elementa_media_with_pub_key, lys_decrypt_response_data, lys_encrypt_and_sign_with_key,
+    parse_launcher_version_from_location, resolve_elementa_latest_version_with_pub_key,
+    resolve_elementa_release_with_pub_key, write_elementa_local_version,
 };
 use hmac::{Hmac, Mac};
 use md5::Md5;
@@ -461,4 +461,155 @@ async fn live_elementa_cdn_api_smoke_test() {
         }
         other => panic!("expected DirectFiles, got {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn fetch_elementa_media_resolves_dynamic_main_thumbnail_via_http_range_zip() {
+    use std::io::Write as _;
+
+    // Build an in-memory template ZIP containing template/manifest.json with CJK hero URL.
+    let manifest_json = serde_json::json!({
+        "modules": {
+            "mainThumbnail": [{
+                "langs": {
+                    "en_US": {
+                        "cdn": "https://p7m2vn8h.elementagames.com/lch/0b50/OB启动器底图-2560X1440_EN.jpg"
+                    }
+                }
+            }]
+        }
+    })
+    .to_string();
+
+    let mut zip_buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut zw = zip::ZipWriter::new(&mut zip_buf);
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        zw.start_file("template_v2/manifest.json", opts)
+            .expect("start_file");
+        zw.write_all(manifest_json.as_bytes()).expect("write_all");
+        zw.finish().expect("finish zip");
+    }
+    let zip_bytes = std::sync::Arc::new(zip_buf.into_inner());
+
+    let server_secret = SecretKey::random(&mut OsRng);
+    let server_pub_b64 = B64.encode(
+        server_secret
+            .public_key()
+            .to_public_key_der()
+            .expect("pub der")
+            .as_bytes(),
+    );
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let base_url = format!("http://{addr}");
+    let zip_url = format!("{base_url}/template_v2.zip");
+    let zip_bytes_srv = std::sync::Arc::clone(&zip_bytes);
+
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            let secret = server_secret.clone();
+            let zip_bytes = std::sync::Arc::clone(&zip_bytes_srv);
+            let zip_url = zip_url.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 16384];
+                let Ok(n) = socket.read(&mut buf).await else {
+                    return;
+                };
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let mut first = req.lines().next().unwrap_or_default().split_whitespace();
+                let method = first.next().unwrap_or("GET");
+                let path = first.next().unwrap_or("/");
+
+                let mut headers = std::collections::HashMap::new();
+                for line in req.lines().skip(1) {
+                    if let Some((k, v)) = line.split_once(':') {
+                        headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+                    }
+                }
+
+                if path == "/api/v2/template/getCurrentVersionV2" && method == "POST" {
+                    let body = req.split("\r\n\r\n").nth(1).unwrap_or_default();
+                    let resp_plain = serde_json::json!({
+                        "templateVersion": "v20261216001",
+                        "cdnPath": zip_url,
+                    })
+                    .to_string();
+                    let (_, env_json) =
+                        server_decrypt_and_encrypt(&secret, &headers, body, &resp_plain);
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{env_json}",
+                        env_json.len()
+                    );
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                } else if path == "/template_v2.zip" && method == "HEAD" {
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        zip_bytes.len()
+                    );
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                } else if path == "/template_v2.zip" && method == "GET" {
+                    if let Some(range) = headers.get("range").and_then(|r| r.strip_prefix("bytes="))
+                        && let Some((s, e)) = range.split_once('-')
+                        && let (Ok(start), Ok(end)) = (s.parse::<usize>(), e.parse::<usize>())
+                    {
+                        let end = end.min(zip_bytes.len() - 1);
+                        let slice = &zip_bytes[start..=end];
+                        let header = format!(
+                            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{end}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            zip_bytes.len(),
+                            slice.len()
+                        );
+                        let _ = socket.write_all(header.as_bytes()).await;
+                        let _ = socket.write_all(slice).await;
+                    } else {
+                        let header = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            zip_bytes.len()
+                        );
+                        let _ = socket.write_all(header.as_bytes()).await;
+                        let _ = socket.write_all(&zip_bytes).await;
+                    }
+                }
+            });
+        }
+    });
+
+    let spec = GameManifestSpec {
+        game_id: "silver_palace".to_string(),
+        title: "Silver Palace".to_string(),
+        description: None,
+        icon_url: None,
+        provider: ManifestProviderKind::ElementaCdn,
+        global_app_id: "silver".to_string(),
+        launcher_id: None,
+        endpoint_url: base_url,
+        secondary_endpoint_url: None,
+        media_endpoint_url: None,
+        extra_id: Some("Release:glb_release:official".to_string()),
+        executable_rel_path: "SilverPalace/Binaries/Win64/SilverPalaceClient-Win64-Shipping.exe"
+            .to_string(),
+        default_preset_id: "silver_palace".to_string(),
+        minimal_components: Vec::new(),
+        exclude_prefixes: Vec::new(),
+        version_marker_file: None,
+        latest_version: None,
+        pack_index_urls: Vec::new(),
+        media_image_url: None,
+        overview: dolphin_domain::GameOverviewMetadata::default(),
+    };
+
+    let http = reqwest::Client::new();
+    let media = fetch_elementa_media_with_pub_key(&http, &spec, &server_pub_b64)
+        .await
+        .expect("fetch_elementa_media");
+    assert_eq!(
+        media.image_url.as_deref(),
+        Some("https://p7m2vn8h.elementagames.com/lch/0b50/OB%E5%90%AF%E5%8A%A8%E5%99%A8%E5%BA%95%E5%9B%BE-2560X1440_EN.jpg")
+    );
 }

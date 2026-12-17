@@ -477,10 +477,7 @@ pub fn builtin_game_manifests() -> Vec<GameManifestSpec> {
             version_marker_file: Some("SilverPalace/Saved/Version/Version.txt".to_string()),
             latest_version: None,
             pack_index_urls: Vec::new(),
-            media_image_url: Some(
-                "https://p7m2vn8h.elementagames.com/lch/0b50/2a6064bc998af504/mUw9ENnh/OB%E5%90%AF%E5%8A%A8%E5%99%A8%E5%BA%95%E5%9B%BE-2560X1440_EN.jpg"
-                    .to_string(),
-            ),
+            media_image_url: None,
             overview: GameOverviewMetadata {
                 publisher: Some("Elementa Games".to_string()),
                 release_date: Some("2026-12-14".to_string()),
