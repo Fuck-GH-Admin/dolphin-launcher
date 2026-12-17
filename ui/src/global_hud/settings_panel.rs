@@ -7338,6 +7338,7 @@ mod tests {
                                     enabled: false,
                                     busy: false,
                                     error: None,
+                                    has_existing_user_data: false,
                                 })
                                 .collect(),
                         };

@@ -393,6 +393,7 @@ pub fn build_xxmi_overview_with_errors(
                 enabled,
                 busy: busy == Some(id),
                 error: errors.get(&id).cloned(),
+                has_existing_user_data: false,
             }
         })
         .collect();

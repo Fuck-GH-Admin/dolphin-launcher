@@ -12,7 +12,7 @@ use dolphin_domain::{
     BackendError, BackendEvent, BootstrapSnapshot, CreateInstallRequest, DolphinHudStatus,
     ExternalTarget, GameAction, GamePreflightInfo, GlobalSettingsPatch, InstallDetails, InstallId,
     InstallSettingPatch, NativeProtonStatus, OptionalPackAction, QueueCommand, ShaderCacheInfo,
-    UninstallOptions, VerifyScope, XxmiOverview, XxmiPackageId,
+    UninstallOptions, VerifyScope, XxmiDeleteMode, XxmiOverview, XxmiPackageId,
 };
 
 /// Runtime-agnostic boxed future returned by all asynchronous [`LauncherBackend`] methods.
@@ -109,6 +109,9 @@ pub trait LauncherBackend: Send + Sync {
     fn repair_dolphin_hud(&self) -> BackendFuture<Result<DolphinHudStatus, BackendError>> {
         Box::pin(std::future::ready(Ok(DolphinHudStatus::default())))
     }
+    fn delete_dolphin_hud(&self) -> BackendFuture<Result<DolphinHudStatus, BackendError>> {
+        Box::pin(std::future::ready(Ok(DolphinHudStatus::default())))
+    }
 
     // Launcher Self-Updater
     fn check_app_update(&self) -> BackendFuture<Result<AppUpdateStatus, BackendError>> {
@@ -173,6 +176,19 @@ pub trait LauncherBackend: Send + Sync {
     fn download_or_update_xxmi_package(
         &self,
         _pkg: XxmiPackageId,
+    ) -> BackendFuture<Result<XxmiOverview, BackendError>> {
+        Box::pin(std::future::ready(Ok(XxmiOverview::default())))
+    }
+    fn download_or_update_xxmi_package_with_options(
+        &self,
+        pkg: XxmiPackageId,
+        _clean_existing_user_data: bool,
+    ) -> BackendFuture<Result<XxmiOverview, BackendError>> {
+        self.download_or_update_xxmi_package(pkg)
+    }
+    fn delete_xxmi(
+        &self,
+        _mode: XxmiDeleteMode,
     ) -> BackendFuture<Result<XxmiOverview, BackendError>> {
         Box::pin(std::future::ready(Ok(XxmiOverview::default())))
     }

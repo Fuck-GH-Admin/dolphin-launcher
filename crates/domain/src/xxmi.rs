@@ -156,6 +156,16 @@ impl XxmiPackageId {
     }
 }
 
+/// Deletion mode for removing managed XXMI installations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum XxmiDeleteMode {
+    /// Remove XXMI Core Libs, bridge binary, NRMM, and importer runtime files,
+    /// preserving `Mods/`, `ShaderFixes/`, and `d3dx_user.ini` per game.
+    RuntimeOnly,
+    /// Remove the entire `<data_dir>/xxmi/` directory including all preserved mod data.
+    CleanRemove,
+}
+
 /// Live UI/backend status of a single XXMI package.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XxmiPackageState {
@@ -171,6 +181,7 @@ pub struct XxmiPackageState {
     pub enabled: bool,
     pub busy: bool,
     pub error: Option<String>,
+    pub has_existing_user_data: bool,
 }
 
 /// Official GitHub repository for No Reload Mod Manager (NRMM).
@@ -222,6 +233,32 @@ impl XxmiOverview {
             .package(pkg_id)
             .is_some_and(|p| p.installed && p.enabled);
         libs_installed && game_ready
+    }
+
+    /// Returns `true` when any XXMI runtime component (Core Libs, game importer, or NRMM) is installed.
+    pub fn has_any_installed_runtime(&self) -> bool {
+        self.nrmm.installed || self.packages.iter().any(|p| p.installed)
+    }
+
+    /// Returns `true` when any uninstalled game package still has preserved user data on disk.
+    pub fn has_any_preserved_user_data(&self) -> bool {
+        self.packages
+            .iter()
+            .any(|p| p.id != XxmiPackageId::Libs && !p.installed && p.has_existing_user_data)
+    }
+
+    /// Returns short codes (e.g. `["GIMI", "WWMI"]`) of uninstalled game packages with preserved user data.
+    pub fn preserved_user_data_codes(&self) -> Vec<&str> {
+        self.packages
+            .iter()
+            .filter(|p| p.id != XxmiPackageId::Libs && !p.installed && p.has_existing_user_data)
+            .map(|p| p.short_code.as_str())
+            .collect()
+    }
+
+    /// Returns `true` when either an XXMI runtime component or leftover preserved user data can be deleted.
+    pub fn can_delete_anything(&self) -> bool {
+        self.has_any_installed_runtime() || self.has_any_preserved_user_data()
     }
 }
 
@@ -299,5 +336,66 @@ mod tests {
             assert!(!pkg.short_code().is_empty());
         }
         assert_eq!(XxmiPackageId::from_game_id("pgr"), None);
+    }
+
+    fn make_pkg(id: XxmiPackageId, installed: bool, has_existing_user_data: bool) -> XxmiPackageState {
+        XxmiPackageState {
+            id,
+            game_id: id.game_id().map(str::to_string),
+            display_name: id.display_name().to_string(),
+            short_code: id.short_code().to_string(),
+            repo: id.repo().to_string(),
+            installed,
+            installed_version: installed.then(|| "1.0.0".to_string()),
+            latest_version: None,
+            update_available: false,
+            enabled: false,
+            busy: false,
+            error: None,
+            has_existing_user_data,
+        }
+    }
+
+    #[test]
+    fn xxmi_overview_delete_and_preserved_data_helpers() {
+        let _ = (XxmiDeleteMode::RuntimeOnly, XxmiDeleteMode::CleanRemove);
+
+        let empty = XxmiOverview::default();
+        assert!(!empty.has_any_installed_runtime());
+        assert!(!empty.has_any_preserved_user_data());
+        assert!(!empty.can_delete_anything());
+        assert!(empty.preserved_user_data_codes().is_empty());
+
+        let mut nrmm_only = XxmiOverview::default();
+        nrmm_only.nrmm.installed = true;
+        assert!(nrmm_only.has_any_installed_runtime());
+        assert!(!nrmm_only.has_any_preserved_user_data());
+        assert!(nrmm_only.can_delete_anything());
+
+        let preserved_only = XxmiOverview {
+            packages: vec![
+                make_pkg(XxmiPackageId::Libs, false, false),
+                make_pkg(XxmiPackageId::Gimi, false, true),
+                make_pkg(XxmiPackageId::Srmi, false, false),
+                make_pkg(XxmiPackageId::Wwmi, false, true),
+            ],
+            ..Default::default()
+        };
+        assert!(!preserved_only.has_any_installed_runtime());
+        assert!(preserved_only.has_any_preserved_user_data());
+        assert!(preserved_only.can_delete_anything());
+        assert_eq!(
+            preserved_only.preserved_user_data_codes(),
+            vec!["GIMI", "WWMI"]
+        );
+
+        let installed_with_data = XxmiOverview {
+            packages: vec![make_pkg(XxmiPackageId::Gimi, true, true)],
+            ..Default::default()
+        };
+        assert!(installed_with_data.has_any_installed_runtime());
+        assert!(!installed_with_data.has_any_preserved_user_data());
+        assert!(installed_with_data.preserved_user_data_codes().is_empty());
+        assert!(installed_with_data.can_delete_anything());
     }
 }
