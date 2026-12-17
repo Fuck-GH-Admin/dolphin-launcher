@@ -1165,6 +1165,102 @@ async fn run_hud_background_check_inner(
     }
 }
 
+/// Removes the managed `dolphin-hud/` directory and optional user Vulkan implicit layer manifest.
+pub fn remove_dolphin_hud_files(
+    hud_root: &Path,
+    user_vulkan_manifest: Option<&Path>,
+) -> Result<(), BackendError> {
+    if hud_root.exists() {
+        fs::remove_dir_all(hud_root).map_err(|e| {
+            BackendError::Io(format!(
+                "Failed removing Dolphin HUD directory {}: {e}",
+                hud_root.display()
+            ))
+        })?;
+    }
+    if let Some(manifest) = user_vulkan_manifest
+        && (manifest.exists() || manifest.symlink_metadata().is_ok())
+    {
+        let _ = fs::remove_file(manifest);
+    }
+    Ok(())
+}
+
+pub(crate) async fn run_hud_delete(
+    inner: Arc<LinuxBackendInner>,
+) -> Result<DolphinHudStatus, BackendError> {
+    let running_state = *inner
+        .running_state
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    if running_state != RunningState::Idle {
+        return Err(BackendError::Validation(
+            "Close the running game before deleting Dolphin HUD.".to_string(),
+        ));
+    }
+
+    let _guard = acquire_hud_op(&inner)?;
+    let exe_dir = crate::ops::proton_ops::current_exe_dir();
+    let hud_root = resolve_hud_install_base(&inner.config.dirs, exe_dir.as_deref());
+    let vk_manifest = user_vulkan_implicit_layer_path();
+
+    remove_dolphin_hud_files(&hud_root, vk_manifest.as_deref())?;
+
+    // Reset per-game `dolphin_hud` toggles so reinstalling later doesn't silently re-enable HUD.
+    let updated_installs = {
+        let mut guard = inner
+            .schema
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let mut changed = Vec::new();
+        for inst in &mut guard.installs {
+            if inst.settings.dolphin_hud {
+                inst.settings.dolphin_hud = false;
+                let domain_settings = inst.settings.to_domain(&inst.id, &inst.executable_path);
+                changed.push((inst.id.clone(), domain_settings));
+            }
+        }
+        if !changed.is_empty() {
+            inner.store.save_atomic(&guard)?;
+        }
+        changed
+    };
+    for (install_id, settings) in updated_installs {
+        inner.emit(BackendEvent::InstallSettingsUpdated {
+            install_id,
+            settings,
+        });
+    }
+
+    let prev = inner
+        .hud_status
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
+    let cache_path = hud_changelog_cache_path(&inner.config.dirs.cache_dir);
+    let changelog_history = if prev.changelog_history.is_empty() {
+        load_cached_changelog(&cache_path)
+    } else {
+        prev.changelog_history
+    };
+    let status = DolphinHudStatus {
+        installed: false,
+        health: DolphinHudHealth::NotInstalled,
+        version: None,
+        latest_version: prev.latest_version,
+        release_notes: prev.release_notes,
+        changelog_history,
+        update_available: false,
+        path: None,
+        issue_detail: None,
+        operation: DolphinHudOperationState::Idle,
+    };
+
+    emit_hud_status(&inner, status.clone());
+    inner.emit(BackendEvent::info_toast("Dolphin HUD removed."));
+    Ok(status)
+}
+
 impl LinuxBackend {
     pub(crate) fn check_dolphin_hud_update_impl(
         &self,
@@ -1182,6 +1278,12 @@ impl LinuxBackend {
         &self,
     ) -> BackendFuture<Result<DolphinHudStatus, BackendError>> {
         self.bridge(move |inner| async move { run_hud_install(inner, true).await })
+    }
+
+    pub(crate) fn delete_dolphin_hud_impl(
+        &self,
+    ) -> BackendFuture<Result<DolphinHudStatus, BackendError>> {
+        self.bridge(move |inner| async move { run_hud_delete(inner).await })
     }
 
     #[doc(hidden)]
@@ -1251,5 +1353,155 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn remove_dolphin_hud_files_deletes_runtime_dir_and_vulkan_manifest() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let hud_root = tmp.path().join("dolphin-hud");
+        fs::create_dir_all(&hud_root).unwrap();
+        fs::write(hud_root.join(HUD_LIB_FILENAME), b"\x7fELF\x02").unwrap();
+        fs::write(hud_root.join(HUD_MANIFEST_FILENAME), b"{}").unwrap();
+        fs::write(hud_root.join(HUD_VERSION_FILE), b"{\"version\":\"v0.1.0\",\"installed_at\":1}").unwrap();
+
+        let vk_manifest = tmp
+            .path()
+            .join("vulkan/implicit_layer.d")
+            .join(HUD_MANIFEST_FILENAME);
+        fs::create_dir_all(vk_manifest.parent().unwrap()).unwrap();
+        fs::write(&vk_manifest, b"{}").unwrap();
+
+        remove_dolphin_hud_files(&hud_root, Some(&vk_manifest)).expect("delete files");
+        assert!(!hud_root.exists());
+        assert!(!vk_manifest.exists());
+
+        // Idempotent when already deleted
+        remove_dolphin_hud_files(&hud_root, Some(&vk_manifest)).expect("idempotent delete");
+    }
+
+    #[tokio::test]
+    async fn delete_dolphin_hud_resets_status_per_game_toggles_and_preserves_changelog() {
+        use dolphin_backend_api::LauncherBackend;
+        use dolphin_storage::store::{PersistedInstall, PersistedInstallSettings};
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = LinuxDirs {
+            config_dir: tmp.path().join("config"),
+            data_dir: tmp.path().join("data"),
+            cache_dir: tmp.path().join("cache"),
+        };
+        let hud_root = dirs.dolphin_hud_dir();
+        fs::create_dir_all(&hud_root).unwrap();
+        fs::write(hud_root.join(HUD_LIB_FILENAME), b"corrupted").unwrap();
+
+        let backend =
+            LinuxBackend::with_config(crate::LinuxBackendConfig { dirs }).expect("backend");
+        let rx = backend.subscribe_events();
+
+        // Seed an install with dolphin_hud = true
+        {
+            let mut schema = backend.inner.schema.lock().unwrap();
+            let mut settings = PersistedInstallSettings::default();
+            settings.dolphin_hud = true;
+            schema.installs.push(PersistedInstall {
+                id: "genshin-1".into(),
+                game_id: "genshin".into(),
+                display_name: "Genshin Impact".into(),
+                icon_path: None,
+                installed_version: "5.0.0".into(),
+                sort_order: 0,
+                install_path: tmp.path().join("game").to_string_lossy().into_owned(),
+                executable_path: tmp
+                    .path()
+                    .join("game/Genshin.exe")
+                    .to_string_lossy()
+                    .into_owned(),
+                installed_size_bytes: 0,
+                selected_optional_packages: Vec::new(),
+                is_local_game: false,
+                background_image_path: None,
+                last_played_at: None,
+                settings,
+            });
+            backend.inner.store.save_atomic(&schema).unwrap();
+        }
+        // Seed latest_version and changelog_history
+        {
+            let mut st = backend.inner.hud_status.lock().unwrap();
+            st.installed = true;
+            st.health = DolphinHudHealth::Corrupted;
+            st.version = Some("v0.1.0".into());
+            st.path = Some(hud_root.to_string_lossy().into_owned());
+            st.latest_version = Some("v0.2.0".into());
+            st.release_notes = Some("Release notes".into());
+            st.changelog_history = vec![ReleaseChangelogEntry {
+                version: "v0.2.0".into(),
+                title: "v0.2.0".into(),
+                published_at: "2026-12-17T00:00:00Z".into(),
+                body: "Notes".into(),
+                html_url: "https://example.com".into(),
+                prerelease: false,
+            }];
+        }
+
+        let status = backend
+            .delete_dolphin_hud()
+            .await
+            .expect("delete_dolphin_hud should succeed");
+        assert!(!status.installed);
+        assert_eq!(status.health, DolphinHudHealth::NotInstalled);
+        assert!(status.version.is_none());
+        assert!(status.path.is_none());
+        assert!(!status.update_available);
+        assert_eq!(status.latest_version.as_deref(), Some("v0.2.0"));
+        assert_eq!(status.changelog_history.len(), 1);
+        assert!(!hud_root.exists());
+
+        // Persisted install toggle reset to false
+        let reloaded = backend.inner.store.load_or_init().unwrap();
+        assert!(!reloaded.installs[0].settings.dolphin_hud);
+
+        let mut saw_hud_event = false;
+        let mut saw_install_settings_event = false;
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                BackendEvent::DolphinHudUpdated(s) if !s.installed => saw_hud_event = true,
+                BackendEvent::InstallSettingsUpdated {
+                    install_id,
+                    settings,
+                } if install_id == "genshin-1" && !settings.enable_dolphin_hud => {
+                    saw_install_settings_event = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(saw_hud_event);
+        assert!(saw_install_settings_event);
+    }
+
+    #[tokio::test]
+    async fn delete_dolphin_hud_rejects_when_game_running() {
+        use dolphin_backend_api::LauncherBackend;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = LinuxDirs {
+            config_dir: tmp.path().join("config"),
+            data_dir: tmp.path().join("data"),
+            cache_dir: tmp.path().join("cache"),
+        };
+        let hud_root = dirs.dolphin_hud_dir();
+        fs::create_dir_all(&hud_root).unwrap();
+        fs::write(hud_root.join(HUD_LIB_FILENAME), b"\x7fELF\x02").unwrap();
+
+        let backend =
+            LinuxBackend::with_config(crate::LinuxBackendConfig { dirs }).expect("backend");
+        backend.test_set_running_state(RunningState::Running);
+
+        let err = backend
+            .delete_dolphin_hud()
+            .await
+            .expect_err("must reject while game running");
+        assert!(matches!(err, BackendError::Validation(_)));
+        assert!(hud_root.exists());
     }
 }

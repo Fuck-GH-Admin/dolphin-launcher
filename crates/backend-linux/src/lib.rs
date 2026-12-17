@@ -532,6 +532,12 @@ impl LauncherBackend for LinuxBackend {
         self.repair_dolphin_hud_impl()
     }
 
+    fn delete_dolphin_hud(
+        &self,
+    ) -> BackendFuture<Result<dolphin_domain::DolphinHudStatus, BackendError>> {
+        self.delete_dolphin_hud_impl()
+    }
+
     fn check_app_update(
         &self,
     ) -> BackendFuture<Result<dolphin_domain::AppUpdateStatus, BackendError>> {
