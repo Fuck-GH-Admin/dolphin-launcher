@@ -249,6 +249,101 @@ pub fn render_controller_guide_bar(
     .into_any_element()
 }
 
+/// Returns `(left_prompt, right_prompts)` for SetupScreen in English.
+pub fn setup_guide_prompts(
+    input_mode: InputMode,
+    editing_text: bool,
+) -> (GuidePrompt, Vec<GuidePrompt>) {
+    setup_guide_prompts_for_locale(input_mode, editing_text, AppLocale::EnUs)
+}
+
+/// Returns `(left_prompt, right_prompts)` for SetupScreen in the given locale.
+pub fn setup_guide_prompts_for_locale(
+    input_mode: InputMode,
+    editing_text: bool,
+    locale: AppLocale,
+) -> (GuidePrompt, Vec<GuidePrompt>) {
+    let t = |key: &str| dolphin_i18n::tr(locale, key);
+    match input_mode {
+        InputMode::Gamepad => {
+            let left = GuidePrompt::new(GuideIcon::GpStart, t("nav.guide_continue"));
+            let right = if editing_text {
+                vec![GuidePrompt::new(GuideIcon::GpB, t("nav.guide_done_editing"))]
+            } else {
+                vec![
+                    GuidePrompt::new(GuideIcon::GpDpad, t("nav.guide_navigate")),
+                    GuidePrompt::new(GuideIcon::GpA, t("nav.guide_select")),
+                ]
+            };
+            (left, right)
+        }
+        InputMode::Pointer => {
+            let left = GuidePrompt::new(GuideIcon::KeyTab, t("nav.guide_next_field"));
+            let right = if editing_text {
+                vec![
+                    GuidePrompt::new(GuideIcon::KeyEnter, t("nav.guide_done")),
+                    GuidePrompt::new(GuideIcon::KeyEsc, t("nav.guide_cancel")),
+                ]
+            } else {
+                vec![
+                    GuidePrompt::new(GuideIcon::KeyArrows4Way, t("nav.guide_navigate")),
+                    GuidePrompt::new(GuideIcon::KeyEnter, t("nav.guide_select")),
+                ]
+            };
+            (left, right)
+        }
+    }
+}
+
+#[derive(gpui::IntoElement)]
+struct SetupGuideBar {
+    input_mode: InputMode,
+    editing_text: bool,
+    bottom_corners: (bool, bool),
+    on_continue: Box<dyn Fn(&mut gpui::Window, &mut gpui::App) + 'static>,
+    on_next_field: Box<dyn Fn(&mut gpui::Window, &mut gpui::App) + 'static>,
+    tokens: DesignTokens,
+}
+
+impl RenderOnce for SetupGuideBar {
+    fn render(self, _window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        let locale = cx.locale();
+        let (left_prompt, right_prompts) =
+            setup_guide_prompts_for_locale(self.input_mode, self.editing_text, locale);
+        let on_left_click = match self.input_mode {
+            InputMode::Gamepad => self.on_continue,
+            InputMode::Pointer => self.on_next_field,
+        };
+        render_guide_bar_layout(
+            left_prompt,
+            right_prompts,
+            self.bottom_corners,
+            on_left_click,
+            &self.tokens,
+        )
+    }
+}
+
+/// Renders the persistent bottom guide bar for SetupScreen.
+pub fn render_setup_guide_bar(
+    input_mode: InputMode,
+    editing_text: bool,
+    bottom_corners: (bool, bool),
+    on_continue: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+    on_next_field: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+    t: &DesignTokens,
+) -> AnyElement {
+    SetupGuideBar {
+        input_mode,
+        editing_text,
+        bottom_corners,
+        on_continue: Box::new(on_continue),
+        on_next_field: Box::new(on_next_field),
+        tokens: t.clone(),
+    }
+    .into_any_element()
+}
+
 fn render_guide_bar_layout(
     left_prompt: GuidePrompt,
     right_prompts: Vec<GuidePrompt>,
@@ -446,6 +541,68 @@ mod tests {
                 GuidePrompt::new(GuideIcon::KeyArrows4Way, "NAVIGATE"),
                 GuidePrompt::new(GuideIcon::KeyEnter, "SELECT"),
                 GuidePrompt::new(GuideIcon::KeyEsc, "CLOSE"),
+            ]
+        );
+    }
+
+    #[test]
+    fn setup_guide_prompts_switches_between_gamepad_keyboard_and_editing_states() {
+        let (left_gp, right_gp) = setup_guide_prompts(InputMode::Gamepad, false);
+        assert_eq!(left_gp, GuidePrompt::new(GuideIcon::GpStart, "CONTINUE"));
+        assert_eq!(
+            right_gp,
+            vec![
+                GuidePrompt::new(GuideIcon::GpDpad, "NAVIGATE"),
+                GuidePrompt::new(GuideIcon::GpA, "SELECT"),
+            ]
+        );
+
+        let (left_gp_edit, right_gp_edit) = setup_guide_prompts(InputMode::Gamepad, true);
+        assert_eq!(left_gp_edit, GuidePrompt::new(GuideIcon::GpStart, "CONTINUE"));
+        assert_eq!(
+            right_gp_edit,
+            vec![GuidePrompt::new(GuideIcon::GpB, "DONE EDITING")]
+        );
+
+        let (left_kb, right_kb) = setup_guide_prompts(InputMode::Pointer, false);
+        assert_eq!(left_kb, GuidePrompt::new(GuideIcon::KeyTab, "NEXT FIELD"));
+        assert_eq!(
+            right_kb,
+            vec![
+                GuidePrompt::new(GuideIcon::KeyArrows4Way, "NAVIGATE"),
+                GuidePrompt::new(GuideIcon::KeyEnter, "SELECT"),
+            ]
+        );
+
+        let (left_kb_edit, right_kb_edit) = setup_guide_prompts(InputMode::Pointer, true);
+        assert_eq!(left_kb_edit, GuidePrompt::new(GuideIcon::KeyTab, "NEXT FIELD"));
+        assert_eq!(
+            right_kb_edit,
+            vec![
+                GuidePrompt::new(GuideIcon::KeyEnter, "DONE"),
+                GuidePrompt::new(GuideIcon::KeyEsc, "CANCEL"),
+            ]
+        );
+
+        let (left_id_gp, right_id_gp) =
+            setup_guide_prompts_for_locale(InputMode::Gamepad, true, AppLocale::IdId);
+        assert_eq!(left_id_gp, GuidePrompt::new(GuideIcon::GpStart, "LANJUTKAN"));
+        assert_eq!(
+            right_id_gp,
+            vec![GuidePrompt::new(GuideIcon::GpB, "SELESAI EDIT")]
+        );
+
+        let (left_id_kb, right_id_kb) =
+            setup_guide_prompts_for_locale(InputMode::Pointer, true, AppLocale::IdId);
+        assert_eq!(
+            left_id_kb,
+            GuidePrompt::new(GuideIcon::KeyTab, "KOLOM BERIKUTNYA")
+        );
+        assert_eq!(
+            right_id_kb,
+            vec![
+                GuidePrompt::new(GuideIcon::KeyEnter, "SELESAI"),
+                GuidePrompt::new(GuideIcon::KeyEsc, "BATAL"),
             ]
         );
     }
