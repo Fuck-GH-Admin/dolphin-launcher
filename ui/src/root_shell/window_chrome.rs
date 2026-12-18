@@ -1,14 +1,26 @@
 //! Native Linux Client-Side Decorations (CSD) frame wrapper, adaptive tiling geometry,
 //! 8-way edge/corner resize, top drag strip, and minimalist window control buttons.
 
+use dolphin_components::LocaleExt;
 use dolphin_components::tokens::{DesignTokens, csd};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     Animation, AnimationExt, AnyElement, Bounds, ColorExt, CursorStyle, Decorations, Edges,
     InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point,
-    ResizeEdge, ResizeRegion, StatefulInteractiveElement, Styled, Tiling, Window, WindowControls,
-    div, ease_out_quint, svg,
+    RenderOnce, ResizeEdge, ResizeRegion, StatefulInteractiveElement, Styled, Tiling, Window,
+    WindowControls, div, ease_out_quint, svg,
 };
+
+#[derive(gpui::IntoElement)]
+struct LocalizedText {
+    key: &'static str,
+}
+
+impl RenderOnce for LocalizedText {
+    fn render(self, _window: &mut Window, cx: &mut gpui::App) -> impl IntoElement {
+        cx.tr(self.key)
+    }
+}
 
 /// Pure, testable geometry and control visibility state for native Linux CSD.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -184,7 +196,9 @@ pub fn render_top_drag_strip(
                     .text_size(t.typography.xs())
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(t.colors.text_primary)
-                    .child("Drag to Move"),
+                    .child(LocalizedText {
+                        key: "nav.window_drag_to_move",
+                    }),
             )
             .with_animation(
                 ("csd_drag_hint_slide", pill_anim_gen),

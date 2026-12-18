@@ -2,10 +2,22 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     div, ease_out_quint, img, linear_color_stop, linear_gradient, point, Animation,
     AnimationExt, AnyElement, BoxShadow, ImageSource, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, StatefulInteractiveElement, Styled, StyledImage,
+    ParentElement, RenderOnce, StatefulInteractiveElement, Styled, StyledImage,
 };
+use dolphin_components::LocaleExt;
 use dolphin_components::tokens::DesignTokens;
 use dolphin_gamepad_ui_ctrl::CardMorphPhase;
+
+#[derive(gpui::IntoElement)]
+struct LocalizedText {
+    key: &'static str,
+}
+
+impl RenderOnce for LocalizedText {
+    fn render(self, _window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        cx.tr(self.key)
+    }
+}
 
 use crate::assets::CachedImageHandle;
 use crate::render_game_icon_badge_with_grayscale;
@@ -215,10 +227,12 @@ pub fn render_home_carousel(
                         .child(
                             div()
                                 .when(is_focused, |d| {
-                                    d.text_base().font_weight(gpui::FontWeight::BOLD)
+                                    d.text_size(t.typography.body())
+                                        .font_weight(gpui::FontWeight::BOLD)
                                 })
                                 .when(!is_focused, |d| {
-                                    d.text_sm().font_weight(gpui::FontWeight::SEMIBOLD)
+                                    d.text_size(t.typography.sm())
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
                                 })
                                 .text_color(if item.is_installed {
                                     t.colors.text_primary
@@ -343,7 +357,9 @@ fn render_hero_caption(
                     .text_size(t.scale.gamepad_hero_title())
                     .font_weight(gpui::FontWeight::EXTRA_BOLD)
                     .text_color(t.colors.text_primary)
-                    .child("Add or Import a Game"),
+                    .child(LocalizedText {
+                        key: "home.add_or_import_game",
+                    }),
             )
             .into_any_element();
     };
@@ -392,7 +408,7 @@ fn render_hero_caption(
                 .when(!item.description.trim().is_empty(), |this| {
                     this.child(
                         div()
-                            .text_sm()
+                            .text_size(t.typography.sm())
                             .text_color(t.colors.text_secondary)
                             .line_clamp(2)
                             .child(item.description.clone()),

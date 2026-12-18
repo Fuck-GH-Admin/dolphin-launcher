@@ -1,7 +1,8 @@
 use gpui::{
-    AnyElement, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    div, svg,
+    AnyElement, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    StatefulInteractiveElement, Styled, div, svg,
 };
+use dolphin_components::{AppLocale, LocaleExt};
 use dolphin_components::tokens::{DesignTokens, csd};
 use gpui::prelude::FluentBuilder;
 use dolphin_gamepad::InputMode;
@@ -74,66 +75,76 @@ impl GuidePrompt {
     }
 }
 
-/// Returns `(left_prompt, right_prompts)` for the given surface and input mode.
+/// Returns `(left_prompt, right_prompts)` for the given surface and input mode in English.
 pub fn guide_prompts(
     surface: GamepadSurface,
     input_mode: InputMode,
 ) -> (GuidePrompt, Vec<GuidePrompt>) {
+    guide_prompts_for_locale(surface, input_mode, AppLocale::EnUs)
+}
+
+/// Returns `(left_prompt, right_prompts)` for the given surface, input mode, and locale.
+pub fn guide_prompts_for_locale(
+    surface: GamepadSurface,
+    input_mode: InputMode,
+    locale: AppLocale,
+) -> (GuidePrompt, Vec<GuidePrompt>) {
+    let t = |key: &str| dolphin_i18n::tr(locale, key);
     match input_mode {
         InputMode::Gamepad => {
-            let left = GuidePrompt::new(GuideIcon::GpStart, "SETTINGS");
+            let left = GuidePrompt::new(GuideIcon::GpStart, t("nav.guide_settings"));
             let right = match surface {
                 GamepadSurface::Home => vec![
-                    GuidePrompt::new(GuideIcon::GpDpadLr, "BROWSE"),
-                    GuidePrompt::new(GuideIcon::GpA, "OPEN GAME"),
-                    GuidePrompt::new(GuideIcon::GpSelect, "LIBRARY"),
-                    GuidePrompt::new(GuideIcon::GpY, "DOWNLOADS"),
-                    GuidePrompt::new(GuideIcon::GpX, "NOTIFS"),
+                    GuidePrompt::new(GuideIcon::GpDpadLr, t("nav.guide_browse")),
+                    GuidePrompt::new(GuideIcon::GpA, t("nav.guide_open_game")),
+                    GuidePrompt::new(GuideIcon::GpSelect, t("nav.guide_library")),
+                    GuidePrompt::new(GuideIcon::GpY, t("nav.guide_downloads")),
+                    GuidePrompt::new(GuideIcon::GpX, t("nav.guide_notifs")),
                 ],
                 GamepadSurface::Detail => vec![
-                    GuidePrompt::new(GuideIcon::GpDpad, "NAVIGATE"),
-                    GuidePrompt::new(GuideIcon::GpA, "SELECT"),
-                    GuidePrompt::new(GuideIcon::GpSelect, "LIBRARY"),
-                    GuidePrompt::new(GuideIcon::GpY, "DOWNLOADS"),
-                    GuidePrompt::new(GuideIcon::GpX, "NOTIFS"),
-                    GuidePrompt::new(GuideIcon::GpB, "BACK"),
+                    GuidePrompt::new(GuideIcon::GpDpad, t("nav.guide_navigate")),
+                    GuidePrompt::new(GuideIcon::GpA, t("nav.guide_select")),
+                    GuidePrompt::new(GuideIcon::GpSelect, t("nav.guide_library")),
+                    GuidePrompt::new(GuideIcon::GpY, t("nav.guide_downloads")),
+                    GuidePrompt::new(GuideIcon::GpX, t("nav.guide_notifs")),
+                    GuidePrompt::new(GuideIcon::GpB, t("nav.guide_back")),
                 ],
                 GamepadSurface::DownloadsDrawer
                 | GamepadSurface::SettingsDrawer
                 | GamepadSurface::NotificationsDrawer
                 | GamepadSurface::LibraryOverlay => vec![
-                    GuidePrompt::new(GuideIcon::GpDpad, "NAVIGATE"),
-                    GuidePrompt::new(GuideIcon::GpA, "SELECT"),
-                    GuidePrompt::new(GuideIcon::GpB, "CLOSE"),
+                    GuidePrompt::new(GuideIcon::GpDpad, t("nav.guide_navigate")),
+                    GuidePrompt::new(GuideIcon::GpA, t("nav.guide_select")),
+                    GuidePrompt::new(GuideIcon::GpB, t("nav.guide_close")),
                 ],
             };
             (left, right)
         }
         InputMode::Pointer => {
-            let left = GuidePrompt::new(GuideIcon::KeyTab, "SETTINGS");
+            let left = GuidePrompt::new(GuideIcon::KeyTab, t("nav.guide_settings"));
             let right = match surface {
                 GamepadSurface::Home => vec![
-                    GuidePrompt::new(GuideIcon::KeyArrowsLr, "BROWSE"),
-                    GuidePrompt::new(GuideIcon::KeyEnter, "OPEN GAME"),
-                    GuidePrompt::new(GuideIcon::KeyL, "LIBRARY"),
-                    GuidePrompt::new(GuideIcon::KeyD, "DOWNLOADS"),
-                    GuidePrompt::new(GuideIcon::KeyN, "NOTIFS"),
+                    GuidePrompt::new(GuideIcon::KeyArrowsLr, t("nav.guide_browse")),
+                    GuidePrompt::new(GuideIcon::KeyEnter, t("nav.guide_open_game")),
+                    GuidePrompt::new(GuideIcon::KeyL, t("nav.guide_library")),
+                    GuidePrompt::new(GuideIcon::KeyD, t("nav.guide_downloads")),
+                    GuidePrompt::new(GuideIcon::KeyN, t("nav.guide_notifs")),
                 ],
                 GamepadSurface::Detail => vec![
-                    GuidePrompt::new(GuideIcon::KeyArrows4Way, "NAVIGATE"),
-                    GuidePrompt::new(GuideIcon::KeyEnter, "SELECT"),
-                    GuidePrompt::new(GuideIcon::KeyL, "LIBRARY"),
-                    GuidePrompt::new(GuideIcon::KeyD, "DOWNLOADS"),
-                    GuidePrompt::new(GuideIcon::KeyN, "NOTIFS"),
-                    GuidePrompt::new(GuideIcon::KeyEsc, "BACK"),
+                    GuidePrompt::new(GuideIcon::KeyArrows4Way, t("nav.guide_navigate")),
+                    GuidePrompt::new(GuideIcon::KeyEnter, t("nav.guide_select")),
+                    GuidePrompt::new(GuideIcon::KeyL, t("nav.guide_library")),
+                    GuidePrompt::new(GuideIcon::KeyD, t("nav.guide_downloads")),
+                    GuidePrompt::new(GuideIcon::KeyN, t("nav.guide_notifs")),
+                    GuidePrompt::new(GuideIcon::KeyEsc, t("nav.guide_back")),
                 ],
                 GamepadSurface::DownloadsDrawer
                 | GamepadSurface::SettingsDrawer
                 | GamepadSurface::NotificationsDrawer
                 | GamepadSurface::LibraryOverlay => vec![
-                    GuidePrompt::new(GuideIcon::KeyArrows4Way, "NAVIGATE"),
-                    GuidePrompt::new(GuideIcon::KeyEnter, "SELECT"),
-                    GuidePrompt::new(GuideIcon::KeyEsc, "CLOSE"),
+                    GuidePrompt::new(GuideIcon::KeyArrows4Way, t("nav.guide_navigate")),
+                    GuidePrompt::new(GuideIcon::KeyEnter, t("nav.guide_select")),
+                    GuidePrompt::new(GuideIcon::KeyEsc, t("nav.guide_close")),
                 ],
             };
             (left, right)
@@ -141,30 +152,65 @@ pub fn guide_prompts(
     }
 }
 
+/// Returns `(left_prompt, right_prompts)` for Classic Desktop Home Stage in English.
+pub fn classic_home_guide_prompts(input_mode: InputMode) -> (GuidePrompt, Vec<GuidePrompt>) {
+    classic_home_guide_prompts_for_locale(input_mode, AppLocale::EnUs)
+}
+
 /// Returns `(left_prompt, right_prompts)` for Classic Desktop Home Stage
 /// (vertical sidebar game switching + horizontal action button focus).
-pub fn classic_home_guide_prompts(input_mode: InputMode) -> (GuidePrompt, Vec<GuidePrompt>) {
+pub fn classic_home_guide_prompts_for_locale(
+    input_mode: InputMode,
+    locale: AppLocale,
+) -> (GuidePrompt, Vec<GuidePrompt>) {
+    let t = |key: &str| dolphin_i18n::tr(locale, key);
     match input_mode {
         InputMode::Gamepad => (
-            GuidePrompt::new(GuideIcon::GpStart, "SETTINGS"),
+            GuidePrompt::new(GuideIcon::GpStart, t("nav.guide_settings")),
             vec![
-                GuidePrompt::new(GuideIcon::GpDpad, "NAVIGATE"),
-                GuidePrompt::new(GuideIcon::GpA, "SELECT"),
-                GuidePrompt::new(GuideIcon::GpSelect, "LIBRARY"),
-                GuidePrompt::new(GuideIcon::GpY, "DOWNLOADS"),
-                GuidePrompt::new(GuideIcon::GpX, "NOTIFS"),
+                GuidePrompt::new(GuideIcon::GpDpad, t("nav.guide_navigate")),
+                GuidePrompt::new(GuideIcon::GpA, t("nav.guide_select")),
+                GuidePrompt::new(GuideIcon::GpSelect, t("nav.guide_library")),
+                GuidePrompt::new(GuideIcon::GpY, t("nav.guide_downloads")),
+                GuidePrompt::new(GuideIcon::GpX, t("nav.guide_notifs")),
             ],
         ),
         InputMode::Pointer => (
-            GuidePrompt::new(GuideIcon::KeyTab, "SETTINGS"),
+            GuidePrompt::new(GuideIcon::KeyTab, t("nav.guide_settings")),
             vec![
-                GuidePrompt::new(GuideIcon::KeyArrows4Way, "NAVIGATE"),
-                GuidePrompt::new(GuideIcon::KeyEnter, "SELECT"),
-                GuidePrompt::new(GuideIcon::KeyL, "LIBRARY"),
-                GuidePrompt::new(GuideIcon::KeyD, "DOWNLOADS"),
-                GuidePrompt::new(GuideIcon::KeyN, "NOTIFS"),
+                GuidePrompt::new(GuideIcon::KeyArrows4Way, t("nav.guide_navigate")),
+                GuidePrompt::new(GuideIcon::KeyEnter, t("nav.guide_select")),
+                GuidePrompt::new(GuideIcon::KeyL, t("nav.guide_library")),
+                GuidePrompt::new(GuideIcon::KeyD, t("nav.guide_downloads")),
+                GuidePrompt::new(GuideIcon::KeyN, t("nav.guide_notifs")),
             ],
         ),
+    }
+}
+
+#[derive(gpui::IntoElement)]
+struct LocalizedGuideBar {
+    surface: Option<GamepadSurface>,
+    input_mode: InputMode,
+    bottom_corners: (bool, bool),
+    on_open_settings: Box<dyn Fn(&mut gpui::Window, &mut gpui::App) + 'static>,
+    tokens: DesignTokens,
+}
+
+impl RenderOnce for LocalizedGuideBar {
+    fn render(self, _window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        let locale = cx.locale();
+        let (left_prompt, right_prompts) = match self.surface {
+            Some(surface) => guide_prompts_for_locale(surface, self.input_mode, locale),
+            None => classic_home_guide_prompts_for_locale(self.input_mode, locale),
+        };
+        render_guide_bar_layout(
+            left_prompt,
+            right_prompts,
+            self.bottom_corners,
+            self.on_open_settings,
+            &self.tokens,
+        )
     }
 }
 
@@ -175,8 +221,14 @@ pub fn render_classic_home_guide_bar(
     on_open_settings: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     t: &DesignTokens,
 ) -> AnyElement {
-    let (left_prompt, right_prompts) = classic_home_guide_prompts(input_mode);
-    render_guide_bar_layout(left_prompt, right_prompts, bottom_corners, on_open_settings, t)
+    LocalizedGuideBar {
+        surface: None,
+        input_mode,
+        bottom_corners,
+        on_open_settings: Box::new(on_open_settings),
+        tokens: t.clone(),
+    }
+    .into_any_element()
 }
 
 /// Renders the persistent bottom console controller/keyboard guide bar.
@@ -187,8 +239,14 @@ pub fn render_controller_guide_bar(
     on_open_settings: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     t: &DesignTokens,
 ) -> AnyElement {
-    let (left_prompt, right_prompts) = guide_prompts(surface, input_mode);
-    render_guide_bar_layout(left_prompt, right_prompts, bottom_corners, on_open_settings, t)
+    LocalizedGuideBar {
+        surface: Some(surface),
+        input_mode,
+        bottom_corners,
+        on_open_settings: Box::new(on_open_settings),
+        tokens: t.clone(),
+    }
+    .into_any_element()
 }
 
 fn render_guide_bar_layout(
@@ -267,7 +325,7 @@ fn render_guide_prompt(prompt: GuidePrompt, t: &DesignTokens) -> AnyElement {
         )
         .child(
             div()
-                .text_xs()
+                .text_size(t.typography.xs())
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(t.colors.text_secondary)
                 .child(prompt.label),

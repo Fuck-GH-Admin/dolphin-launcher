@@ -255,18 +255,27 @@ pub enum GamepadHintContext<'a> {
     },
 }
 
-/// Builds contextual gamepad button hints for the given UI surface.
+/// Builds contextual gamepad button hints for the given UI surface in English.
 pub fn build_gamepad_hints(ctx: GamepadHintContext<'_>) -> Vec<GamepadHint> {
+    build_gamepad_hints_for_locale(ctx, dolphin_i18n::AppLocale::EnUs)
+}
+
+/// Builds contextual gamepad button hints for the given UI surface and locale.
+pub fn build_gamepad_hints_for_locale(
+    ctx: GamepadHintContext<'_>,
+    locale: dolphin_i18n::AppLocale,
+) -> Vec<GamepadHint> {
+    let t = |key: &str| dolphin_i18n::tr(locale, key);
     match ctx {
         GamepadHintContext::SetupScreen { editing_text } => {
             let back_label = if editing_text {
-                "Done Editing"
+                t("nav.done_editing")
             } else {
-                "Back"
+                t("nav.back")
             };
             vec![
-                GamepadHint::new(GamepadGlyph::DPad, "Navigate"),
-                GamepadHint::new(GamepadGlyph::ButtonA, "Select"),
+                GamepadHint::new(GamepadGlyph::DPad, t("nav.navigate")),
+                GamepadHint::new(GamepadGlyph::ButtonA, t("nav.select")),
                 GamepadHint::new(GamepadGlyph::ButtonB, back_label),
             ]
         }
@@ -275,74 +284,74 @@ pub fn build_gamepad_hints(ctx: GamepadHintContext<'_>) -> Vec<GamepadHint> {
             has_inline_confirm,
         } => {
             let back_label = if has_inline_confirm {
-                "Cancel"
+                t("nav.cancel")
             } else if editing_text {
-                "Done Editing"
+                t("nav.done_editing")
             } else {
-                "Close"
+                t("nav.close")
             };
             vec![
-                GamepadHint::new(GamepadGlyph::DPad, "Navigate"),
-                GamepadHint::new(GamepadGlyph::Bumpers, "Switch Tab"),
-                GamepadHint::new(GamepadGlyph::ButtonA, "Select"),
+                GamepadHint::new(GamepadGlyph::DPad, t("nav.navigate")),
+                GamepadHint::new(GamepadGlyph::Bumpers, t("nav.switch_tab")),
+                GamepadHint::new(GamepadGlyph::ButtonA, t("nav.select")),
                 GamepadHint::new(GamepadGlyph::ButtonB, back_label),
             ]
         }
         GamepadHintContext::DialogOverlay => vec![
-            GamepadHint::new(GamepadGlyph::DPad, "Navigate"),
-            GamepadHint::new(GamepadGlyph::ButtonA, "Confirm"),
-            GamepadHint::new(GamepadGlyph::ButtonB, "Cancel"),
+            GamepadHint::new(GamepadGlyph::DPad, t("nav.navigate")),
+            GamepadHint::new(GamepadGlyph::ButtonA, t("nav.confirm")),
+            GamepadHint::new(GamepadGlyph::ButtonB, t("nav.cancel")),
         ],
         GamepadHintContext::GameSettingsConfirm => vec![
-            GamepadHint::new(GamepadGlyph::DPad, "Select"),
-            GamepadHint::new(GamepadGlyph::ButtonA, "Confirm"),
-            GamepadHint::new(GamepadGlyph::ButtonB, "Cancel"),
+            GamepadHint::new(GamepadGlyph::DPad, t("nav.select")),
+            GamepadHint::new(GamepadGlyph::ButtonA, t("nav.confirm")),
+            GamepadHint::new(GamepadGlyph::ButtonB, t("nav.cancel")),
         ],
         GamepadHintContext::GameSettings { editing_text } => {
             let back_label = if editing_text {
-                "Done Editing"
+                t("nav.done_editing")
             } else {
-                "Close"
+                t("nav.close")
             };
             vec![
-                GamepadHint::new(GamepadGlyph::DPad, "Navigate"),
-                GamepadHint::new(GamepadGlyph::Bumpers, "Switch Tab"),
-                GamepadHint::new(GamepadGlyph::RightStick, "Scroll"),
-                GamepadHint::new(GamepadGlyph::ButtonA, "Edit"),
+                GamepadHint::new(GamepadGlyph::DPad, t("nav.navigate")),
+                GamepadHint::new(GamepadGlyph::Bumpers, t("nav.switch_tab")),
+                GamepadHint::new(GamepadGlyph::RightStick, t("nav.scroll")),
+                GamepadHint::new(GamepadGlyph::ButtonA, t("nav.edit")),
                 GamepadHint::new(GamepadGlyph::ButtonB, back_label),
             ]
         }
         GamepadHintContext::DownloadWizard { editing_text } => {
             let back_label = if editing_text {
-                "Done Editing"
+                t("nav.done_editing")
             } else {
-                "Cancel"
+                t("nav.cancel")
             };
             vec![
-                GamepadHint::new(GamepadGlyph::DPad, "Navigate"),
-                GamepadHint::new(GamepadGlyph::ButtonA, "Select"),
+                GamepadHint::new(GamepadGlyph::DPad, t("nav.navigate")),
+                GamepadHint::new(GamepadGlyph::ButtonA, t("nav.select")),
                 GamepadHint::new(GamepadGlyph::ButtonB, back_label),
             ]
         }
         GamepadHintContext::ContextMenu => vec![
-            GamepadHint::new(GamepadGlyph::DPad, "Navigate"),
-            GamepadHint::new(GamepadGlyph::ButtonA, "Select"),
-            GamepadHint::new(GamepadGlyph::ButtonB, "Close"),
+            GamepadHint::new(GamepadGlyph::DPad, t("nav.navigate")),
+            GamepadHint::new(GamepadGlyph::ButtonA, t("nav.select")),
+            GamepadHint::new(GamepadGlyph::ButtonB, t("nav.close")),
         ],
         GamepadHintContext::HomeStage {
             has_installed_game,
             primary_label,
         } => {
             let mut hints = vec![
-                GamepadHint::new(GamepadGlyph::DPad, "Switch Game"),
+                GamepadHint::new(GamepadGlyph::DPad, t("nav.switch_game")),
                 GamepadHint::new(GamepadGlyph::ButtonA, primary_label.to_string()),
             ];
             if has_installed_game {
-                hints.push(GamepadHint::new(GamepadGlyph::ButtonX, "Settings"));
-                hints.push(GamepadHint::new(GamepadGlyph::ButtonY, "Check Update"));
-                hints.push(GamepadHint::new(GamepadGlyph::View, "Actions"));
+                hints.push(GamepadHint::new(GamepadGlyph::ButtonX, t("nav.settings")));
+                hints.push(GamepadHint::new(GamepadGlyph::ButtonY, t("nav.check_update")));
+                hints.push(GamepadHint::new(GamepadGlyph::View, t("nav.actions")));
             }
-            hints.push(GamepadHint::new(GamepadGlyph::Bumpers, "Drawers"));
+            hints.push(GamepadHint::new(GamepadGlyph::Bumpers, t("nav.drawers")));
             hints
         }
     }

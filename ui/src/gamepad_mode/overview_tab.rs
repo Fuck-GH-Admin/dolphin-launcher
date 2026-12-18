@@ -1,10 +1,65 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    div, svg,
+    AnyElement, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    StatefulInteractiveElement, Styled, div, svg,
 };
+use dolphin_components::LocaleExt;
 use dolphin_components::tokens::DesignTokens;
 use dolphin_domain::GameOverviewMetadata;
+
+#[derive(gpui::IntoElement)]
+struct LocalizedText {
+    key: &'static str,
+}
+
+impl RenderOnce for LocalizedText {
+    fn render(self, _window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        cx.tr(self.key)
+    }
+}
+
+#[derive(gpui::IntoElement)]
+struct LocalizedAboutTitle {
+    title: String,
+}
+
+impl RenderOnce for LocalizedAboutTitle {
+    fn render(self, _window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        cx.tf("home.overview_about_title", &[("title", self.title.as_str())])
+    }
+}
+
+#[derive(gpui::IntoElement)]
+struct LocalizedMetaValue {
+    value: String,
+}
+
+impl RenderOnce for LocalizedMetaValue {
+    fn render(self, _window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        match self.value.as_str() {
+            "Local" => cx.tr("common.local").to_string(),
+            "Not Installed" => cx.tr("common.not_installed").to_string(),
+            "Local Game" => cx.tr("home.overview_local_game").to_string(),
+            "Managed Locally" => cx.tr("home.overview_managed_locally").to_string(),
+            _ => self.value,
+        }
+    }
+}
+
+#[derive(gpui::IntoElement)]
+struct LocalizedLinkLabel {
+    kind: OfficialLinkKind,
+    fallback: &'static str,
+}
+
+impl RenderOnce for LocalizedLinkLabel {
+    fn render(self, _window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        match self.kind {
+            OfficialLinkKind::Website => cx.tr("home.overview_link_official_web"),
+            _ => self.fallback,
+        }
+    }
+}
 
 /// Strictly validates an official external link URL before spawning `xdg-open`.
 /// Only accepts `https://` URLs with non-empty host/path and no whitespace or control characters.
@@ -182,18 +237,15 @@ pub fn render_overview_tab(
     focused_link_idx: Option<usize>,
     t: &DesignTokens,
 ) -> AnyElement {
-    let desc_text = if description.trim().is_empty() {
-        "No description available for this title."
-    } else {
-        description.trim()
-    };
+    let has_desc = !description.trim().is_empty();
+    let desc_text = description.trim().to_string();
 
     let meta_cells = [
-        ("PUBLISHER", vm.publisher.as_str()),
-        ("RELEASE DATE", vm.release_date.as_str()),
-        ("LATEST UPDATE", vm.latest_update.as_str()),
-        ("INSTALLED VERSION", vm.installed_version.as_str()),
-        ("INSTALL SIZE", vm.install_size.as_str()),
+        ("home.detail_publisher", vm.publisher.as_str()),
+        ("home.detail_release_date", vm.release_date.as_str()),
+        ("home.detail_latest_update", vm.latest_update.as_str()),
+        ("home.detail_installed_version", vm.installed_version.as_str()),
+        ("home.detail_install_size", vm.install_size.as_str()),
     ];
 
     div()
@@ -211,10 +263,12 @@ pub fn render_overview_tab(
                 .gap(t.scale.space_xs())
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(t.typography.xs())
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(t.colors.text_muted)
-                        .child(format!("About {title}")),
+                        .child(LocalizedAboutTitle {
+                            title: title.to_string(),
+                        }),
                 )
                 .child(
                     div()
@@ -229,9 +283,14 @@ pub fn render_overview_tab(
                         .gap(t.scale.space_md())
                         .child(
                             div()
-                                .text_sm()
+                                .text_size(t.typography.sm())
                                 .text_color(t.colors.text_secondary)
-                                .child(desc_text.to_string()),
+                                .when(has_desc, |d| d.child(desc_text))
+                                .when(!has_desc, |d| {
+                                    d.child(LocalizedText {
+                                        key: "home.overview_no_desc",
+                                    })
+                                }),
                         )
                         .child(
                             div()
@@ -245,7 +304,7 @@ pub fn render_overview_tab(
                                 .flex()
                                 .items_start()
                                 .gap(t.scale.space_lg())
-                                .children(meta_cells.into_iter().map(|(label, value)| {
+                                .children(meta_cells.into_iter().map(|(label_key, value)| {
                                     div()
                                         .flex_1()
                                         .min_w_0()
@@ -254,18 +313,20 @@ pub fn render_overview_tab(
                                         .gap(t.scale.space_xxs())
                                         .child(
                                             div()
-                                                .text_xs()
+                                                .text_size(t.typography.xs())
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(t.colors.text_muted)
-                                                .child(label),
+                                                .child(LocalizedText { key: label_key }),
                                         )
                                         .child(
                                             div()
-                                                .text_sm()
+                                                .text_size(t.typography.sm())
                                                 .font_weight(gpui::FontWeight::BOLD)
                                                 .text_color(t.colors.text_primary)
                                                 .truncate()
-                                                .child(value.to_string()),
+                                                .child(LocalizedMetaValue {
+                                                    value: value.to_string(),
+                                                }),
                                         )
                                 })),
                         ),
@@ -280,10 +341,12 @@ pub fn render_overview_tab(
                 .gap(t.scale.space_xs())
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(t.typography.xs())
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(t.colors.text_muted)
-                        .child("Language & Audio Support"),
+                        .child(LocalizedText {
+                            key: "home.overview_lang_audio",
+                        }),
                 )
                 .child(
                     div()
@@ -293,14 +356,14 @@ pub fn render_overview_tab(
                         .gap(t.scale.space_md())
                         .child(render_language_card(
                             "icons/globe.svg",
-                            "Interface & Text Languages",
+                            "home.overview_text_languages",
                             &vm.text_languages,
                             false,
                             t,
                         ))
                         .child(render_language_card(
                             "icons/volume-2.svg",
-                            "Audio / Voice-Over Support",
+                            "home.overview_audio_support",
                             &vm.audio_languages,
                             true,
                             t,
@@ -317,10 +380,12 @@ pub fn render_overview_tab(
                     .gap(t.scale.space_xs())
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(t.typography.xs())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(t.colors.text_muted)
-                            .child("Official Links & Community"),
+                            .child(LocalizedText {
+                                key: "home.overview_official_links",
+                            }),
                     )
                     .child(
                         div()
@@ -387,11 +452,14 @@ pub fn render_overview_tab(
                                             )
                                             .child(
                                                 div()
-                                                    .text_xs()
+                                                    .text_size(t.typography.xs())
                                                     .font_weight(gpui::FontWeight::BOLD)
                                                     .text_color(t.colors.text_primary)
                                                     .truncate()
-                                                    .child(link.label),
+                                                    .child(LocalizedLinkLabel {
+                                                        kind: link.kind,
+                                                        fallback: link.label,
+                                                    }),
                                             ),
                                     )
                                     .child(
@@ -409,7 +477,7 @@ pub fn render_overview_tab(
 
 fn render_language_card(
     icon_path: &'static str,
-    title: &'static str,
+    title_key: &'static str,
     langs: &[String],
     accented: bool,
     t: &DesignTokens,
@@ -438,10 +506,10 @@ fn render_language_card(
                 )
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(t.typography.xs())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(t.colors.text_primary)
-                        .child(title),
+                        .child(LocalizedText { key: title_key }),
                 ),
         )
         .child(
@@ -453,7 +521,7 @@ fn render_language_card(
                 .when(langs.is_empty(), |this| {
                     this.child(
                         div()
-                            .text_xs()
+                            .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
                             .child("—"),
                     )
@@ -474,7 +542,7 @@ fn render_language_card(
                         } else {
                             t.colors.border_subtle
                         })
-                        .text_xs()
+                        .text_size(t.typography.xs())
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(if accented {
                             t.colors.text_primary

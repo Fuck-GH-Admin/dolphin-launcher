@@ -2,12 +2,37 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     div, ease_out_quint, img, linear_color_stop, linear_gradient, relative, svg, Animation,
     AnimationExt, AnyElement, ColorExt, ElementId, Entity, ImageSource, InteractiveElement,
-    IntoElement, ObjectFit, ParentElement, StatefulInteractiveElement, Styled, StyledImage,
+    IntoElement, ObjectFit, ParentElement, RenderOnce, StatefulInteractiveElement, Styled,
+    StyledImage,
 };
+use dolphin_components::LocaleExt;
 use dolphin_components::tokens::DesignTokens;
 use dolphin_domain::{ButtonTone, ButtonType};
 use dolphin_gamepad_ui_ctrl::{CardMorphPhase, GamepadDetailTab};
 use dolphin_home_stage::PrimaryButtonPresentation;
+
+#[derive(gpui::IntoElement)]
+struct LocalizedText {
+    key: &'static str,
+}
+
+impl RenderOnce for LocalizedText {
+    fn render(self, _window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        cx.tr(self.key)
+    }
+}
+
+fn detail_tab_label_key(tab: GamepadDetailTab) -> &'static str {
+    match tab {
+        GamepadDetailTab::Overview => "home.detail_tab_overview",
+        GamepadDetailTab::Launch => "home.detail_tab_launch",
+        GamepadDetailTab::Compatibility => "home.detail_tab_compatibility",
+        GamepadDetailTab::Shader => "home.detail_tab_shader",
+        GamepadDetailTab::Manage => "home.detail_tab_manage",
+        GamepadDetailTab::Appearance => "home.detail_tab_appearance",
+        GamepadDetailTab::Uninstall => "home.detail_tab_uninstall",
+    }
+}
 
 use crate::assets::CachedImageHandle;
 use crate::popups::game_settings::GameSettingsModal;
@@ -67,6 +92,7 @@ pub struct DetailViewProps<'a> {
     pub button_type: ButtonType,
     pub is_installed: bool,
     pub is_local_game: bool,
+    pub install_label: &'a str,
     pub cta_presentation: PrimaryButtonPresentation,
     pub is_checking_update: bool,
     pub check_update_disabled: bool,
@@ -385,7 +411,7 @@ pub fn render_detail_view(
                                 div()
                                     .text_size(t.typography.sm())
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child("Back"),
+                                    .child(LocalizedText { key: "common.back" }),
                             ),
                     ),
             )
@@ -485,7 +511,7 @@ pub fn render_detail_view(
                                 } else {
                                     render_primary_action_button(
                                         Some(ElementId::Name("gamepad-detail-install-cta".into())),
-                                        "Install",
+                                        props.install_label.to_string(),
                                         ButtonTone::Blue,
                                         Some("icons/download.svg"),
                                         false,
@@ -568,28 +594,30 @@ pub fn render_detail_view(
                                             )
                                             .child(
                                                 div()
-                                                    .text_base()
+                                                    .text_size(t.typography.body())
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(t.colors.text_primary)
-                                                    .child("Import"),
+                                                    .child(LocalizedText {
+                                                        key: "common.import",
+                                                    }),
                                             ),
                                     )
                                 }),
                         )
                         .child(render_inline_meta(
-                            "VERSION",
+                            "home.detail_version",
                             props.version_label,
                             t.colors.text_primary,
                             t,
                         ))
                         .child(render_inline_meta(
-                            "INSTALL SIZE",
+                            "home.detail_install_size",
                             props.size_label,
                             t.colors.text_primary,
                             t,
                         ))
                         .child(render_inline_meta(
-                            "STATUS",
+                            "home.detail_status",
                             props.status_label,
                             status_color,
                             t,
@@ -645,14 +673,16 @@ pub fn render_detail_view(
                             })
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_size(t.typography.xs())
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(if is_active {
                                         t.colors.text_primary
                                     } else {
                                         t.colors.text_muted
                                     })
-                                    .child(tab.label()),
+                                    .child(LocalizedText {
+                                        key: detail_tab_label_key(tab),
+                                    }),
                             )
                     }),
                 ),
@@ -743,7 +773,7 @@ pub fn render_detail_view(
 }
 
 fn render_inline_meta(
-    label: &'static str,
+    label_key: &'static str,
     value: &str,
     value_color: gpui::Hsla,
     t: &DesignTokens,
@@ -753,19 +783,36 @@ fn render_inline_meta(
         .flex_col()
         .child(
             div()
-                .text_xs()
+                .text_size(t.typography.xs())
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(t.colors.text_muted)
-                .child(label),
+                .child(LocalizedText { key: label_key }),
         )
         .child(
             div()
-                .text_sm()
+                .text_size(t.typography.sm())
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(value_color)
-                .child(value.to_string()),
+                .child(LocalizedMetaValue {
+                    value: value.to_string(),
+                }),
         )
         .into_any_element()
+}
+
+#[derive(gpui::IntoElement)]
+struct LocalizedMetaValue {
+    value: String,
+}
+
+impl RenderOnce for LocalizedMetaValue {
+    fn render(self, _window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        match self.value.as_str() {
+            "Local" => cx.tr("common.local").to_string(),
+            "Not Installed" => cx.tr("common.not_installed").to_string(),
+            _ => self.value,
+        }
+    }
 }
 
 #[cfg(test)]

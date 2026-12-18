@@ -20,6 +20,7 @@ use gpui::{
 };
 use dolphin_app_state::format_bytes;
 use dolphin_backend_api::LauncherBackend;
+use dolphin_components::LocaleExt;
 use dolphin_components::tokens::DesignTokens;
 use dolphin_domain::{
     ButtonType, GameAction, GameEntry, GameId, GameSettingTab, InstallCard, InstallId,
@@ -1653,7 +1654,8 @@ impl GamepadShell {
                 && self.controller.active_detail_tab() != GamepadDetailTab::Overview
                 && self.game_settings_modal.read(cx).is_capturing_back(cx);
             let settings_confirming = self.controller.surface() == GamepadSurface::SettingsDrawer
-                && self.global_hud.read(cx).has_inline_confirmation(cx);
+                && (self.global_hud.read(cx).has_inline_confirmation(cx)
+                    || self.global_hud.read(cx).is_capturing_back(cx));
             match key {
                 "tab" => {
                     if detail_capturing || settings_confirming {
@@ -1989,14 +1991,16 @@ impl Render for GamepadShell {
                             game.map(|g| g.download_size_bytes).unwrap_or(0),
                         );
                         let status_str = match (btn_type, effective_running) {
-                            (ButtonType::Launch, RunningState::Running) => "Running",
-                            (ButtonType::Launch, RunningState::Launching) => "Launching...",
-                            (ButtonType::Launch, _) => "Ready to Play",
-                            (ButtonType::Update, _) => "Update Available",
-                            (ButtonType::Download, _) => "Not Installed",
-                            (ButtonType::Resume, _) => "Paused",
-                            (ButtonType::Pause, _) => "Downloading",
-                            (ButtonType::Queued, _) => "Queued",
+                            (ButtonType::Launch, RunningState::Running) => cx.tr("home.running"),
+                            (ButtonType::Launch, RunningState::Launching) => {
+                                cx.tr("home.launching_ellipsis")
+                            }
+                            (ButtonType::Launch, _) => cx.tr("home.ready_to_play"),
+                            (ButtonType::Update, _) => cx.tr("common.update_available"),
+                            (ButtonType::Download, _) => cx.tr("common.not_installed"),
+                            (ButtonType::Resume, _) => cx.tr("common.paused"),
+                            (ButtonType::Pause, _) => cx.tr("common.downloading"),
+                            (ButtonType::Queued, _) => cx.tr("common.queued"),
                         };
 
                         let overview_vm = if install.is_local_game {
@@ -2012,7 +2016,7 @@ impl Render for GamepadShell {
                             )
                         };
                         let desc = if install.is_local_game && game.is_none() {
-                            "Added as a Local Game in Dolphin Launcher."
+                            cx.tr("home.local_game_desc")
                         } else {
                             game.map(|g| g.description.as_str()).unwrap_or("")
                         };
@@ -2042,6 +2046,7 @@ impl Render for GamepadShell {
                                 button_type: btn_type,
                                 is_installed,
                                 is_local_game: install.is_local_game,
+                                install_label: cx.tr("common.install"),
                                 cta_presentation,
                                 is_checking_update: is_checking_this,
                                 check_update_disabled,
@@ -2138,10 +2143,10 @@ impl Render for GamepadShell {
                             action_state.progress,
                         );
                         let status_str = match btn_type {
-                            ButtonType::Resume => "Paused",
-                            ButtonType::Pause => "Downloading",
-                            ButtonType::Queued => "Queued",
-                            _ => "Not Installed",
+                            ButtonType::Resume => cx.tr("common.paused"),
+                            ButtonType::Pause => cx.tr("common.downloading"),
+                            ButtonType::Queued => cx.tr("common.queued"),
+                            _ => cx.tr("common.not_installed"),
                         };
                         let resolved = resolve_detail_version_and_size(
                             false,
@@ -2175,6 +2180,7 @@ impl Render for GamepadShell {
                                 button_type: btn_type,
                                 is_installed: false,
                                 is_local_game: false,
+                                install_label: cx.tr("common.install"),
                                 cta_presentation,
                                 is_checking_update: false,
                                 check_update_disabled: true,
