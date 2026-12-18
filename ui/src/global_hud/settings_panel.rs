@@ -531,7 +531,7 @@ impl SettingsPanel {
             dd.on_select = Some(Rc::new(move |loc: &AppLocale, _window, cx| {
                 let chosen = *loc;
                 let _ = weak.update(cx, |this, cx| {
-                    this.set_language(chosen, cx);
+                    this.apply_language_selection(chosen, cx);
                 });
             }));
             dd
@@ -1971,6 +1971,10 @@ impl SettingsPanel {
                 dd.close(cx);
             }
         });
+        self.apply_language_selection(locale, cx);
+    }
+
+    fn apply_language_selection(&mut self, locale: AppLocale, cx: &mut Context<Self>) {
         let code = locale.code().to_string();
         let Some(patch) = self.state.set_locale(code.clone()) else {
             return;
@@ -10372,12 +10376,13 @@ mod tests {
                     open_test_panel(cx, backend_c, Vec::new(), Vec::new())
                 });
                 cx.update(|cx| {
-                    win.update(cx, |panel, window, cx| {
-                        let lang_idx = panel
-                            .focus_rows(cx)
-                            .iter()
-                            .position(|r| matches!(r, SettingsRow::Language))
-                            .expect("Language row present");
+                    let dd_entity = win
+                        .update(cx, |panel, window, cx| {
+                            let lang_idx = panel
+                                .focus_rows(cx)
+                                .iter()
+                                .position(|r| matches!(r, SettingsRow::Language))
+                                .expect("Language row present");
 
                         assert!(panel.handle_gamepad_command(
                             GamepadCommand::Navigate(Direction::Right),
@@ -10442,8 +10447,26 @@ mod tests {
                         assert!(panel.language_dropdown().read(cx).is_open());
                         panel.select_category(SettingsCategory::Downloads, cx);
                         assert!(!panel.language_dropdown().read(cx).is_open());
+                        panel.select_category(SettingsCategory::General, cx);
+                        panel.language_dropdown().clone()
                     })
                     .expect("panel update succeeds");
+
+                    // Direct SelectDropdown on_select (mouse click / Enter) outside panel
+                    // update must update locale without re-entrant SelectDropdown panic.
+                    cx.update_window(win.into(), |_, window, cx| {
+                        dd_entity.update(cx, |dd, cx| {
+                            dd.open_menu(cx);
+                            dd.highlighted_index = 0; // English
+                            assert_eq!(
+                                dd.confirm_highlighted(window, cx),
+                                Some(AppLocale::EnUs)
+                            );
+                        });
+                    })
+                    .expect("window update succeeds");
+                    assert!(!dd_entity.read(cx).is_open());
+                    assert_eq!(session.read(cx).global_settings.locale, "en_US");
                 });
 
                 cx.background_executor()
