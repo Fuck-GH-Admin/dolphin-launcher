@@ -2,6 +2,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{Context, ParentElement, Styled, Window, div};
 use dolphin_components::button::{Button, ButtonSize, ButtonTone};
 use dolphin_components::tokens::DesignTokens;
+use dolphin_components::LocaleExt;
 use dolphin_domain::VerifyScope;
 
 use dolphin_app_state::format_bytes;
@@ -66,13 +67,13 @@ impl GameSettingsModal {
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_size(t.typography.body())
                                         .text_color(t.colors.text_primary)
-                                        .child("Optional Packs (Audio / Quality)"),
+                                        .child(cx.tr("game_settings.manage_optional_packs")),
                                 )
                                 .child(
                                     div()
                                         .text_size(t.typography.xs())
                                         .text_color(t.colors.text_muted)
-                                        .child("Install, repair, or remove optional audio & quality packs."),
+                                        .child(cx.tr("game_settings.manage_optional_packs_desc")),
                                 ),
                         );
 
@@ -81,7 +82,7 @@ impl GameSettingsModal {
                             div()
                                 .text_size(t.typography.xs())
                                 .text_color(t.colors.text_muted)
-                                .child("Loading optional packs..."),
+                                .child(cx.tr("game_settings.manage_optional_packs_loading")),
                         );
                     } else if let Some(err) = &self.ctrl.packs_error {
                         let entity_retry = cx.entity().clone();
@@ -102,7 +103,7 @@ impl GameSettingsModal {
                                     SettingsFocusTarget::PreflightRetry,
                                     t,
                                     cx,
-                                    Button::secondary("Retry")
+                                    Button::secondary(cx.tr("common.retry"))
                                         .id("gs_packs_retry")
                                         .size(ButtonSize::Sm)
                                         .on_click(move |_, _, cx| {
@@ -138,7 +139,7 @@ impl GameSettingsModal {
                                         SettingsFocusTarget::PackRepair(pack_idx),
                                         t,
                                         cx,
-                                        Button::secondary("Repair")
+                                        Button::secondary(cx.tr("common.repair"))
                                             .id(format!("gs_pack_repair_{}", pkg.id))
                                             .size(ButtonSize::Sm)
                                             .tone(ButtonTone::Blue)
@@ -153,7 +154,7 @@ impl GameSettingsModal {
                                         SettingsFocusTarget::PackRemove(pack_idx),
                                         t,
                                         cx,
-                                        Button::secondary("Remove")
+                                        Button::secondary(cx.tr("common.remove"))
                                             .id(format!("gs_pack_remove_{}", pkg.id))
                                             .size(ButtonSize::Sm)
                                             .tone(ButtonTone::Danger)
@@ -176,7 +177,7 @@ impl GameSettingsModal {
                                         SettingsFocusTarget::PackInstall(pack_idx),
                                         t,
                                         cx,
-                                        Button::primary("Install")
+                                        Button::primary(cx.tr("common.install"))
                                             .id(format!("gs_pack_install_{}", pkg.id))
                                             .size(ButtonSize::Sm)
                                             .on_click(move |_, _, cx| {
@@ -226,9 +227,9 @@ impl GameSettingsModal {
                                                         t.colors.danger
                                                     })
                                                     .child(if is_installed {
-                                                        "Installed"
+                                                        cx.tr("common.installed")
                                                     } else {
-                                                        "Not Installed"
+                                                        cx.tr("common.not_installed")
                                                     }),
                                             )
                                             .child(
@@ -269,13 +270,13 @@ impl GameSettingsModal {
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_size(t.typography.body())
                                             .text_color(t.colors.text_primary)
-                                            .child("File Integrity"),
+                                            .child(cx.tr("game_settings.manage_file_integrity")),
                                     )
                                     .child(
                                         div()
                                             .text_size(t.typography.xs())
                                             .text_color(t.colors.text_muted)
-                                            .child("Verify and repair local game files."),
+                                            .child(cx.tr("game_settings.manage_file_integrity_desc")),
                                     ),
                             )
                             .child(
@@ -288,7 +289,7 @@ impl GameSettingsModal {
                                         SettingsFocusTarget::RepairCoreOnly,
                                         t,
                                         cx,
-                                        Button::secondary("Repair Game Files Only")
+                                        Button::secondary(cx.tr("game_settings.manage_repair_core_only"))
                                             .id("gs_repair_game_only_btn")
                                             .size(ButtonSize::Sm)
                                             .tone(ButtonTone::Blue)
@@ -302,7 +303,7 @@ impl GameSettingsModal {
                                         SettingsFocusTarget::RepairAll,
                                         t,
                                         cx,
-                                        Button::secondary("Repair Game + Audio/Quality")
+                                        Button::secondary(cx.tr("game_settings.manage_repair_all"))
                                             .id("gs_repair_game_and_packs_btn")
                                             .size(ButtonSize::Sm)
                                             .tone(ButtonTone::Primary)
@@ -322,7 +323,7 @@ impl GameSettingsModal {
                                     div()
                                         .text_size(t.typography.xs())
                                         .text_color(t.colors.text_muted)
-                                        .child("Install at least one audio or quality pack to enable full pack repair."),
+                                        .child(cx.tr("game_settings.manage_repair_need_pack_hint")),
                                 )
                             }),
                     )
@@ -356,13 +357,13 @@ impl GameSettingsModal {
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_size(t.typography.body())
                                             .text_color(t.colors.text_primary)
-                                            .child("Game Executable Path (.exe)"),
+                                            .child(cx.tr("game_settings.manage_exe_title")),
                                     )
                                     .child(
                                         div()
                                             .text_size(t.typography.xs())
                                             .text_color(t.colors.text_muted)
-                                            .child("Windows executable launched for this installation."),
+                                            .child(cx.tr("game_settings.manage_exe_desc")),
                                     ),
                             )
                             .child({
@@ -412,7 +413,7 @@ impl GameSettingsModal {
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_size(t.typography.body())
                                             .text_color(t.colors.text_primary)
-                                            .child("Open Game Installation Directory"),
+                                            .child(cx.tr("game_settings.manage_open_install_dir")),
                                     )
                                     .child(
                                         div()
@@ -430,7 +431,7 @@ impl GameSettingsModal {
                                     focusable_button(
                                         "gs_open_install_dir_btn",
                                         &self.open_install_dir_focus,
-                                        Button::secondary("Open Folder")
+                                        Button::secondary(cx.tr("common.open_folder"))
                                             .size(ButtonSize::Sm)
                                             .tone(ButtonTone::Primary),
                                         window,
@@ -469,7 +470,7 @@ impl GameSettingsModal {
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_size(t.typography.body())
                                             .text_color(t.colors.text_primary)
-                                            .child("Game Prefix Data Location"),
+                                            .child(cx.tr("game_settings.manage_open_prefix_dir")),
                                     )
                                     .child(
                                         div()
@@ -482,7 +483,7 @@ impl GameSettingsModal {
                                         div()
                                             .text_size(t.typography.xs())
                                             .text_color(t.colors.text_muted)
-                                            .child("Prefix location is managed globally in Settings"),
+                                            .child(cx.tr("game_settings.manage_prefix_global_hint")),
                                     ),
                             )
                             .child(
@@ -493,7 +494,7 @@ impl GameSettingsModal {
                                     focusable_button(
                                         "gs_open_prefix_dir_btn",
                                         &self.open_prefix_dir_focus,
-                                        Button::secondary("Open Folder")
+                                        Button::secondary(cx.tr("common.open_folder"))
                                             .size(ButtonSize::Sm)
                                             .tone(ButtonTone::Primary),
                                         window,

@@ -6,6 +6,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window,
 };
 use dolphin_components::tokens::ThemeExt;
+use dolphin_components::LocaleExt;
 use dolphin_domain::{
     ExternalTarget, GameSettingTab, InstallSettingPatch, OptionalPackAction, VerifyScope,
 };
@@ -35,8 +36,14 @@ impl GameSettingsModal {
             let res = task.await;
             session.update(cx, |sess, cx| {
                 match res {
-                    Ok(()) => sess.push_toast("Verification & version sync started.", false),
-                    Err(err) => sess.push_toast(format!("Verification failed: {err}"), true),
+                    Ok(()) => sess.push_toast(cx.tr("game_settings.toast_verify_started"), false),
+                    Err(err) => {
+                        let err_s = err.to_string();
+                        sess.push_toast(
+                            cx.tf("game_settings.toast_verify_err", &[("err", &err_s)]),
+                            true,
+                        )
+                    }
                 };
                 cx.notify();
             });
@@ -61,8 +68,16 @@ impl GameSettingsModal {
             let res = task.await;
             session.update(cx, |sess, cx| {
                 match res {
-                    Ok(()) => sess.push_toast("Optional pack install queued.", false),
-                    Err(err) => sess.push_toast(format!("Failed to install pack: {err}"), true),
+                    Ok(()) => {
+                        sess.push_toast(cx.tr("game_settings.toast_pack_install_queued"), false)
+                    }
+                    Err(err) => {
+                        let err_s = err.to_string();
+                        sess.push_toast(
+                            cx.tf("game_settings.toast_pack_install_err", &[("err", &err_s)]),
+                            true,
+                        )
+                    }
                 };
                 cx.notify();
             });
@@ -128,8 +143,16 @@ impl GameSettingsModal {
             let res = task.await;
             session.update(cx, |sess, cx| {
                 match res {
-                    Ok(()) => sess.push_toast("Optional pack repair queued.", false),
-                    Err(err) => sess.push_toast(format!("Failed to repair pack: {err}"), true),
+                    Ok(()) => {
+                        sess.push_toast(cx.tr("game_settings.toast_pack_repair_queued"), false)
+                    }
+                    Err(err) => {
+                        let err_s = err.to_string();
+                        sess.push_toast(
+                            cx.tf("game_settings.toast_pack_repair_err", &[("err", &err_s)]),
+                            true,
+                        )
+                    }
                 };
                 cx.notify();
             });
@@ -173,8 +196,14 @@ impl GameSettingsModal {
             let res = task.await;
             session.update(cx, |sess, cx| {
                 match res {
-                    Ok(()) => sess.push_toast("Optional pack removed.", false),
-                    Err(err) => sess.push_toast(format!("Failed to remove pack: {err}"), true),
+                    Ok(()) => sess.push_toast(cx.tr("game_settings.toast_pack_removed"), false),
+                    Err(err) => {
+                        let err_s = err.to_string();
+                        sess.push_toast(
+                            cx.tf("game_settings.toast_pack_remove_err", &[("err", &err_s)]),
+                            true,
+                        )
+                    }
                 };
                 cx.notify();
             });
@@ -274,14 +303,18 @@ impl GameSettingsModal {
 
                     if !silent {
                         session.update(cx, |sess, cx| {
-                            sess.push_toast("Game settings saved successfully.", false);
+                            sess.push_toast(cx.tr("game_settings.toast_saved"), false);
                             cx.notify();
                         });
                     }
                 }
                 Err(err) => {
                     session.update(cx, |sess, cx| {
-                        sess.push_toast(format!("Failed to save game settings: {err}"), true);
+                        let err_s = err.to_string();
+                        sess.push_toast(
+                            cx.tf("game_settings.toast_save_err", &[("err", &err_s)]),
+                            true,
+                        );
                         cx.notify();
                     });
                 }
@@ -332,7 +365,11 @@ impl GameSettingsModal {
                         cx.notify();
                     });
                     session.update(cx, |sess, cx| {
-                        sess.push_toast(format!("Failed to update quality setting: {err}"), true);
+                        let err_s = err.to_string();
+                        sess.push_toast(
+                            cx.tf("game_settings.toast_quality_err", &[("err", &err_s)]),
+                            true,
+                        );
                         cx.notify();
                     });
                 }
@@ -395,7 +432,7 @@ impl GameSettingsModal {
                         cx.notify();
                     });
                     session.update(cx, |sess, cx| {
-                        sess.push_toast("Quality pack download queued.", false);
+                        sess.push_toast(cx.tr("game_settings.toast_quality_pack_queued"), false);
                         cx.notify();
                     });
                 }
@@ -405,7 +442,11 @@ impl GameSettingsModal {
                         cx.notify();
                     });
                     session.update(cx, |sess, cx| {
-                        sess.push_toast(format!("Failed to queue quality pack: {err}"), true);
+                        let err_s = err.to_string();
+                        sess.push_toast(
+                            cx.tf("game_settings.toast_quality_pack_err", &[("err", &err_s)]),
+                            true,
+                        );
                         cx.notify();
                     });
                 }
@@ -426,7 +467,11 @@ impl GameSettingsModal {
         cx.spawn(async move |_this, cx| {
             if let Err(err) = task.await {
                 session.update(cx, |sess, cx| {
-                    sess.push_toast(format!("Failed to open folder: {err}"), true);
+                    let err_s = err.to_string();
+                    sess.push_toast(
+                        cx.tf("game_settings.toast_open_folder_err", &[("err", &err_s)]),
+                        true,
+                    );
                     cx.notify();
                 });
             }
@@ -487,7 +532,7 @@ impl GameSettingsModal {
                     });
 
                     session.update(cx, |sess, cx| {
-                        sess.push_toast("Game removed successfully.", false);
+                        sess.push_toast(cx.tr("game_settings.toast_removed"), false);
                         cx.notify();
                     });
 
@@ -503,7 +548,11 @@ impl GameSettingsModal {
                     });
 
                     session.update(cx, |sess, cx| {
-                        sess.push_toast(format!("Failed to uninstall game: {err}"), true);
+                        let err_s = err.to_string();
+                        sess.push_toast(
+                            cx.tf("game_settings.toast_uninstall_err", &[("err", &err_s)]),
+                            true,
+                        );
                         cx.notify();
                     });
                 }
@@ -1454,7 +1503,11 @@ impl GameSettingsModal {
                         }
                     });
                     session.update(cx, |sess, cx| {
-                        sess.push_toast(format!("Failed to save Graphics API: {err}"), true);
+                        let err_s = err.to_string();
+                        sess.push_toast(
+                            cx.tf("game_settings.toast_graphics_api_err", &[("err", &err_s)]),
+                            true,
+                        );
                         cx.notify();
                     });
                 }
@@ -1513,7 +1566,11 @@ impl GameSettingsModal {
                         }
                     });
                     session.update(cx, |sess, cx| {
-                        sess.push_toast(format!("Failed to save shader cache limit: {err}"), true);
+                        let err_s = err.to_string();
+                        sess.push_toast(
+                            cx.tf("game_settings.toast_shader_limit_err", &[("err", &err_s)]),
+                            true,
+                        );
                         cx.notify();
                     });
                 }
@@ -1559,7 +1616,11 @@ impl GameSettingsModal {
         cx.spawn(async move |_this, cx| {
             if let Err(err) = task.await {
                 session.update(cx, |sess, cx| {
-                    sess.push_toast(format!("Failed to open shader folder: {err}"), true);
+                    let err_s = err.to_string();
+                    sess.push_toast(
+                        cx.tf("game_settings.toast_open_shader_err", &[("err", &err_s)]),
+                        true,
+                    );
                     cx.notify();
                 });
             }
@@ -1625,7 +1686,11 @@ impl GameSettingsModal {
                         cx.notify();
                     });
                     session.update(cx, |sess, cx| {
-                        sess.push_toast(format!("Failed to clear shader cache: {err}"), true);
+                        let err_s = err.to_string();
+                        sess.push_toast(
+                            cx.tf("game_settings.toast_clear_shader_err", &[("err", &err_s)]),
+                            true,
+                        );
                         cx.notify();
                     });
                 }

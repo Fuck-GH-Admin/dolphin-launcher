@@ -2,6 +2,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{Context, ParentElement, Styled, Window, div};
 use dolphin_components::button::{Button, ButtonSize, ButtonTone};
 use dolphin_components::tokens::DesignTokens;
+use dolphin_components::LocaleExt;
 
 use crate::popups::game_settings::SettingsFocusTarget;
 use crate::popups::{can_confirm_uninstall, focusable_button, focusable_toggle, GameSettingsModal};
@@ -48,7 +49,7 @@ impl GameSettingsModal {
                                 div()
                                     .text_size(t.typography.body())
                                     .text_color(t.colors.text_primary)
-                                    .child("Delete Game Files on Disk"),
+                                    .child(cx.tr("game_settings.uninstall_delete_files")),
                             )
                             .child(focusable_toggle(
                                 "gs_delete_game_files_toggle",
@@ -83,9 +84,9 @@ impl GameSettingsModal {
                                     .text_size(t.typography.body())
                                     .text_color(t.colors.danger)
                                     .child(if is_local_game {
-                                        "Remove Local Game"
+                                        cx.tr("game_settings.uninstall_local_title")
                                     } else {
-                                        "Permanent Removal"
+                                        cx.tr("game_settings.uninstall_permanent_title")
                                     }),
                             )
                             .child(
@@ -93,9 +94,9 @@ impl GameSettingsModal {
                                     .text_size(t.typography.xs())
                                     .text_color(t.colors.text_secondary)
                                     .child(if is_local_game {
-                                        "Removing a Local Game only removes this entry and its cached artwork from Dolphin Launcher. Your game files on disk will not be deleted."
+                                        cx.tr("game_settings.uninstall_local_desc")
                                     } else {
-                                        "Uninstalling will remove this installation from Dolphin Launcher. Review removal options below carefully."
+                                        cx.tr("game_settings.uninstall_standard_desc")
                                     }),
                             ),
                     )
@@ -122,7 +123,7 @@ impl GameSettingsModal {
                                         div()
                                             .text_size(t.typography.body())
                                             .text_color(t.colors.text_primary)
-                                            .child("Delete Game Data in Shared Prefix"),
+                                            .child(cx.tr("game_settings.uninstall_delete_prefix")),
                                     )
                                     .child(focusable_toggle(
                                         "gs_delete_prefix_toggle",
@@ -136,7 +137,7 @@ impl GameSettingsModal {
                                 div()
                                     .text_size(t.typography.xs())
                                     .text_color(t.colors.text_muted)
-                                    .child("Removes only this game's AppData/config inside the shared prefix. The shared Wine prefix and other games will not be deleted."),
+                                    .child(cx.tr("game_settings.uninstall_delete_prefix_desc")),
                             ),
                     ))
                     .child(self.gamepad_focus_ring(
@@ -161,7 +162,7 @@ impl GameSettingsModal {
                                 div()
                                     .text_size(t.typography.xs())
                                     .text_color(t.colors.text_primary)
-                                    .child("I understand this action is irreversible and will remove this game."),
+                                    .child(cx.tr("game_settings.uninstall_ack_label")),
                             )
                             .child(focusable_toggle(
                                 "gs_ack_toggle",
@@ -185,9 +186,9 @@ impl GameSettingsModal {
                                     "gs_confirm_uninstall_btn",
                                     &self.confirm_uninstall_focus,
                                     Button::new(if is_busy {
-                                        "Uninstalling..."
+                                        cx.tr("game_settings.uninstall_uninstalling")
                                     } else {
-                                        "Confirm Uninstall"
+                                        cx.tr("game_settings.uninstall_confirm_btn")
                                     })
                                     .size(ButtonSize::Md)
                                     .disabled(!can_uninstall || is_busy)

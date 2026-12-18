@@ -5,6 +5,7 @@ use gpui::{
 use dolphin_components::button::{Button, ButtonSize, ButtonTone};
 use dolphin_components::modal::{ModalBackdrop, PopupFrame};
 use dolphin_components::tokens::ThemeExt;
+use dolphin_components::LocaleExt;
 
 use dolphin_app_state::format_bytes;
 use dolphin_gamepad::InputMode;
@@ -57,13 +58,13 @@ impl Render for DownloadGameModal {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_size(t.typography.body())
                             .text_color(t.colors.text_primary)
-                            .child("Import Existing Installation"),
+                            .child(cx.tr("download_wizard.import_existing_title")),
                     )
                     .child(
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child("Point to your existing game folder to skip downloading game archives."),
+                            .child(cx.tr("download_wizard.import_existing_desc")),
                     ),
             )
             .child(
@@ -89,9 +90,9 @@ impl Render for DownloadGameModal {
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(t.colors.text_secondary)
                     .child(if existing_install {
-                        "Existing Game Directory *"
+                        cx.tr("download_wizard.existing_dir_label")
                     } else {
-                        "Target Installation Directory *"
+                        cx.tr("download_wizard.target_dir_label")
                     }),
             )
             .child({
@@ -133,13 +134,13 @@ impl Render for DownloadGameModal {
                                     .text_size(t.typography.xs())
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(t.colors.text_primary)
-                                    .child("Verify & Sync Version Now"),
+                                    .child(cx.tr("download_wizard.verify_on_import_title")),
                             )
                             .child(
                                 div()
                                     .text_size(t.typography.xs())
                                     .text_color(t.colors.text_muted)
-                                    .child("Verify files and sync the latest version (including selected optional packs) right after import."),
+                                    .child(cx.tr("download_wizard.verify_on_import_desc")),
                             ),
                     )
                     .child(
@@ -156,9 +157,9 @@ impl Render for DownloadGameModal {
             let show_override = self.import_state.show_executable_override();
             let toggle_override_entity = cx.entity().clone();
             let override_label = if show_override {
-                "Hide Executable Override"
+                cx.tr("download_wizard.exe_override_hide")
             } else {
-                "Override Executable (.exe)"
+                cx.tr("download_wizard.exe_override_show")
             };
             body = body.child(
                 div()
@@ -169,7 +170,7 @@ impl Render for DownloadGameModal {
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child("Main executable is auto-detected from the game folder."),
+                            .child(cx.tr("download_wizard.exe_override_auto_hint")),
                     )
                     .child(
                         div()
@@ -205,7 +206,7 @@ impl Render for DownloadGameModal {
                                 .text_size(t.typography.xs())
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(t.colors.text_secondary)
-                                .child("Executable Override (.exe, optional)"),
+                                .child(cx.tr("download_wizard.exe_override_label")),
                         )
                         .child({
                             self.executable_path_input.read(cx).set_focus_rings(
@@ -247,14 +248,14 @@ impl Render for DownloadGameModal {
                     div()
                         .text_size(t.typography.xs())
                         .text_color(t.colors.text_muted)
-                        .child("Fetching game manifest & sizing..."),
+                        .child(cx.tr("download_wizard.fetching_manifest")),
                 );
             } else if is_catalog_game {
                 body = body.child(
                     div()
                         .text_size(t.typography.xs())
                         .text_color(t.colors.text_muted)
-                        .child("Loading optional packs..."),
+                        .child(cx.tr("download_wizard.loading_packs")),
                 );
             }
         } else if let Some(err) = &self.preflight_error {
@@ -270,7 +271,7 @@ impl Render for DownloadGameModal {
                             .flex_1()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.warning)
-                            .child(format!("Preflight check unavailable: {err}")),
+                            .child(cx.tf("download_wizard.preflight_unavailable", &[("err", err)])),
                     )
                     .child(
                         div()
@@ -282,7 +283,7 @@ impl Render for DownloadGameModal {
                                 t.colors.transparent
                             })
                             .child(
-                                Button::secondary("Retry")
+                                Button::secondary(cx.tr("common.retry"))
                                     .id("dl_preflight_retry")
                                     .size(ButtonSize::Sm)
                                     .on_click(move |_, _, cx| {
@@ -304,7 +305,7 @@ impl Render for DownloadGameModal {
                         .rounded(t.radius.md)
                         .text_size(t.typography.xs())
                         .text_color(t.colors.warning)
-                        .child("Direct download is not supported for this game yet. Please enable 'Import Existing Installation' above."),
+                        .child(cx.tr("download_wizard.direct_unsupported")),
                 );
             }
 
@@ -323,7 +324,7 @@ impl Render for DownloadGameModal {
                             .text_size(t.typography.xs())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(t.colors.text_secondary)
-                            .child("Optional Packs (Audio / Quality)"),
+                            .child(cx.tr("download_wizard.optional_packs_title")),
                     );
 
                 if existing_install {
@@ -331,7 +332,7 @@ impl Render for DownloadGameModal {
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child("Selected packs will be synced when verifying or updating this installation."),
+                            .child(cx.tr("download_wizard.optional_packs_desc")),
                     );
                 }
 
@@ -414,7 +415,7 @@ impl Render for DownloadGameModal {
                             div()
                                 .text_size(t.typography.xs())
                                 .text_color(t.colors.text_secondary)
-                                .child("Skip Hash Verification"),
+                                .child(cx.tr("download_wizard.skip_hash")),
                         ),
                 );
 
@@ -427,14 +428,15 @@ impl Render for DownloadGameModal {
             let insufficient_space = req_bytes > free_bytes;
             let deficit_bytes = req_bytes.saturating_sub(free_bytes);
 
+            let req_size_str = format_bytes(req_bytes);
+            let dl_size_str = format_bytes(dl_bytes);
             let req_label = if dl_bytes > 0 {
-                format!(
-                    "Required: {} (Download: {})",
-                    format_bytes(req_bytes),
-                    format_bytes(dl_bytes)
+                cx.tf(
+                    "download_wizard.required_size_with_dl",
+                    &[("req", &req_size_str), ("dl", &dl_size_str)],
                 )
             } else {
-                format!("Required: {}", format_bytes(req_bytes))
+                cx.tf("download_wizard.required_size", &[("size", &req_size_str)])
             };
 
             let bar_element = if insufficient_space {
@@ -532,7 +534,10 @@ impl Render for DownloadGameModal {
                                 } else {
                                     t.colors.text_muted
                                 })
-                                .child(format!("Available: {}", format_bytes(free_bytes))),
+                                .child(cx.tf(
+                                    "download_wizard.available_size",
+                                    &[("size", &format_bytes(free_bytes))],
+                                )),
                         ),
                 )
                 .child(bar_element);
@@ -543,9 +548,9 @@ impl Render for DownloadGameModal {
                         .text_size(t.typography.xs())
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(t.colors.danger)
-                        .child(format!(
-                            "! Insufficient disk space: need {} more to install.",
-                            format_bytes(deficit_bytes)
+                        .child(cx.tf(
+                            "download_wizard.insufficient_space",
+                            &[("need", &format_bytes(deficit_bytes))],
                         )),
                 );
             } else {
@@ -577,7 +582,10 @@ impl Render for DownloadGameModal {
                                                 div()
                                                     .text_size(t.typography.xs())
                                                     .text_color(t.colors.text_muted)
-                                                    .child(format!("Used: {}", format_bytes(used_bytes))),
+                                                    .child(cx.tf(
+                                                        "download_wizard.used_size",
+                                                        &[("size", &format_bytes(used_bytes))],
+                                                    )),
                                             ),
                                     )
                                 })
@@ -596,7 +604,10 @@ impl Render for DownloadGameModal {
                                             div()
                                                 .text_size(t.typography.xs())
                                                 .text_color(t.colors.text_muted)
-                                                .child(format!("Game: {}", format_bytes(req_bytes))),
+                                                .child(cx.tf(
+                                                    "download_wizard.game_size",
+                                                    &[("size", &req_size_str)],
+                                                )),
                                         ),
                                 ),
                         )
@@ -604,7 +615,10 @@ impl Render for DownloadGameModal {
                             div()
                                 .text_size(t.typography.xs())
                                 .text_color(t.colors.text_muted)
-                                .child(format!("After install: {} free", format_bytes(remaining_free))),
+                                .child(cx.tf(
+                                    "download_wizard.after_install_free",
+                                    &[("size", &format_bytes(remaining_free))],
+                                )),
                         ),
                 );
             }
@@ -614,18 +628,18 @@ impl Render for DownloadGameModal {
 
         // Footer buttons
         let submit_label = if is_submitting {
-            "Processing..."
+            cx.tr("common.processing_ellipsis")
         } else if existing_install {
-            "Import Game"
+            cx.tr("download_wizard.import_game_btn")
         } else {
-            "Start Download"
+            cx.tr("download_wizard.start_download_btn")
         };
 
         let entity_cancel = cx.entity().clone();
         let cancel_btn = focusable_button(
             "download_game_cancel_btn",
             &self.cancel_button_focus,
-            Button::secondary("Cancel")
+            Button::secondary(cx.tr("common.cancel"))
                 .size(ButtonSize::Sm)
                 .tone(ButtonTone::Ghost),
             window,
@@ -700,7 +714,13 @@ impl Render for DownloadGameModal {
 
         let (game_title, bg_path, icon_path, version_opt, dl_size_bytes) = if self.game_id.is_empty()
         {
-            ("Install Game".to_string(), None, None, None, 0u64)
+            (
+                cx.tr("download_wizard.install_game_title").to_string(),
+                None,
+                None,
+                None,
+                0u64,
+            )
         } else {
             let lib = self.library.read(cx);
             let catalog_entry = lib.catalog.iter().find(|entry| entry.id == self.game_id);
@@ -736,9 +756,9 @@ impl Render for DownloadGameModal {
 
         let mut header_meta: Vec<(String, bool)> = vec![(
             if existing_install {
-                "Import Existing".to_string()
+                cx.tr("download_wizard.header_import_existing").to_string()
             } else {
-                "Install".to_string()
+                cx.tr("download_wizard.header_install").to_string()
             },
             false,
         )];

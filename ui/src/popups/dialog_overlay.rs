@@ -6,6 +6,7 @@ use gpui::{
 };
 use dolphin_components::button::{Button, ButtonSize, ButtonTone};
 use dolphin_components::tokens::{DesignTokens, ThemeExt};
+use dolphin_components::{ActiveLocale, LocaleExt};
 use dolphin_gamepad::{Direction, GamepadCommand};
 use dolphin_ui_sfx::UiSfxKind;
 
@@ -26,6 +27,8 @@ impl DialogOverlay {
     pub fn new(navigation: Entity<NavigationEntity>, cx: &mut Context<Self>) -> Self {
         cx.observe(&navigation, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<DesignTokens>(|_, cx| cx.notify())
+            .detach();
+        cx.observe_global::<ActiveLocale>(|_, cx| cx.notify())
             .detach();
 
         Self {
@@ -155,7 +158,7 @@ impl Render for DialogOverlay {
         let cancel_btn = focusable_button(
             "dialog_cancel_btn",
             &self.cancel_button_focus,
-            Button::secondary("Cancel")
+            Button::secondary(cx.tr("common.cancel"))
                 .size(ButtonSize::Md)
                 .tone(ButtonTone::Ghost),
             window,
@@ -172,9 +175,9 @@ impl Render for DialogOverlay {
             "dialog_confirm_btn",
             &self.confirm_button_focus,
             Button::new(if is_destructive {
-                "Confirm"
+                cx.tr("common.confirm")
             } else {
-                "OK"
+                cx.tr("common.ok")
             })
             .size(ButtonSize::Md)
             .tone(if is_destructive {

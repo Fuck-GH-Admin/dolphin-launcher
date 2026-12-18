@@ -7,6 +7,7 @@ use gpui::{
 };
 use dolphin_components::button::{Button, ButtonSize, ButtonTone};
 use dolphin_components::tokens::DesignTokens;
+use dolphin_components::LocaleExt;
 use dolphin_domain::{
     ArtworkImageOption, ArtworkProviderKind, ArtworkSearchKind, ArtworkSource,
 };
@@ -207,7 +208,8 @@ impl GameSettingsModal {
         let query = self.appearance_search_input.read(cx).text().trim().to_string();
         if query.is_empty() {
             self.appearance_search_loading = false;
-            self.appearance_search_error = Some("Enter a game title to search artwork.".into());
+            self.appearance_search_error =
+                Some(cx.tr("game_settings.appearance_enter_title_err").into());
             self.appearance_search_results.clear();
             cx.notify();
             return;
@@ -354,8 +356,8 @@ impl GameSettingsModal {
         cx: &mut Context<Self>,
     ) {
         let prompt = match kind {
-            ArtworkSearchKind::Icon => "Select Icon Image (PNG, JPG, WEBP, ICO)",
-            ArtworkSearchKind::Background => "Select Background Image (PNG, JPG, WEBP)",
+            ArtworkSearchKind::Icon => cx.tr("game_settings.appearance_select_icon_file"),
+            ArtworkSearchKind::Background => cx.tr("game_settings.appearance_select_bg_file"),
         };
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -385,7 +387,7 @@ impl GameSettingsModal {
                 let _ = weak.update(cx, |this, cx| {
                     if !is_supported_image {
                         this.appearance_search_error = Some(
-                            "Unsupported file type. Please choose a PNG, JPG, JPEG, WEBP, or ICO image."
+                            cx.tr("game_settings.appearance_unsupported_file")
                                 .to_string(),
                         );
                         cx.notify();
@@ -472,14 +474,14 @@ impl GameSettingsModal {
         };
 
         let icon_status_text = match &self.appearance_pending_icon {
-            PendingArtworkChange::Unchanged => "Current icon",
-            PendingArtworkChange::Reset => "Pending reset to default",
-            PendingArtworkChange::Set(_) => "Pending custom icon",
+            PendingArtworkChange::Unchanged => cx.tr("game_settings.appearance_current_icon"),
+            PendingArtworkChange::Reset => cx.tr("game_settings.appearance_pending_reset"),
+            PendingArtworkChange::Set(_) => cx.tr("game_settings.appearance_pending_icon"),
         };
         let bg_status_text = match &self.appearance_pending_bg {
-            PendingArtworkChange::Unchanged => "Current background",
-            PendingArtworkChange::Reset => "Pending reset to default",
-            PendingArtworkChange::Set(_) => "Pending custom background",
+            PendingArtworkChange::Unchanged => cx.tr("game_settings.appearance_current_bg"),
+            PendingArtworkChange::Reset => cx.tr("game_settings.appearance_pending_reset"),
+            PendingArtworkChange::Set(_) => cx.tr("game_settings.appearance_pending_bg"),
         };
 
         let icon_preview_box = div()
@@ -531,7 +533,7 @@ impl GameSettingsModal {
                     div()
                         .text_size(t.typography.xs())
                         .text_color(t.colors.text_muted)
-                        .child("Default"),
+                        .child(cx.tr("common.default")),
                 );
             }
             frame
@@ -564,7 +566,7 @@ impl GameSettingsModal {
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_size(t.typography.body())
                                     .text_color(t.colors.text_primary)
-                                    .child("Game Icon"),
+                                    .child(cx.tr("game_settings.appearance_icon_title")),
                             )
                             .child(
                                 div()
@@ -583,7 +585,7 @@ impl GameSettingsModal {
                                 SettingsFocusTarget::AppearanceIconSearch,
                                 t,
                                 cx,
-                                Button::secondary("Search")
+                                Button::secondary(cx.tr("common.search"))
                                     .id("gs_appearance_icon_search_btn")
                                     .size(ButtonSize::Sm)
                                     .tone(
@@ -603,7 +605,7 @@ impl GameSettingsModal {
                                 SettingsFocusTarget::AppearanceIconImport,
                                 t,
                                 cx,
-                                Button::secondary("Import File")
+                                Button::secondary(cx.tr("common.import_file"))
                                     .id("gs_appearance_icon_import_btn")
                                     .size(ButtonSize::Sm)
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -614,7 +616,7 @@ impl GameSettingsModal {
                                 SettingsFocusTarget::AppearanceIconClear,
                                 t,
                                 cx,
-                                Button::secondary("Reset to Default")
+                                Button::secondary(cx.tr("game_settings.appearance_reset_default"))
                                     .id("gs_appearance_icon_reset_btn")
                                     .size(ButtonSize::Sm)
                                     .tone(ButtonTone::Ghost)
@@ -652,7 +654,7 @@ impl GameSettingsModal {
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_size(t.typography.body())
                                     .text_color(t.colors.text_primary)
-                                    .child("Background Wallpaper"),
+                                    .child(cx.tr("game_settings.appearance_bg_title")),
                             )
                             .child(
                                 div()
@@ -671,7 +673,7 @@ impl GameSettingsModal {
                                 SettingsFocusTarget::AppearanceBgSearch,
                                 t,
                                 cx,
-                                Button::secondary("Search")
+                                Button::secondary(cx.tr("common.search"))
                                     .id("gs_appearance_bg_search_btn")
                                     .size(ButtonSize::Sm)
                                     .tone(
@@ -694,7 +696,7 @@ impl GameSettingsModal {
                                 SettingsFocusTarget::AppearanceBgImport,
                                 t,
                                 cx,
-                                Button::secondary("Import File")
+                                Button::secondary(cx.tr("common.import_file"))
                                     .id("gs_appearance_bg_import_btn")
                                     .size(ButtonSize::Sm)
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -708,7 +710,7 @@ impl GameSettingsModal {
                                 SettingsFocusTarget::AppearanceBgClear,
                                 t,
                                 cx,
-                                Button::secondary("Reset to Default")
+                                Button::secondary(cx.tr("game_settings.appearance_reset_default"))
                                     .id("gs_appearance_bg_reset_btn")
                                     .size(ButtonSize::Sm)
                                     .tone(ButtonTone::Ghost)
@@ -754,7 +756,7 @@ impl GameSettingsModal {
                             .text_size(t.typography.xs())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(t.colors.text_secondary)
-                            .child("Display Name"),
+                            .child(cx.tr("game_settings.appearance_display_name")),
                     )
                     .child(self.gamepad_focus_ring(
                         SettingsFocusTarget::AppearanceDisplayName,
@@ -767,8 +769,8 @@ impl GameSettingsModal {
 
         if let Some(kind) = self.appearance_search_kind {
             let picker_title = match kind {
-                ArtworkSearchKind::Icon => "Search Icon Artwork",
-                ArtworkSearchKind::Background => "Search Background Artwork",
+                ArtworkSearchKind::Icon => cx.tr("game_settings.appearance_search_icon"),
+                ArtworkSearchKind::Background => cx.tr("game_settings.appearance_search_bg"),
             };
             let active_provider = self.appearance_search_provider;
             let sgdb_missing_key = active_provider == ArtworkProviderKind::SteamGridDb
@@ -806,7 +808,7 @@ impl GameSettingsModal {
                                     SettingsFocusTarget::AppearanceSearchProviderSteam,
                                     t,
                                     cx,
-                                    Button::secondary("Steam Store")
+                                    Button::secondary(cx.tr("add_local.provider_steam"))
                                         .id("gs_appearance_provider_steam_btn")
                                         .size(ButtonSize::Sm)
                                         .tone(if active_provider == ArtworkProviderKind::SteamStore {
@@ -825,7 +827,7 @@ impl GameSettingsModal {
                                     SettingsFocusTarget::AppearanceSearchProviderSgdb,
                                     t,
                                     cx,
-                                    Button::secondary("SteamGridDB")
+                                    Button::secondary(cx.tr("add_local.provider_sgdb"))
                                         .id("gs_appearance_provider_sgdb_btn")
                                         .size(ButtonSize::Sm)
                                         .tone(if active_provider == ArtworkProviderKind::SteamGridDb {
@@ -844,7 +846,7 @@ impl GameSettingsModal {
                                     SettingsFocusTarget::AppearanceSearchClose,
                                     t,
                                     cx,
-                                    Button::secondary("Close")
+                                    Button::secondary(cx.tr("common.close"))
                                         .id("gs_appearance_picker_close_btn")
                                         .size(ButtonSize::Sm)
                                         .tone(ButtonTone::Ghost)
@@ -864,7 +866,7 @@ impl GameSettingsModal {
                             SettingsFocusTarget::AppearanceAddSgdbKey,
                             t,
                             cx,
-                            Button::primary("Add SteamGridDB API Key")
+                            Button::primary(cx.tr("add_local.add_sgdb_key"))
                                 .id("gs_appearance_add_sgdb_key_btn")
                                 .size(ButtonSize::Sm)
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -888,7 +890,7 @@ impl GameSettingsModal {
                             SettingsFocusTarget::AppearanceSearchSubmit,
                             t,
                             cx,
-                            Button::primary("Search")
+                            Button::primary(cx.tr("common.search"))
                                 .id("gs_appearance_picker_submit_btn")
                                 .size(ButtonSize::Sm)
                                 .disabled(self.appearance_search_loading)
@@ -903,7 +905,7 @@ impl GameSettingsModal {
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child("Searching artwork..."),
+                            .child(cx.tr("game_settings.appearance_searching")),
                     );
                 } else if let Some(err) = &self.appearance_search_error {
                     let mut err_box = div()
@@ -925,7 +927,7 @@ impl GameSettingsModal {
                                     SettingsFocusTarget::AppearanceAddSgdbKey,
                                     t,
                                     cx,
-                                    Button::secondary("Open Settings")
+                                    Button::secondary(cx.tr("add_local.open_settings"))
                                         .id("gs_appearance_sgdb_error_settings_btn")
                                         .size(ButtonSize::Sm)
                                         .tone(ButtonTone::Primary)
@@ -941,7 +943,7 @@ impl GameSettingsModal {
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child("No artwork results found."),
+                            .child(cx.tr("game_settings.appearance_no_results")),
                     );
                 } else {
                     let mut results_grid = div().flex().flex_wrap().gap(t.scale.space_xs());
@@ -950,8 +952,12 @@ impl GameSettingsModal {
                         let thumb_local =
                             self.appearance_preview_cache.get(&opt.thumbnail_url).cloned();
                         let badge = match opt.source {
-                            ArtworkProviderKind::SteamStore => "Steam",
-                            ArtworkProviderKind::SteamGridDb => "SGDB",
+                            ArtworkProviderKind::SteamStore => {
+                                cx.tr("add_local.provider_steam_short")
+                            }
+                            ArtworkProviderKind::SteamGridDb => {
+                                cx.tr("add_local.provider_sgdb_short")
+                            }
                         };
                         let (thumb_w, thumb_h) = match kind {
                             ArtworkSearchKind::Icon => {

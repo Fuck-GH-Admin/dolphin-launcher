@@ -16,11 +16,11 @@ use dolphin_components::text_input::{PathInput, TextInput};
 use dolphin_components::toggle_switch::ToggleSwitch;
 use dolphin_components::tokens::{DesignTokens, ThemeExt};
 use dolphin_components::tooltip::TooltipWrapper;
+use dolphin_components::{ActiveLocale, LocaleExt};
 use dolphin_domain::{GameSettingTab, SHADER_CACHE_SIZE_OPTIONS_GB, ShaderCacheInfo};
 use dolphin_game_settings_ctrl::{
     GameSettingsController, default_install_settings, format_shader_cache_size_mb,
-    game_setting_tab_label, resolve_active_wuwa_quality, shader_cache_size_index,
-    shader_cache_size_option_label,
+    resolve_active_wuwa_quality, shader_cache_size_index, shader_cache_size_option_label,
 };
 use dolphin_gamepad::{Direction, GamepadCommand};
 use dolphin_ui_sfx::UiSfxKind;
@@ -219,6 +219,25 @@ impl GameSettingsModal {
     ) -> Self {
         cx.observe_global::<DesignTokens>(|_, cx| cx.notify())
             .detach();
+        cx.observe_global::<ActiveLocale>(|this, cx| {
+            let size_tip = cx.tr("game_settings.shader_cache_limit_tooltip");
+            let usage_tip = cx.tr("game_settings.shader_current_usage_tooltip");
+            let name_ph = cx.tr("game_settings.appearance_display_name_placeholder");
+            let search_ph = cx.tr("game_settings.appearance_search_placeholder");
+            this.shader_size_tooltip
+                .update(cx, |tip, cx| tip.set_text(size_tip, cx));
+            this.shader_usage_tooltip
+                .update(cx, |tip, cx| tip.set_text(usage_tip, cx));
+            this.appearance_display_name_input
+                .update(cx, |ti, cx| ti.set_placeholder(name_ph, cx));
+            this.appearance_search_input
+                .update(cx, |ti, cx| ti.set_placeholder(search_ph, cx));
+            this.graphics_api_dropdown.update(cx, |_, cx| cx.notify());
+            this.shader_cache_size_dropdown
+                .update(cx, |_, cx| cx.notify());
+            cx.notify();
+        })
+        .detach();
         cx.observe(&library, |this, lib_entity, cx| {
             let id = this.ctrl.install_id.clone();
             if !id.is_empty() {
@@ -379,7 +398,18 @@ impl GameSettingsModal {
                 dolphin_domain::GraphicsApi::ALL.to_vec(),
                 |&api| SharedString::from(api.label()),
                 cx,
-            );
+            )
+            .with_localized_label_fn(|&api, cx| {
+                let label = match api {
+                    dolphin_domain::GraphicsApi::Auto => {
+                        cx.tr("game_settings.launch_graphics_api_auto")
+                    }
+                    dolphin_domain::GraphicsApi::Dx11 | dolphin_domain::GraphicsApi::Dx12 => {
+                        api.label()
+                    }
+                };
+                SharedString::from(label)
+            });
             dd.set_selected_index(Some(0), cx);
             let weak = modal_weak.clone();
             dd.on_select = Some(std::rc::Rc::new(
@@ -398,7 +428,14 @@ impl GameSettingsModal {
                 SHADER_CACHE_SIZE_OPTIONS_GB.to_vec(),
                 |&gb| SharedString::from(shader_cache_size_option_label(gb)),
                 cx,
-            );
+            )
+            .with_localized_label_fn(|&gb, cx| {
+                if dolphin_domain::normalize_shader_cache_size_gb(gb) == 2 {
+                    SharedString::from(cx.tr("game_settings.shader_limit_2gb_default"))
+                } else {
+                    SharedString::from(shader_cache_size_option_label(gb))
+                }
+            });
             dd.set_selected_index(
                 Some(shader_cache_size_index(
                     dolphin_domain::DEFAULT_SHADER_CACHE_SIZE_GB,
@@ -416,21 +453,15 @@ impl GameSettingsModal {
             dd
         });
 
-        let shader_size_tooltip = make_info_tooltip(
-            cx,
-            "Maximum disk space allocated for this game's compiled shader cache. \
-             Larger limits prevent old shaders from being evicted on modern games.",
-        );
-        let shader_usage_tooltip = make_info_tooltip(
-            cx,
-            "Total size of compiled NVIDIA, Mesa, DXVK, and VKD3D shader caches \
-             currently stored in this game's isolated folder.",
-        );
+        let shader_size_tooltip =
+            make_info_tooltip(cx, cx.tr("game_settings.shader_cache_limit_tooltip"));
+        let shader_usage_tooltip =
+            make_info_tooltip(cx, cx.tr("game_settings.shader_current_usage_tooltip"));
 
         let appearance_display_name_input = cx.new(|cx| {
             let weak = modal_weak.clone();
             let mut ti = TextInput::new(cx);
-            ti.placeholder = "Game Display Name".into();
+            ti.placeholder = cx.tr("game_settings.appearance_display_name_placeholder").into();
             ti.on_change = Some(Box::new(move |_val, _window, cx| {
                 let _ = weak.update(cx, |modal, cx| {
                     modal.schedule_auto_save(cx);
@@ -440,7 +471,7 @@ impl GameSettingsModal {
         });
         let appearance_search_input = cx.new(|cx| {
             let mut ti = TextInput::new(cx);
-            ti.placeholder = "Search game artwork...".into();
+            ti.placeholder = cx.tr("game_settings.appearance_search_placeholder").into();
             ti
         });
 
@@ -841,7 +872,7 @@ impl Render for GameSettingsModal {
             let is_selected = active_tab == tab;
             let tab_focus = &self.tab_focus_handles[tab_idx];
             let is_tab_focused = self.is_gamepad_target_focused(SettingsFocusTarget::Tab(tab), cx);
-            let tab_label = game_setting_tab_label(tab);
+            let tab_label = localized_game_setting_tab_label(tab, cx);
 
             let tab_btn = div()
                 .id(gpui::ElementId::Name(format!("tab_{:?}", tab).into()))
@@ -985,7 +1016,7 @@ impl Render for GameSettingsModal {
             let close_btn = focusable_button(
                 "game_settings_close_btn",
                 &self.close_button_focus,
-                Button::secondary("Close")
+                Button::secondary(cx.tr("common.close"))
                     .size(ButtonSize::Sm)
                     .tone(ButtonTone::Ghost),
                 window,
@@ -1063,13 +1094,14 @@ impl Render for GameSettingsModal {
                 (bg, icon, bytes)
             };
 
-            let mut header_meta: Vec<(String, bool)> = vec![("Game Settings".to_string(), false)];
+            let mut header_meta: Vec<(String, bool)> =
+                vec![(cx.tr("game_settings.title").to_string(), false)];
             if !installed_version.is_empty()
                 && !installed_version.eq_ignore_ascii_case("unknown")
                 && installed_version != "0.0.0"
             {
                 let ver_text = if installed_version.eq_ignore_ascii_case("local") {
-                    "Local".to_string()
+                    cx.tr("common.local").to_string()
                 } else {
                     dolphin_home_stage::overlays::format_install_version_badge(&installed_version)
                 };
@@ -1199,13 +1231,12 @@ impl Render for GameSettingsModal {
                 .as_ref()
                 .map(|i| format_shader_cache_size_mb(i.size_bytes))
                 .unwrap_or_else(|| "0.0 MB".to_string());
-            let msg = format!(
-                "Deleting the shader cache ({size_mb}) for {display_name} will force the game to \
-                 recompile shaders from scratch on next launch, causing longer initial loading \
-                 times and brief stuttering."
+            let msg = cx.tf(
+                "game_settings.shader_clear_confirm_msg",
+                &[("size_mb", &size_mb), ("game", &display_name)],
             );
 
-            let cancel_btn = Button::secondary("Cancel")
+            let cancel_btn = Button::secondary(cx.tr("common.cancel"))
                 .size(ButtonSize::Sm)
                 .tone(ButtonTone::Ghost)
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1213,7 +1244,7 @@ impl Render for GameSettingsModal {
                     this.cancel_clear_shader_cache(cx);
                 }));
 
-            let confirm_btn = Button::primary("Clear Shader Cache")
+            let confirm_btn = Button::primary(cx.tr("game_settings.shader_clear_btn"))
                 .size(ButtonSize::Sm)
                 .tone(ButtonTone::Danger)
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1237,7 +1268,7 @@ impl Render for GameSettingsModal {
                         .text_size(t.typography.lg())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(t.colors.text_primary)
-                        .child("Clear Shader Cache?"),
+                        .child(cx.tr("game_settings.shader_clear_confirm_title")),
                 )
                 .child(
                     div()
@@ -1322,18 +1353,15 @@ impl Render for GameSettingsModal {
                 .find(|p| p.id.eq_ignore_ascii_case(pending_tier.as_str()))
                 .map(|p| dolphin_app_state::format_bytes(p.download_size_bytes));
             let msg = if let Some(sz) = size_str {
-                format!(
-                    "{} Quality Pack ({}) is not installed yet. Download it now and set active launch quality to {}?",
-                    tier_upper, sz, tier_upper
+                cx.tf(
+                    "game_settings.quality_confirm_msg_size",
+                    &[("tier", tier_upper), ("size", &sz)],
                 )
             } else {
-                format!(
-                    "{} Quality Pack is not installed yet. Download it now and set active launch quality to {}?",
-                    tier_upper, tier_upper
-                )
+                cx.tf("game_settings.quality_confirm_msg", &[("tier", tier_upper)])
             };
 
-            let cancel_btn = Button::secondary("Cancel")
+            let cancel_btn = Button::secondary(cx.tr("common.cancel"))
                 .size(ButtonSize::Sm)
                 .tone(ButtonTone::Ghost)
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1341,7 +1369,7 @@ impl Render for GameSettingsModal {
                     this.cancel_wuwa_quality_download(cx);
                 }));
 
-            let confirm_btn = Button::primary("Download & Activate")
+            let confirm_btn = Button::primary(cx.tr("game_settings.quality_confirm_btn"))
                 .size(ButtonSize::Sm)
                 .tone(ButtonTone::Primary)
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1365,7 +1393,10 @@ impl Render for GameSettingsModal {
                         .text_size(t.typography.lg())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(t.colors.text_primary)
-                        .child(format!("Download {} Quality Pack?", tier_upper)),
+                        .child(cx.tf(
+                            "game_settings.quality_confirm_title",
+                            &[("tier", tier_upper)],
+                        )),
                 )
                 .child(
                     div()
@@ -1440,7 +1471,7 @@ impl Render for GameSettingsModal {
         }
 
         if let Some((_pkg_id, pkg_label)) = self.ctrl.pending_pack_removal.clone() {
-            let cancel_btn = Button::secondary("Cancel")
+            let cancel_btn = Button::secondary(cx.tr("common.cancel"))
                 .size(ButtonSize::Sm)
                 .tone(ButtonTone::Ghost)
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1448,7 +1479,7 @@ impl Render for GameSettingsModal {
                     this.cancel_remove_optional_pack(cx);
                 }));
 
-            let confirm_btn = Button::secondary("Remove")
+            let confirm_btn = Button::secondary(cx.tr("common.remove"))
                 .size(ButtonSize::Sm)
                 .tone(ButtonTone::Danger)
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1472,13 +1503,16 @@ impl Render for GameSettingsModal {
                         .text_size(t.typography.lg())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(t.colors.text_primary)
-                        .child(format!("Remove {}?", pkg_label)),
+                        .child(cx.tf(
+                            "game_settings.manage_pack_remove_title",
+                            &[("name", &pkg_label)],
+                        )),
                 )
                 .child(
                     div()
                         .text_size(t.typography.body())
                         .text_color(t.colors.text_secondary)
-                        .child("This will delete this pack's files from disk without affecting core game files. You can reinstall it anytime."),
+                        .child(cx.tr("game_settings.manage_pack_remove_msg")),
                 )
                 .child(
                     div()
@@ -1547,6 +1581,18 @@ impl Render for GameSettingsModal {
         }
 
         root
+    }
+}
+
+fn localized_game_setting_tab_label(tab: GameSettingTab, cx: &App) -> &'static str {
+    match tab {
+        GameSettingTab::Overview => cx.tr("game_settings.tab_overview"),
+        GameSettingTab::Launch => cx.tr("game_settings.tab_launch"),
+        GameSettingTab::Compat => cx.tr("game_settings.tab_compat"),
+        GameSettingTab::Shader => cx.tr("game_settings.tab_shader"),
+        GameSettingTab::Manage => cx.tr("game_settings.tab_manage"),
+        GameSettingTab::Appearance => cx.tr("game_settings.tab_appearance"),
+        GameSettingTab::Uninstall => cx.tr("game_settings.tab_uninstall"),
     }
 }
 
@@ -1631,7 +1677,7 @@ impl GameSettingsModal {
         };
 
         let description = if is_local_game && catalog.is_none() {
-            "Added as a Local Game in Dolphin Launcher.".to_string()
+            cx.tr("home.local_game_desc").to_string()
         } else {
             catalog
                 .map(|g| g.description.clone())

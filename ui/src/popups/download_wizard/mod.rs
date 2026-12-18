@@ -8,6 +8,7 @@ use dolphin_backend_api::LauncherBackend;
 use dolphin_components::text_input::PathInput;
 use dolphin_components::toggle_switch::ToggleSwitch;
 use dolphin_components::tokens::{DesignTokens, ThemeExt};
+use dolphin_components::{ActiveLocale, LocaleExt};
 use dolphin_domain::{DiskSpaceEstimate, GamePreflightInfo};
 pub use dolphin_download_wizard::import_rules;
 use dolphin_download_wizard::{
@@ -97,6 +98,8 @@ impl DownloadGameModal {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe_global::<DesignTokens>(|_, cx| cx.notify())
+            .detach();
+        cx.observe_global::<ActiveLocale>(|_, cx| cx.notify())
             .detach();
 
         let focus_handle = cx.focus_handle();
@@ -356,8 +359,9 @@ impl DownloadGameModal {
         let prefix_dir = self.prefix_dir_input.read(cx).path(cx).to_string();
         let existing = self.existing_install_toggle.read(cx).checked;
         if existing && !self.import_state.is_import_ready(&install_dir) {
-            self.import_state
-                .set_error(Some("Please select an existing game directory.".to_string()));
+            self.import_state.set_error(Some(
+                cx.tr("download_wizard.select_existing_dir_err").to_string(),
+            ));
             cx.notify();
             return;
         }
@@ -402,14 +406,18 @@ impl DownloadGameModal {
                     });
 
                     session.update(cx, |sess, cx| {
-                        sess.push_toast(
-                            if existing {
-                                format!("Existing installation of '{game_title}' imported successfully.")
-                            } else {
-                                format!("Installation started for '{game_title}'.")
-                            },
-                            false,
-                        );
+                        let msg = if existing {
+                            cx.tf(
+                                "download_wizard.imported_success_toast",
+                                &[("game", &game_title)],
+                            )
+                        } else {
+                            cx.tf(
+                                "download_wizard.install_started_toast",
+                                &[("game", &game_title)],
+                            )
+                        };
+                        sess.push_toast(msg, false);
                         cx.notify();
                     });
 
@@ -431,7 +439,10 @@ impl DownloadGameModal {
                     });
 
                     session.update(cx, |sess, cx| {
-                        sess.push_toast(format!("Failed to install game: {err_msg}"), true);
+                        sess.push_toast(
+                            cx.tf("download_wizard.install_failed_err", &[("err", &err_msg)]),
+                            true,
+                        );
                         cx.notify();
                     });
                 }

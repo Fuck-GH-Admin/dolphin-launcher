@@ -2,6 +2,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, Window, div};
 use dolphin_components::button::{Button, ButtonSize, ButtonTone};
 use dolphin_components::tokens::DesignTokens;
+use dolphin_components::LocaleExt;
 use dolphin_domain::RunningState;
 use dolphin_game_settings_ctrl::format_shader_cache_size_mb;
 
@@ -21,9 +22,13 @@ impl GameSettingsModal {
         );
 
         let (size_readout, path_subtitle, is_error) = if self.ctrl.is_loading_shader_info {
-            ("Calculating...".to_string(), None, false)
+            (cx.tr("game_settings.shader_size_calculating").to_string(), None, false)
         } else if let Some(err) = &self.ctrl.shader_info_error {
-            (format!("Failed to load: {err}"), None, true)
+            (
+                cx.tf("game_settings.shader_failed_to_load", &[("err", err)]),
+                None,
+                true,
+            )
         } else if let Some(info) = &self.ctrl.shader_cache_info {
             (
                 format_shader_cache_size_mb(info.size_bytes),
@@ -38,7 +43,7 @@ impl GameSettingsModal {
         let open_btn = focusable_button(
             "game_settings_shader_open_folder_btn",
             &self.shader_open_folder_focus,
-            Button::secondary("Open Shader Folder")
+            Button::secondary(cx.tr("game_settings.shader_open_folder"))
                 .size(ButtonSize::Sm)
                 .tone(ButtonTone::Ghost),
             window,
@@ -53,9 +58,9 @@ impl GameSettingsModal {
         let clear_disabled = self.ctrl.is_clearing_shader_cache || is_game_running;
         let entity_clear = cx.entity().clone();
         let clear_label = if self.ctrl.is_clearing_shader_cache {
-            "Clearing..."
+            cx.tr("game_settings.shader_clearing_ellipsis")
         } else {
-            "Clear Shader Cache"
+            cx.tr("game_settings.shader_clear_btn")
         };
         let clear_btn = focusable_button(
             "game_settings_shader_clear_btn",
@@ -104,25 +109,21 @@ impl GameSettingsModal {
                                     .text_color(t.colors.info)
                                     .text_size(t.typography.xs())
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child("Per-Game Isolation"),
+                                    .child(cx.tr("game_settings.shader_isolated_badge")),
                             )
                             .child(
                                 div()
                                     .text_size(t.typography.sm())
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(t.colors.text_primary)
-                                    .child("Isolated Shader Cache"),
+                                    .child(cx.tr("game_settings.shader_isolated_title")),
                             ),
                     )
                     .child(
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_secondary)
-                            .child(
-                                "Each game stores its own compiled shaders in an isolated folder \
-                                 across NVIDIA, AMD (Mesa), and Intel GPUs. Deleting or capping \
-                                 one game's cache never affects other games.",
-                            ),
+                            .child(cx.tr("game_settings.shader_isolated_desc")),
                     ),
             )
             // STORAGE & LIMIT section
@@ -136,7 +137,7 @@ impl GameSettingsModal {
                             .text_size(t.typography.xs())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(t.colors.text_muted)
-                            .child("STORAGE & LIMIT"),
+                            .child(cx.tr("game_settings.shader_storage_header")),
                     )
                     // Shader Cache Size Limit row
                     .child(
@@ -167,7 +168,7 @@ impl GameSettingsModal {
                                                 .text_size(t.typography.sm())
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .text_color(t.colors.text_primary)
-                                                .child("Shader Cache Size Limit"),
+                                                .child(cx.tr("game_settings.shader_cache_limit")),
                                         )
                                         .child(self.shader_size_tooltip.clone()),
                                 )
@@ -212,7 +213,7 @@ impl GameSettingsModal {
                                                             .text_size(t.typography.sm())
                                                             .font_weight(gpui::FontWeight::MEDIUM)
                                                             .text_color(t.colors.text_primary)
-                                                            .child("Current Cache Usage"),
+                                                            .child(cx.tr("game_settings.shader_current_usage")),
                                                     )
                                                     .child(self.shader_usage_tooltip.clone())
                                                     .child(
@@ -267,9 +268,7 @@ impl GameSettingsModal {
                                     div()
                                         .text_size(t.typography.xs())
                                         .text_color(t.colors.warning)
-                                        .child(
-                                            "Stop the running game before clearing its shader cache.",
-                                        ),
+                                        .child(cx.tr("game_settings.shader_stop_running_hint")),
                                 )
                             }),
                     ),

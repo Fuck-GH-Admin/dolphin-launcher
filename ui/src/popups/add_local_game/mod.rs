@@ -14,6 +14,7 @@ use gpui::{
 };
 use dolphin_backend_api::LauncherBackend;
 use dolphin_components::ThemeExt;
+use dolphin_components::{ActiveLocale, LocaleExt};
 use dolphin_components::button::{Button, ButtonSize, ButtonTone};
 use dolphin_components::modal::{ModalBackdrop, PopupFrame};
 use dolphin_components::text_input::{PathInput, TextInput};
@@ -66,13 +67,26 @@ impl AddLocalGameModal {
         cx: &mut Context<Self>,
     ) -> Self {
         let exe_path_input = cx.new(|cx| PathInput::new(false, cx));
-        let title_input = cx.new(|cx| TextInput::new(cx).placeholder("Game title..."));
-        let image_search_input =
-            cx.new(|cx| TextInput::new(cx).placeholder("Search artwork keyword..."));
+        let title_input = cx.new(|cx| {
+            TextInput::new(cx).placeholder(cx.tr("add_local.game_title_placeholder"))
+        });
+        let image_search_input = cx.new(|cx| {
+            TextInput::new(cx).placeholder(cx.tr("add_local.search_artwork_placeholder"))
+        });
         let focus_handle = cx.focus_handle();
 
         cx.observe_global::<DesignTokens>(|_, cx| cx.notify())
             .detach();
+        cx.observe_global::<ActiveLocale>(|this, cx| {
+            let title_ph = cx.tr("add_local.game_title_placeholder");
+            let search_ph = cx.tr("add_local.search_artwork_placeholder");
+            this.title_input
+                .update(cx, |ti, cx| ti.set_placeholder(title_ph, cx));
+            this.image_search_input
+                .update(cx, |ti, cx| ti.set_placeholder(search_ph, cx));
+            cx.notify();
+        })
+        .detach();
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
 
         cx.observe(&exe_path_input, |this, input, cx| {
@@ -475,7 +489,7 @@ impl AddLocalGameModal {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Select Image".into()),
+            prompt: Some(cx.tr("add_local.select_image").into()),
         });
         let session = self.session.clone();
         cx.spawn(async move |weak_self, cx| {
@@ -500,10 +514,7 @@ impl AddLocalGameModal {
 
             if !ext_ok || !path.is_file() {
                 session.update(cx, |sess, cx| {
-                    sess.push_toast(
-                        "Unsupported image file. Use png, jpg, jpeg, webp, or ico.".to_string(),
-                        true,
-                    );
+                    sess.push_toast(cx.tr("add_local.unsupported_image_err"), true);
                     cx.notify();
                 });
                 return;
@@ -626,9 +637,9 @@ impl AddLocalGameModal {
                 .text_size(t.typography.xs())
                 .text_color(t.colors.text_muted)
                 .child(if has_selection {
-                    "Loading..."
+                    cx.tr("common.loading_ellipsis")
                 } else {
-                    "No artwork"
+                    cx.tr("add_local.no_artwork")
                 })
                 .into_any_element(),
         };
@@ -667,7 +678,7 @@ impl AddLocalGameModal {
                     .items_center()
                     .gap(t.scale.space_xs())
                     .child(
-                        Button::secondary("Search")
+                        Button::secondary(cx.tr("common.search"))
                             .id(ElementId::Name(format!("add_local_{id_prefix}_search").into()))
                             .size(ButtonSize::Sm)
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -676,7 +687,7 @@ impl AddLocalGameModal {
                             })),
                     )
                     .child(
-                        Button::secondary("Import File")
+                        Button::secondary(cx.tr("common.import_file"))
                             .id(ElementId::Name(format!("add_local_{id_prefix}_import").into()))
                             .size(ButtonSize::Sm)
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -685,7 +696,7 @@ impl AddLocalGameModal {
                             })),
                     )
                     .child(
-                        Button::secondary("Clear")
+                        Button::secondary(cx.tr("common.clear"))
                             .id(ElementId::Name(format!("add_local_{id_prefix}_clear").into()))
                             .size(ButtonSize::Sm)
                             .disabled(!has_selection)
@@ -731,7 +742,7 @@ impl Render for AddLocalGameModal {
                     .text_size(t.typography.xs())
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(t.colors.text_secondary)
-                    .child("Executable (.exe) *"),
+                    .child(cx.tr("add_local.executable_label")),
             )
             .child(self.exe_path_input.clone());
 
@@ -755,7 +766,7 @@ impl Render for AddLocalGameModal {
                     .text_size(t.typography.xs())
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(t.colors.text_secondary)
-                    .child("Game Title"),
+                    .child(cx.tr("add_local.game_title_label")),
             )
             .child(self.title_input.clone());
 
@@ -781,7 +792,7 @@ impl Render for AddLocalGameModal {
                         .py(t.scale.space_xs())
                         .text_size(t.typography.xs())
                         .text_color(t.colors.text_muted)
-                        .child("Searching game metadata..."),
+                        .child(cx.tr("add_local.searching_metadata")),
                 );
             } else {
                 for (idx, candidate) in self.recommendations.iter().cloned().enumerate() {
@@ -795,8 +806,8 @@ impl Render for AddLocalGameModal {
                         .cloned();
 
                     let source_badge = match candidate.source {
-                        ArtworkProviderKind::SteamStore => "Steam",
-                        ArtworkProviderKind::SteamGridDb => "SGDB",
+                        ArtworkProviderKind::SteamStore => cx.tr("add_local.provider_steam_short"),
+                        ArtworkProviderKind::SteamGridDb => cx.tr("add_local.provider_sgdb_short"),
                     };
 
                     let thumb_el = match local_thumb {
@@ -867,14 +878,14 @@ impl Render for AddLocalGameModal {
             .gap(t.scale.space_md())
             .child(self.render_artwork_card(
                 ArtworkSearchKind::Icon,
-                "Icon (1:1)",
+                cx.tr("add_local.icon_ratio"),
                 self.form_state.icon_preview_path.as_deref(),
                 self.form_state.icon_source.is_some(),
                 cx,
             ))
             .child(self.render_artwork_card(
                 ArtworkSearchKind::Background,
-                "Background (16:9)",
+                cx.tr("add_local.bg_ratio"),
                 self.form_state.background_preview_path.as_deref(),
                 self.form_state.background_source.is_some(),
                 cx,
@@ -885,8 +896,8 @@ impl Render for AddLocalGameModal {
         // 4. Optional inline artwork image search sub-panel
         if let Some(kind) = self.active_image_search {
             let kind_label = match kind {
-                ArtworkSearchKind::Icon => "Search Icon Artwork",
-                ArtworkSearchKind::Background => "Search Background Artwork",
+                ArtworkSearchKind::Icon => cx.tr("add_local.search_icon_artwork"),
+                ArtworkSearchKind::Background => cx.tr("add_local.search_bg_artwork"),
             };
             let is_steam_store = self.image_search_provider == ArtworkProviderKind::SteamStore;
             let is_sgdb = self.image_search_provider == ArtworkProviderKind::SteamGridDb;
@@ -915,7 +926,7 @@ impl Render for AddLocalGameModal {
                                 .child(kind_label),
                         )
                         .child(
-                            Button::secondary("Close")
+                            Button::secondary(cx.tr("common.close"))
                                 .id("add_local_img_search_close")
                                 .size(ButtonSize::Sm)
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -935,7 +946,7 @@ impl Render for AddLocalGameModal {
                         .items_center()
                         .gap(t.scale.space_xs())
                         .child(
-                            Button::new("Steam Store")
+                            Button::new(cx.tr("add_local.provider_steam"))
                                 .id("add_local_img_provider_steam")
                                 .tone(if is_steam_store {
                                     ButtonTone::Primary
@@ -952,7 +963,7 @@ impl Render for AddLocalGameModal {
                                 })),
                         )
                         .child(
-                            Button::new("SteamGridDB")
+                            Button::new(cx.tr("add_local.provider_sgdb"))
                                 .id("add_local_img_provider_sgdb")
                                 .tone(if is_sgdb {
                                     ButtonTone::Primary
@@ -973,7 +984,7 @@ impl Render for AddLocalGameModal {
             if needs_sgdb_key {
                 panel = panel.child(
                     div().flex().items_center().child(
-                        Button::primary("Add SteamGridDB API Key")
+                        Button::primary(cx.tr("add_local.add_sgdb_key"))
                             .id("add_local_img_add_sgdb_key")
                             .size(ButtonSize::Sm)
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -989,7 +1000,7 @@ impl Render for AddLocalGameModal {
                         .gap(t.scale.space_xs())
                         .child(div().flex_1().child(self.image_search_input.clone()))
                         .child(
-                            Button::primary("Search")
+                            Button::primary(cx.tr("common.search"))
                                 .id("add_local_img_search_go")
                                 .size(ButtonSize::Sm)
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -1005,7 +1016,7 @@ impl Render for AddLocalGameModal {
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child("Searching artwork..."),
+                            .child(cx.tr("add_local.searching_artwork")),
                     );
                 } else if let Some(err) = &self.image_search_error {
                     let mut err_box = div()
@@ -1021,7 +1032,7 @@ impl Render for AddLocalGameModal {
                     if is_sgdb {
                         err_box = err_box.child(
                             div().flex().items_center().child(
-                                Button::secondary("Open Settings")
+                                Button::secondary(cx.tr("add_local.open_settings"))
                                     .id("add_local_img_open_settings")
                                     .size(ButtonSize::Sm)
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1036,7 +1047,7 @@ impl Render for AddLocalGameModal {
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child("No artwork results yet. Enter a keyword and click Search."),
+                            .child(cx.tr("add_local.no_artwork_results")),
                     );
                 } else {
                     let mut grid = div()
@@ -1126,7 +1137,7 @@ impl Render for AddLocalGameModal {
             .items_center()
             .gap(t.scale.space_sm())
             .child(
-                Button::secondary("Cancel")
+                Button::secondary(cx.tr("common.cancel"))
                     .id("add_local_cancel_btn")
                     .size(ButtonSize::Md)
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1136,9 +1147,9 @@ impl Render for AddLocalGameModal {
             )
             .child(
                 Button::primary(if self.is_submitting {
-                    "Adding..."
+                    cx.tr("add_local.adding_ellipsis")
                 } else {
-                    "Add Local Game"
+                    cx.tr("add_local.title")
                 })
                 .id("add_local_submit_btn")
                 .size(ButtonSize::Md)
@@ -1148,7 +1159,7 @@ impl Render for AddLocalGameModal {
                 })),
             );
 
-        let frame = PopupFrame::new("Add Local Game", body)
+        let frame = PopupFrame::new(cx.tr("add_local.title"), body)
             .max_width(t.scale.pixels(640.0))
             .footer(footer)
             .on_close({

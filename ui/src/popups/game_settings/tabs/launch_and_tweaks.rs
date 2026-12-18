@@ -3,7 +3,7 @@ use gpui::{
     Styled, StyledImage, Window, div, img, svg,
 };
 use dolphin_app_state::format_bytes;
-use dolphin_components::{Button, ButtonSize, ButtonTone, RadioItem};
+use dolphin_components::{Button, ButtonSize, ButtonTone, LocaleExt, RadioItem};
 use dolphin_components::tokens::DesignTokens;
 use dolphin_domain::DolphinHudHealth;
 use dolphin_game_settings_ctrl::resolve_active_wuwa_quality;
@@ -50,9 +50,9 @@ impl GameSettingsModal {
                     .iter()
                     .any(|p| p.eq_ignore_ascii_case(tier_str));
                 let (badge_label, badge_color) = if is_installed {
-                    ("Installed", t.colors.success)
+                    (cx.tr("common.installed"), t.colors.success)
                 } else {
-                    ("Not Installed", t.colors.danger)
+                    (cx.tr("common.not_installed"), t.colors.danger)
                 };
                 let mut item = RadioItem::new(format!("wuwa_quality_{tier_str}"), tier.label())
                     .selected(active_tier == Some(tier))
@@ -100,13 +100,13 @@ impl GameSettingsModal {
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_size(t.typography.body())
                                     .text_color(t.colors.text_primary)
-                                    .child("Graphics Quality"),
+                                    .child(cx.tr("game_settings.launch_quality_title")),
                             )
                             .child(
                                 div()
                                     .text_size(t.typography.xs())
                                     .text_color(t.colors.text_muted)
-                                    .child("Choose active texture quality for Wuthering Waves."),
+                                    .child(cx.tr("game_settings.launch_quality_wuwa_desc")),
                             ),
                     )
                     .child(radio_list),
@@ -138,13 +138,13 @@ impl GameSettingsModal {
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_size(t.typography.body())
                                 .text_color(t.colors.text_primary)
-                                .child("Graphics API"),
+                                .child(cx.tr("game_settings.launch_graphics_api")),
                         )
                         .child(
                             div()
                                 .text_size(t.typography.xs())
                                 .text_color(t.colors.text_muted)
-                                .child("Choose DirectX 11 or DirectX 12 renderer backend for this game."),
+                                .child(cx.tr("game_settings.launch_graphics_api_desc")),
                         ),
                 )
                 .child(self.gamepad_focus_ring(
@@ -159,9 +159,7 @@ impl GameSettingsModal {
                     div()
                         .text_size(t.typography.xs())
                         .text_color(t.colors.warning)
-                        .child(
-                            "XXMI requires DirectX 11 — DX11 will be used automatically while XXMI is enabled.",
-                        ),
+                        .child(cx.tr("game_settings.launch_graphics_api_xxmi_note")),
                 );
             }
 
@@ -188,13 +186,13 @@ impl GameSettingsModal {
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_size(t.typography.body())
                                 .text_color(t.colors.text_primary)
-                                .child("Custom Launch Options"),
+                                .child(cx.tr("game_settings.launch_options_title")),
                         )
                         .child(
                             div()
                                 .text_size(t.typography.xs())
                                 .text_color(t.colors.text_muted)
-                                .child("Optional command-line flags and environment overrides applied when launching this game."),
+                                .child(cx.tr("game_settings.launch_options_desc")),
                         ),
                 )
                 .child(
@@ -207,13 +205,13 @@ impl GameSettingsModal {
                                 .text_size(t.typography.xs())
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(t.colors.text_secondary)
-                                .child("Custom Launch Arguments"),
+                                .child(cx.tr("game_settings.launch_args")),
                         )
                         .child(
                             div()
                                 .text_size(t.typography.xs())
                                 .text_color(t.colors.text_muted)
-                                .child("Extra flags passed to the game executable (e.g. -dx11, -windowed, -noborder)."),
+                                .child(cx.tr("game_settings.launch_args_desc")),
                         )
                         .child(self.gamepad_focus_ring(
                             SettingsFocusTarget::LaunchArgs,
@@ -232,13 +230,13 @@ impl GameSettingsModal {
                                 .text_size(t.typography.xs())
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(t.colors.text_secondary)
-                                .child("Environment Variables"),
+                                .child(cx.tr("game_settings.launch_env_vars")),
                         )
                         .child(
                             div()
                                 .text_size(t.typography.xs())
                                 .text_color(t.colors.text_muted)
-                                .child("Space-separated KEY=VALUE overrides for Proton, DXVK, or Mesa."),
+                                .child(cx.tr("game_settings.launch_env_vars_desc")),
                         )
                         .child(self.gamepad_focus_ring(
                             SettingsFocusTarget::EnvVars,
@@ -273,7 +271,7 @@ impl GameSettingsModal {
         let is_corrupted = hud.health == DolphinHudHealth::Corrupted;
 
         let title = if is_healthy {
-            "Enable Dolphin HUD"
+            cx.tr("game_settings.compat_hud_enable")
         } else {
             "Dolphin HUD"
         };
@@ -298,23 +296,23 @@ impl GameSettingsModal {
                 .gap(t.scale.space_xxs())
                 .text_size(t.typography.xs())
                 .text_color(t.colors.text_muted)
-                .child("Press")
+                .child(cx.tr("game_settings.compat_hud_hint_prefix"))
                 .child(keycap("Insert"))
-                .child("in-game to open HUD menu ·")
+                .child(cx.tr("game_settings.compat_hud_hint_middle"))
                 .child(keycap("Alt + Insert"))
-                .child("to hide or show overlay.")
+                .child(cx.tr("game_settings.compat_hud_hint_suffix"))
                 .into_any_element()
         } else if is_corrupted {
             div()
                 .text_size(t.typography.xs())
                 .text_color(t.colors.danger)
-                .child("Dolphin HUD installation needs repair in Settings before enabling.")
+                .child(cx.tr("game_settings.compat_hud_corrupted"))
                 .into_any_element()
         } else {
             div()
                 .text_size(t.typography.xs())
                 .text_color(t.colors.text_muted)
-                .child("Install Dolphin HUD in Settings to enable the in-game FPS and telemetry overlay.")
+                .child(cx.tr("game_settings.compat_hud_not_installed"))
                 .into_any_element()
         };
 
@@ -332,7 +330,11 @@ impl GameSettingsModal {
                 ),
             )
         } else {
-            let btn_label = if is_corrupted { "Repair" } else { "Download" };
+            let btn_label = if is_corrupted {
+                cx.tr("common.repair")
+            } else {
+                cx.tr("common.download")
+            };
             let tone = if is_corrupted {
                 ButtonTone::Danger
             } else {
@@ -432,7 +434,7 @@ impl GameSettingsModal {
                                         .text_size(t.typography.xs())
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(t.colors.warning)
-                                        .child("Beta Feature"),
+                                        .child(cx.tr("game_settings.compat_beta_feature")),
                                 ),
                         )
                         .child(subtitle_el),
