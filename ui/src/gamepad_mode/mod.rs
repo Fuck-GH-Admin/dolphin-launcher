@@ -183,7 +183,7 @@ fn surface_drawer(surface: GamepadSurface) -> Option<GlobalDrawer> {
     }
 }
 
-const CAROUSEL_DRAG_CLICK_THRESHOLD_PX: f32 = 8.0;
+const CAROUSEL_DRAG_CLICK_THRESHOLD_PX: f32 = 12.0;
 const CAROUSEL_DROP_MIN_RATIO: f32 = 0.22;
 const CAROUSEL_EDGE_RUBBER_BAND_MAX_PX: f32 = 42.0;
 
@@ -728,7 +728,7 @@ impl GamepadShell {
         false
     }
 
-    fn handle_carousel_drag_start(&mut self, ev: &MouseDownEvent, cx: &mut Context<Self>) {
+    fn handle_carousel_drag_start(&mut self, ev: &MouseDownEvent, _cx: &mut Context<Self>) {
         if self.controller.surface() != GamepadSurface::Home
             || self.controller.morph_phase() != CardMorphPhase::Closed
         {
@@ -737,9 +737,6 @@ impl GamepadShell {
         self.carousel_drag_start_x = Some(f32::from(ev.position.x));
         self.carousel_drag_offset_px = 0.0;
         self.carousel_drag_moved = false;
-        self.carousel_snap_from_offset = None;
-        self.carousel_snap_from_virtual_idx = None;
-        cx.notify();
     }
 
     fn handle_carousel_mouse_move(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
@@ -756,22 +753,32 @@ impl GamepadShell {
 
         let cur_x = f32::from(ev.position.x);
         let raw_dx = cur_x - start_x;
-        if raw_dx.abs() >= CAROUSEL_DRAG_CLICK_THRESHOLD_PX {
+        if !self.carousel_drag_moved {
+            if raw_dx.abs() < CAROUSEL_DRAG_CLICK_THRESHOLD_PX {
+                return;
+            }
             self.carousel_drag_moved = true;
+            self.carousel_snap_from_offset = None;
+            self.carousel_snap_from_virtual_idx = None;
         }
 
+        let effective_dx = raw_dx - raw_dx.signum() * CAROUSEL_DRAG_CLICK_THRESHOLD_PX;
         let step_px = carousel_step_px(&cx.tokens());
         let card_count = build_card_refs(self.library.read(cx)).len();
         let focused = self.controller.focused_index();
         self.carousel_drag_offset_px =
-            clamp_carousel_drag_offset(raw_dx, focused, card_count, step_px);
+            clamp_carousel_drag_offset(effective_dx, focused, card_count, step_px);
         cx.notify();
     }
 
     fn finish_carousel_drag(&mut self, cx: &mut Context<Self>) {
-        let was_dragging = self.carousel_drag_start_x.take().is_some();
+        let was_pointer_down = self.carousel_drag_start_x.take().is_some();
         let offset = self.carousel_drag_offset_px;
-        if !was_dragging && offset.abs() <= 0.01 {
+        if offset.abs() <= 0.5 {
+            self.carousel_drag_offset_px = 0.0;
+            if was_pointer_down && self.carousel_drag_moved {
+                cx.notify();
+            }
             return;
         }
         self.carousel_drag_offset_px = 0.0;
@@ -786,13 +793,11 @@ impl GamepadShell {
 
         let changed = self.apply_carousel_focus_index(target_idx, cx);
         // Always animate track & card scale smoothly from the exact release point (never jump back!)
-        if offset.abs() > 0.5 {
-            self.carousel_snap_from_offset = Some(release_track_offset);
-            self.carousel_snap_from_virtual_idx = Some(release_virtual_idx);
-            if !changed {
-                self.prev_focused_index = focused;
-                self.focus_anim_gen = self.focus_anim_gen.wrapping_add(1);
-            }
+        self.carousel_snap_from_offset = Some(release_track_offset);
+        self.carousel_snap_from_virtual_idx = Some(release_virtual_idx);
+        if !changed {
+            self.prev_focused_index = focused;
+            self.focus_anim_gen = self.focus_anim_gen.wrapping_add(1);
         }
         cx.notify();
     }
@@ -2088,7 +2093,7 @@ impl Render for GamepadShell {
         let carousel_drag_entity = cx.entity().clone();
         let carousel_scroll_entity = cx.entity().clone();
         let carousel_drag_offset_px = self.carousel_drag_offset_px;
-        let carousel_is_dragging = self.carousel_drag_start_x.is_some();
+        let carousel_is_dragging = self.carousel_drag_start_x.is_some() && self.carousel_drag_moved;
         let carousel_snap_from_offset = self.carousel_snap_from_offset;
         let carousel_snap_from_virtual_idx = self.carousel_snap_from_virtual_idx;
 
