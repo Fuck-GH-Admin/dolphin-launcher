@@ -58,6 +58,7 @@ pub struct HomeOverlaysView {
     check_update_tooltip: Entity<TooltipWrapper>,
     check_update: CheckUpdateTracker,
     pending_launches: HashSet<InstallId>,
+    preflighted_catalog_games: HashSet<String>,
     focused_action: ClassicActionTarget,
 }
 
@@ -72,7 +73,19 @@ impl HomeOverlaysView {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&library, |this, lib, cx| {
-            this.check_update.clear_up_to_date_if_updated(lib.read(cx));
+            let lib_read = lib.read(cx);
+            this.check_update.clear_up_to_date_if_updated(lib_read);
+            let pending_preflight = if lib_read.active_install().is_none() {
+                lib_read
+                    .active_catalog_entry()
+                    .filter(|g| g.download_size_bytes == 0)
+                    .map(|g| g.id.clone())
+            } else {
+                None
+            };
+            if let Some(gid) = pending_preflight {
+                this.ensure_catalog_preflight(&gid, cx);
+            }
             this.check_update_tooltip.update(cx, |_, cx| cx.notify());
             cx.notify();
         })
@@ -180,7 +193,20 @@ impl HomeOverlaysView {
             check_update_tooltip,
             check_update: CheckUpdateTracker::new(),
             pending_launches: HashSet::new(),
+            preflighted_catalog_games: HashSet::new(),
             focused_action: ClassicActionTarget::Primary,
+        }
+    }
+
+    fn ensure_catalog_preflight(&mut self, game_id: &str, cx: &mut Context<Self>) {
+        if self.preflighted_catalog_games.insert(game_id.to_string()) {
+            let backend = Arc::clone(&self.backend);
+            let gid = game_id.to_string();
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = backend.resolve_game_preflight(&gid, "").await;
+                })
+                .detach();
         }
     }
 
@@ -435,12 +461,25 @@ impl HomeOverlaysView {
         ]);
 
         let is_installed = installed_ver != "0.0.0";
-        let version_label = if card.is_local_game || installed_ver.eq_ignore_ascii_case("local") {
-            "Local".to_string()
-        } else if is_installed {
-            format_install_version_badge(&installed_ver)
+        let catalog_latest = catalog_entry
+            .map(|g| g.latest_version.as_str())
+            .unwrap_or("")
+            .trim();
+        let effective_latest_ver = if !latest_ver.trim().is_empty() && latest_ver.trim() != "0.0.0" {
+            latest_ver.trim()
+        } else if !catalog_latest.is_empty() && catalog_latest != "0.0.0" {
+            catalog_latest
         } else {
-            "Not Installed".to_string()
+            ""
+        };
+        let version_label = if card.is_local_game || installed_ver.eq_ignore_ascii_case("local") {
+            Some("Local".to_string())
+        } else if is_installed {
+            Some(format_install_version_badge(&installed_ver))
+        } else if !effective_latest_ver.is_empty() {
+            Some(format_install_version_badge(effective_latest_ver))
+        } else {
+            None
         };
 
         let publisher = catalog_entry
@@ -448,94 +487,110 @@ impl HomeOverlaysView {
             .map(str::trim)
             .filter(|s| !s.is_empty());
 
-        let version_text = div()
-            .text_size(t.typography.xs())
-            .font_family(t.typography.font_mono)
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(t.colors.text_secondary)
-            .child(version_label);
-
         let mut header_meta = div()
             .flex()
             .items_center()
             .gap(t.scale.space_xs());
 
-        if let Some(pub_name) = publisher {
-            header_meta = header_meta
-                .child(
-                    div()
-                        .text_size(t.typography.xs())
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(t.colors.text_secondary)
-                        .child(pub_name.to_string()),
-                )
-                .child(
+        let mut has_meta_segment = false;
+        let push_sep = |row: gpui::Div, has_prev: bool| -> gpui::Div {
+            if has_prev {
+                row.child(
                     div()
                         .text_size(t.typography.xs())
                         .text_color(t.colors.text_muted)
                         .child("\u{00b7}"),
-                );
+                )
+            } else {
+                row
+            }
+        };
+
+        if let Some(pub_name) = publisher {
+            header_meta = header_meta.child(
+                div()
+                    .text_size(t.typography.xs())
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(t.colors.text_secondary)
+                    .child(pub_name.to_string()),
+            );
+            has_meta_segment = true;
         }
 
-        header_meta = header_meta.child(version_text);
+        if let Some(ver) = version_label {
+            header_meta = push_sep(header_meta, has_meta_segment).child(
+                div()
+                    .text_size(t.typography.xs())
+                    .font_family(t.typography.font_mono)
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(t.colors.text_secondary)
+                    .child(ver),
+            );
+            has_meta_segment = true;
+        }
 
-        if action_state.total_bytes > 0 || is_installed {
-            let (size_bytes, size_icon) = if action_state.total_bytes > 0 {
-                (action_state.total_bytes, "icons/download.svg")
-            } else {
-                let installed_bytes = details
-                    .map(|d| d.installed_size_bytes)
-                    .filter(|&b| b > 0)
-                    .unwrap_or(0);
-                (installed_bytes, "icons/folder.svg")
-            };
-            if size_bytes > 0 {
-                header_meta = header_meta
+        let (size_bytes, size_icon) = if action_state.total_bytes > 0 {
+            (action_state.total_bytes, "icons/download.svg")
+        } else if is_installed {
+            let installed_bytes = details
+                .map(|d| d.installed_size_bytes)
+                .filter(|&b| b > 0)
+                .unwrap_or(0);
+            (installed_bytes, "icons/folder.svg")
+        } else {
+            let download_bytes = catalog_entry
+                .map(|g| {
+                    if g.download_size_bytes > 0 {
+                        g.download_size_bytes
+                    } else {
+                        g.installed_size_bytes
+                    }
+                })
+                .unwrap_or(0);
+            (download_bytes, "icons/download.svg")
+        };
+
+        if size_bytes > 0 {
+            header_meta = push_sep(header_meta, has_meta_segment).child(
+                div()
+                    .id("game_info_download_size_pill")
+                    .flex()
+                    .items_center()
+                    .gap(t.scale.space_xxs())
                     .child(
-                        div()
-                            .text_size(t.typography.xs())
-                            .text_color(t.colors.text_muted)
-                            .child("\u{00b7}"),
+                        svg()
+                            .path(size_icon)
+                            .size(t.typography.xs())
+                            .text_color(t.colors.text_muted),
                     )
                     .child(
                         div()
-                            .id("game_info_download_size_pill")
-                            .flex()
-                            .items_center()
-                            .gap(t.scale.space_xxs())
-                            .child(
-                                svg()
-                                    .path(size_icon)
-                                    .size(t.typography.xs())
-                                    .text_color(t.colors.text_muted),
-                            )
-                            .child(
-                                div()
-                                    .text_size(t.typography.xs())
-                                    .font_family(t.typography.font_mono)
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(t.colors.text_secondary)
-                                    .child(format_gb(size_bytes)),
-                            ),
-                    );
-            }
+                            .text_size(t.typography.xs())
+                            .font_family(t.typography.font_mono)
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(t.colors.text_secondary)
+                            .child(format_gb(size_bytes)),
+                    ),
+            );
+            has_meta_segment = true;
         }
 
-        if has_update {
-            header_meta = header_meta
-                .child(
-                    div()
-                        .text_size(t.typography.xs())
-                        .text_color(t.colors.text_muted)
-                        .child("\u{00b7}"),
-                )
-                .child(
-                    div()
-                        .text_size(t.typography.xs())
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(t.colors.action_update)
-                        .child(format!("Update v{latest_ver} ready")),
-                );
+        if !is_installed {
+            header_meta = push_sep(header_meta, has_meta_segment).child(
+                div()
+                    .text_size(t.typography.xs())
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(t.colors.text_muted)
+                    .child("Not Installed"),
+            );
+        } else if has_update {
+            header_meta = push_sep(header_meta, has_meta_segment).child(
+                div()
+                    .text_size(t.typography.xs())
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(t.colors.action_update)
+                    .child(format!("Update v{latest_ver} ready")),
+            );
         }
 
         div()
@@ -1118,6 +1173,9 @@ impl Render for HomeOverlaysView {
         if active_card_opt.is_none()
             && let Some(cat_entry) = library_read.active_catalog_entry().cloned()
         {
+            if cat_entry.download_size_bytes == 0 {
+                self.ensure_catalog_preflight(&cat_entry.id, cx);
+            }
             let synthetic_card = InstallCard {
                 id: cat_entry.id.clone(),
                 game_id: cat_entry.id.clone(),
