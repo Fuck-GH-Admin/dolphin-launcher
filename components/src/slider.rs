@@ -2,9 +2,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    Bounds, ColorExt, Context, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, relative,
+    Bounds, ColorExt, Context, DispatchPhase, FontWeight, InteractiveElement, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render,
+    SharedString, StatefulInteractiveElement, Styled, TouchDragEvent, TouchPhase, Window, canvas,
+    div, relative,
 };
 
 use crate::{Button, ButtonSize, ButtonTone, LocaleExt, ThemeExt};
@@ -163,6 +164,64 @@ impl SteppedSlider {
         let target = self.preview_value.unwrap_or(self.value);
         self.commit_value(target, cx);
     }
+
+    fn cancel_drag(&mut self, cx: &mut Context<Self>) {
+        if self.dragging || self.preview_value.is_some() {
+            self.dragging = false;
+            self.preview_value = None;
+            cx.notify();
+        }
+    }
+
+    /// Handles a GPUI `TouchDragEvent` claimed on the slider track so touchscreen users can
+    /// smoothly scrub the slider without the parent scroll container hijacking horizontal drags.
+    fn handle_touch_drag(
+        &mut self,
+        event: &TouchDragEvent,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event.phase {
+            TouchPhase::Started => {
+                if !bounds.contains(&event.position) {
+                    return;
+                }
+                window.prevent_default();
+                self.track_bounds.set(Some(bounds));
+                self.dragging = true;
+                if let Some(v) = self.value_at_position(event.position.x) {
+                    self.preview_value = Some(v);
+                }
+                cx.notify();
+            }
+            TouchPhase::Moved => {
+                if !self.dragging {
+                    return;
+                }
+                self.track_bounds.set(Some(bounds));
+                if let Some(v) = self.value_at_position(event.position.x)
+                    && self.preview_value != Some(v)
+                {
+                    self.preview_value = Some(v);
+                    cx.notify();
+                }
+            }
+            TouchPhase::Ended => {
+                if !self.dragging {
+                    return;
+                }
+                self.track_bounds.set(Some(bounds));
+                if let Some(v) = self.value_at_position(event.position.x) {
+                    self.preview_value = Some(v);
+                }
+                self.finish_drag(cx);
+            }
+            TouchPhase::Cancelled => {
+                self.cancel_drag(cx);
+            }
+        }
+    }
 }
 
 impl Render for SteppedSlider {
@@ -184,6 +243,25 @@ impl Render for SteppedSlider {
         let dec_id = SharedString::from(format!("{}_dec", self.id_prefix));
         let inc_id = SharedString::from(format!("{}_inc", self.id_prefix));
         let reset_id = SharedString::from(format!("{}_reset", self.id_prefix));
+
+        let slider_weak = cx.entity().downgrade();
+        let touch_drag_layer = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _cx| {
+                let slider_weak = slider_weak.clone();
+                window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Bubble {
+                        return;
+                    }
+                    let _ = slider_weak.update(cx, |this, cx| {
+                        this.handle_touch_drag(event, bounds, window, cx);
+                    });
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+        .size_full();
 
         let track = div()
             .id(track_id)
@@ -237,6 +315,7 @@ impl Render for SteppedSlider {
                     this.finish_drag(cx);
                 }),
             )
+            .child(touch_drag_layer)
             // Track rail background
             .child(
                 div()

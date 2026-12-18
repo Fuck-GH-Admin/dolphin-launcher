@@ -297,10 +297,10 @@ pub fn render_detail_view(
         .top_0()
         .left_0()
         .right_0()
-        .h(t.scale.gamepad_topbar_height())
+        .h(t.scale.gamepad_topbar_height() * 1.4)
         .bg(linear_gradient(
             180.0,
-            linear_color_stop(t.colors.bg_hero_scrim, 0.0),
+            linear_color_stop(t.colors.bg_overlay_dim.opacity(0.82), 0.0),
             linear_color_stop(t.colors.transparent, 1.0),
         ));
     let top_scrim_el: AnyElement = if is_animating {
@@ -317,6 +317,48 @@ pub fn render_detail_view(
     } else {
         top_scrim.into_any_element()
     };
+
+    let fixed_back_btn: Option<AnyElement> = (props.phase == CardMorphPhase::Open).then(|| {
+        div()
+            .id("gamepad-detail-back-btn-wrap")
+            .absolute()
+            .top_0()
+            .left_0()
+            .pl(t.scale.space_xl())
+            .pt(t.scale.space_md())
+            .child(
+                div()
+                    .id("gamepad-detail-back-btn")
+                    .px(t.scale.space_xs())
+                    .py(t.scale.space_xs())
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(t.scale.space_xs())
+                    .text_color(t.colors.text_primary)
+                    .hover(|s| s.opacity(0.82))
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        on_back(window, cx);
+                    })
+                    .child(
+                        div()
+                            .text_size(t.typography.sm())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("\u{2190}"),
+                    )
+                    .child(
+                        div()
+                            .text_size(t.typography.sm())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(LocalizedText { key: "common.back" }),
+                    ),
+            )
+            .into_any_element()
+    });
 
     let hero_parallax_el = div()
         .id("gamepad-morph-hero-parallax")
@@ -373,51 +415,6 @@ pub fn render_detail_view(
         .items_end()
         // 2-Layer Crossfade Hero Banner: Layer A (origin poster) -> Layer B (target hero banner)
         .child(hero_parallax_el)
-        // Gentle top scrim only so top-right status chips stay crisp without darkening artwork
-        .child(top_scrim_el)
-        // Floating top-left Back button when Detail View is open
-        .when(props.phase == CardMorphPhase::Open, |this| {
-            this.child(
-                div()
-                    .id("gamepad-detail-back-btn-wrap")
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .pl(t.scale.space_xl())
-                    .pt(t.scale.space_md())
-                    .child(
-                        div()
-                            .id("gamepad-detail-back-btn")
-                            .px(t.scale.space_xs())
-                            .py(t.scale.space_xs())
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .gap(t.scale.space_xs())
-                            .text_color(t.colors.text_secondary)
-                            .hover(|s| s.text_color(t.colors.text_primary))
-                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                                cx.stop_propagation();
-                            })
-                            .on_click(move |_, window, cx| {
-                                cx.stop_propagation();
-                                on_back(window, cx);
-                            })
-                            .child(
-                                div()
-                                    .text_size(t.typography.sm())
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child("\u{2190}"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(t.typography.sm())
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child(LocalizedText { key: "common.back" }),
-                            ),
-                    ),
-            )
-        })
         // Smooth bottom gradient blending cleanly into the solid obsidian Detail Sheet
         .child(
             div()
@@ -742,6 +739,9 @@ pub fn render_detail_view(
             .flex()
             .flex_col()
             .child(unified_scroll)
+            // Fixed top gradient scrim & Back button pinned above scroll content (aligned with top-right HUD)
+            .child(top_scrim_el)
+            .children(fixed_back_btn)
             .into_any_element();
     }
 
@@ -753,7 +753,8 @@ pub fn render_detail_view(
         .flex()
         .flex_col()
         .child(hero_banner_el)
-        .child(sheet_el);
+        .child(sheet_el)
+        .child(top_scrim_el);
 
     shell
         .with_animation(

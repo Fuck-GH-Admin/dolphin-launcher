@@ -183,53 +183,58 @@ fn surface_drawer(surface: GamepadSurface) -> Option<GlobalDrawer> {
 }
 
 const CAROUSEL_DRAG_CLICK_THRESHOLD_PX: f32 = 8.0;
-const CAROUSEL_DRAG_ADVANCE_RATIO: f32 = 0.42;
+const CAROUSEL_DROP_MIN_RATIO: f32 = 0.22;
 const CAROUSEL_EDGE_RUBBER_BAND_MAX_PX: f32 = 42.0;
 
-/// Resolves horizontal grab-drag / touch-swipe offset against the carousel stride, returning
-/// `(index_delta, remaining_offset_px)` with elastic edge damping at the ends of the track.
-pub(crate) fn step_carousel_drag_offset(
-    mut offset_px: f32,
-    mut focused_index: usize,
+/// Clamps raw horizontal drag offset along the entire carousel track with soft elastic
+/// rubber-banding past the first or last card — without mutating `focused_index` mid-drag.
+pub(crate) fn clamp_carousel_drag_offset(
+    raw_offset_px: f32,
+    focused_index: usize,
     card_count: usize,
     step_px: f32,
-) -> (isize, f32) {
+) -> f32 {
     if card_count <= 1 || step_px <= 1.0 {
-        let clamped = offset_px.clamp(
-            -CAROUSEL_EDGE_RUBBER_BAND_MAX_PX,
-            CAROUSEL_EDGE_RUBBER_BAND_MAX_PX,
-        );
-        return (0, clamped * 0.28);
-    }
-
-    let threshold = step_px * CAROUSEL_DRAG_ADVANCE_RATIO;
-    let mut delta_idx: isize = 0;
-
-    if offset_px <= -threshold {
-        while offset_px <= -threshold && focused_index + 1 < card_count {
-            focused_index += 1;
-            delta_idx += 1;
-            offset_px += step_px;
-        }
-    } else if offset_px >= threshold {
-        while offset_px >= threshold && focused_index > 0 {
-            focused_index -= 1;
-            delta_idx -= 1;
-            offset_px -= step_px;
-        }
-    }
-
-    // Apply soft rubber-band resistance when pulling past the first or last card
-    if (focused_index == 0 && offset_px > 0.0)
-        || (focused_index + 1 >= card_count && offset_px < 0.0)
-    {
-        offset_px = (offset_px * 0.28).clamp(
+        return (raw_offset_px * 0.28).clamp(
             -CAROUSEL_EDGE_RUBBER_BAND_MAX_PX,
             CAROUSEL_EDGE_RUBBER_BAND_MAX_PX,
         );
     }
 
-    (delta_idx, offset_px)
+    let max_right_drag = focused_index as f32 * step_px;
+    let max_left_drag = -((card_count.saturating_sub(1).saturating_sub(focused_index)) as f32 * step_px);
+
+    if raw_offset_px > max_right_drag {
+        let excess = (raw_offset_px - max_right_drag) * 0.28;
+        max_right_drag + excess.min(CAROUSEL_EDGE_RUBBER_BAND_MAX_PX)
+    } else if raw_offset_px < max_left_drag {
+        let excess = (raw_offset_px - max_left_drag) * 0.28;
+        max_left_drag + excess.max(-CAROUSEL_EDGE_RUBBER_BAND_MAX_PX)
+    } else {
+        raw_offset_px
+    }
+}
+
+/// Resolves the final target card index when a grab-drag or touch swipe is released.
+/// Keeps `focused_index` untouched during the drag so hero artwork and card focus never glitch.
+pub(crate) fn resolve_carousel_drop_index(
+    offset_px: f32,
+    focused_index: usize,
+    card_count: usize,
+    step_px: f32,
+) -> usize {
+    if card_count <= 1 || step_px <= 1.0 {
+        return focused_index.min(card_count.saturating_sub(1));
+    }
+    if offset_px.abs() < step_px * CAROUSEL_DROP_MIN_RATIO {
+        return focused_index.min(card_count.saturating_sub(1));
+    }
+
+    let mut steps = (-offset_px / step_px).round() as isize;
+    if steps == 0 {
+        steps = if offset_px < 0.0 { 1 } else { -1 };
+    }
+    (focused_index as isize + steps).clamp(0, card_count.saturating_sub(1) as isize) as usize
 }
 
 pub struct GamepadShell {
@@ -736,9 +741,7 @@ impl GamepadShell {
             || self.controller.surface() != GamepadSurface::Home
             || self.controller.morph_phase() != CardMorphPhase::Closed
         {
-            self.carousel_drag_start_x = None;
-            self.carousel_drag_offset_px = 0.0;
-            cx.notify();
+            self.finish_carousel_drag(cx);
             return;
         }
 
@@ -751,24 +754,28 @@ impl GamepadShell {
         let step_px = carousel_step_px(&cx.tokens());
         let card_count = build_card_refs(self.library.read(cx)).len();
         let focused = self.controller.focused_index();
-        let (delta_idx, remaining_offset) =
-            step_carousel_drag_offset(raw_dx, focused, card_count, step_px);
+        self.carousel_drag_offset_px =
+            clamp_carousel_drag_offset(raw_dx, focused, card_count, step_px);
+        cx.notify();
+    }
 
-        if delta_idx != 0 {
-            let next_idx = (focused as isize + delta_idx)
-                .clamp(0, card_count.saturating_sub(1) as isize) as usize;
-            let _ = self.apply_carousel_focus_index(next_idx, cx);
-            self.carousel_drag_start_x = Some(start_x - (delta_idx as f32 * step_px));
+    fn finish_carousel_drag(&mut self, cx: &mut Context<Self>) {
+        let was_dragging = self.carousel_drag_start_x.take().is_some();
+        let offset = self.carousel_drag_offset_px;
+        if !was_dragging && offset.abs() <= 0.01 {
+            return;
         }
-        self.carousel_drag_offset_px = remaining_offset;
+        self.carousel_drag_offset_px = 0.0;
+        let step_px = carousel_step_px(&cx.tokens());
+        let card_count = build_card_refs(self.library.read(cx)).len();
+        let focused = self.controller.focused_index();
+        let target_idx = resolve_carousel_drop_index(offset, focused, card_count, step_px);
+        let _ = self.apply_carousel_focus_index(target_idx, cx);
         cx.notify();
     }
 
     fn handle_carousel_mouse_up(&mut self, cx: &mut Context<Self>) {
-        if self.carousel_drag_start_x.take().is_some() || self.carousel_drag_offset_px.abs() > 0.01 {
-            self.carousel_drag_offset_px = 0.0;
-            cx.notify();
-        }
+        self.finish_carousel_drag(cx);
     }
 
     fn handle_carousel_scroll_wheel(&mut self, ev: &ScrollWheelEvent, cx: &mut Context<Self>) {
@@ -789,22 +796,13 @@ impl GamepadShell {
                 let dx = f32::from(delta.x);
                 let dy = f32::from(delta.y);
                 let primary = if dx.abs() >= dy.abs() { dx } else { dy };
-                if ev.touch_phase == TouchPhase::Ended {
-                    if self.carousel_drag_offset_px.abs() > 0.01 {
-                        self.carousel_drag_offset_px = 0.0;
-                        cx.notify();
-                    }
+                if matches!(ev.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                    self.finish_carousel_drag(cx);
                     return;
                 }
                 let next_raw = self.carousel_drag_offset_px + primary;
-                let (delta_idx, remaining_offset) =
-                    step_carousel_drag_offset(next_raw, focused, card_count, step_px);
-                if delta_idx != 0 {
-                    let next_idx = (focused as isize + delta_idx)
-                        .clamp(0, card_count.saturating_sub(1) as isize) as usize;
-                    let _ = self.apply_carousel_focus_index(next_idx, cx);
-                }
-                self.carousel_drag_offset_px = remaining_offset;
+                self.carousel_drag_offset_px =
+                    clamp_carousel_drag_offset(next_raw, focused, card_count, step_px);
                 cx.notify();
             }
             ScrollDelta::Lines(lines) => {
@@ -2864,25 +2862,24 @@ mod tests {
     }
 
     #[test]
-    fn step_carousel_drag_offset_advances_cards_and_rubber_bands_at_edges() {
+    fn clamp_and_resolve_carousel_drop_commits_only_on_release_and_rubber_bands_edges() {
         let step = 300.0;
-        // Small drag below threshold stays on same card with 1:1 offset
-        assert_eq!(step_carousel_drag_offset(-60.0, 1, 5, step), (0, -60.0));
-        // Dragging left past 42% stride advances to next card
-        let (delta, rem) = step_carousel_drag_offset(-150.0, 1, 5, step);
-        assert_eq!(delta, 1);
-        assert!((rem - 150.0).abs() < 1e-4);
-        // Dragging right past 42% stride moves to previous card
-        let (delta, rem) = step_carousel_drag_offset(150.0, 2, 5, step);
-        assert_eq!(delta, -1);
-        assert!((rem + 150.0).abs() < 1e-4);
+        // Free drag across multiple cards without clamping inside track bounds
+        assert!((clamp_carousel_drag_offset(-450.0, 1, 5, step) + 450.0).abs() < 1e-4);
         // Pulling past left edge (idx 0) rubber-bands cleanly
-        let (delta, rem) = step_carousel_drag_offset(200.0, 0, 5, step);
-        assert_eq!(delta, 0);
-        assert!(rem > 0.0 && rem <= CAROUSEL_EDGE_RUBBER_BAND_MAX_PX);
+        let left_edge = clamp_carousel_drag_offset(200.0, 0, 5, step);
+        assert!(left_edge > 0.0 && left_edge <= CAROUSEL_EDGE_RUBBER_BAND_MAX_PX);
         // Pulling past right edge (last idx) rubber-bands cleanly
-        let (delta, rem) = step_carousel_drag_offset(-200.0, 4, 5, step);
-        assert_eq!(delta, 0);
-        assert!(rem < 0.0 && rem >= -CAROUSEL_EDGE_RUBBER_BAND_MAX_PX);
+        let right_edge = clamp_carousel_drag_offset(-200.0, 4, 5, step);
+        assert!(right_edge < 0.0 && right_edge >= -CAROUSEL_EDGE_RUBBER_BAND_MAX_PX);
+
+        // Tiny drag below 22% stays on current card
+        assert_eq!(resolve_carousel_drop_index(-40.0, 1, 5, step), 1);
+        // Moderate drag advances 1 card on release
+        assert_eq!(resolve_carousel_drop_index(-110.0, 1, 5, step), 2);
+        // Long drag across 2 cards jumps cleanly to target card on release
+        assert_eq!(resolve_carousel_drop_index(-620.0, 1, 5, step), 3);
+        // Dragging right moves back cleanly
+        assert_eq!(resolve_carousel_drop_index(310.0, 3, 5, step), 2);
     }
 }
