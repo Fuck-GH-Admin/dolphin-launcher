@@ -296,6 +296,12 @@ impl LinuxBackend {
                 if let Some(library_layout) = patch.library_layout {
                     guard.global.library_layout = library_layout.into();
                 }
+                if let Some(ui_scale) = patch.ui_scale {
+                    guard.global.ui_scale = ui_scale.into();
+                }
+                if let Some(font_size) = patch.font_size {
+                    guard.global.font_size = font_size.into();
+                }
                 if let Some(update_channel) = patch.update_channel {
                     guard.global.update_channel = Some(update_channel.into());
                 }

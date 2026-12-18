@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use dolphin_domain::{
-    AfterLaunchAction, BackendError, GlobalSettings, GraphicsApi, InstallCard, InstallDetails,
-    InstallSettings, UpdateChannel, WuwaQualityTier, XxmiSettings, is_version_synced,
+    AfterLaunchAction, BackendError, FontSize, GlobalSettings, GraphicsApi, InstallCard,
+    InstallDetails, InstallSettings, UiScale, UpdateChannel, WuwaQualityTier, XxmiSettings,
+    is_version_synced,
 };
 
 use crate::fs_ops::atomic_write_bytes;
@@ -143,6 +144,75 @@ impl From<PersistedLibraryLayoutMode> for dolphin_domain::LibraryLayoutMode {
     }
 }
 
+/// Persisted UI display scale preset serialized in `config.json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PersistedUiScale {
+    Compact85,
+    Small90,
+    #[default]
+    Default100,
+    Large110,
+    XLarge125,
+}
+
+impl From<UiScale> for PersistedUiScale {
+    fn from(value: UiScale) -> Self {
+        match value {
+            UiScale::Compact85 => Self::Compact85,
+            UiScale::Small90 => Self::Small90,
+            UiScale::Default100 => Self::Default100,
+            UiScale::Large110 => Self::Large110,
+            UiScale::XLarge125 => Self::XLarge125,
+        }
+    }
+}
+
+impl From<PersistedUiScale> for UiScale {
+    fn from(value: PersistedUiScale) -> Self {
+        match value {
+            PersistedUiScale::Compact85 => Self::Compact85,
+            PersistedUiScale::Small90 => Self::Small90,
+            PersistedUiScale::Default100 => Self::Default100,
+            PersistedUiScale::Large110 => Self::Large110,
+            PersistedUiScale::XLarge125 => Self::XLarge125,
+        }
+    }
+}
+
+/// Persisted UI font size preset serialized in `config.json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PersistedFontSize {
+    Small,
+    #[default]
+    Default,
+    Large,
+    ExtraLarge,
+}
+
+impl From<FontSize> for PersistedFontSize {
+    fn from(value: FontSize) -> Self {
+        match value {
+            FontSize::Small => Self::Small,
+            FontSize::Default => Self::Default,
+            FontSize::Large => Self::Large,
+            FontSize::ExtraLarge => Self::ExtraLarge,
+        }
+    }
+}
+
+impl From<PersistedFontSize> for FontSize {
+    fn from(value: PersistedFontSize) -> Self {
+        match value {
+            PersistedFontSize::Small => Self::Small,
+            PersistedFontSize::Default => Self::Default,
+            PersistedFontSize::Large => Self::Large,
+            PersistedFontSize::ExtraLarge => Self::ExtraLarge,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersistedGlobalSettings {
     #[serde(default)]
@@ -175,6 +245,10 @@ pub struct PersistedGlobalSettings {
     pub show_brand_logo: bool,
     #[serde(default)]
     pub library_layout: PersistedLibraryLayoutMode,
+    #[serde(default)]
+    pub ui_scale: PersistedUiScale,
+    #[serde(default)]
+    pub font_size: PersistedFontSize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update_channel: Option<PersistedUpdateChannel>,
     #[serde(default = "default_auto_check_updates")]
@@ -223,6 +297,8 @@ impl Default for PersistedGlobalSettings {
             show_navigation_guide: true,
             show_brand_logo: true,
             library_layout: PersistedLibraryLayoutMode::Grid,
+            ui_scale: PersistedUiScale::Default100,
+            font_size: PersistedFontSize::Default,
             update_channel: None,
             auto_check_updates: true,
             steamgriddb_api_key: String::new(),
@@ -249,6 +325,8 @@ impl From<&GlobalSettings> for PersistedGlobalSettings {
             show_navigation_guide: s.show_navigation_guide,
             show_brand_logo: s.show_brand_logo,
             library_layout: s.library_layout.into(),
+            ui_scale: s.ui_scale.into(),
+            font_size: s.font_size.into(),
             update_channel: Some(s.update_channel.into()),
             auto_check_updates: s.auto_check_updates,
             steamgriddb_api_key: s.steamgriddb_api_key.clone(),
@@ -283,6 +361,8 @@ impl PersistedGlobalSettings {
             show_navigation_guide: self.show_navigation_guide,
             show_brand_logo: self.show_brand_logo,
             library_layout: self.library_layout.into(),
+            ui_scale: self.ui_scale.into(),
+            font_size: self.font_size.into(),
             update_channel: self
                 .update_channel
                 .map(Into::into)
@@ -973,5 +1053,26 @@ mod tests {
         let roundtrip: PersistedInstallSettings = serde_json::from_str(&raw).expect("roundtrip");
         assert!(roundtrip.dolphin_hud);
         assert!(roundtrip.to_domain("wuwa-1", "/exe").enable_dolphin_hud);
+    }
+
+    #[test]
+    fn persisted_ui_scale_and_font_size_roundtrip_and_legacy_defaults() {
+        let legacy_json = r#"{"schema_version":1,"global":{},"installs":[]}"#;
+        let legacy: ConfigFileSchema =
+            serde_json::from_str(legacy_json).expect("deserialize legacy config");
+        let legacy_domain = legacy.global.to_domain();
+        assert_eq!(legacy_domain.ui_scale, dolphin_domain::UiScale::Default100);
+        assert_eq!(legacy_domain.font_size, dolphin_domain::FontSize::Default);
+
+        let mut domain = legacy_domain;
+        domain.ui_scale = dolphin_domain::UiScale::Large110;
+        domain.font_size = dolphin_domain::FontSize::ExtraLarge;
+        let persisted = PersistedGlobalSettings::from(&domain);
+        let serialized = serde_json::to_string(&persisted).expect("serialize");
+        let decoded: PersistedGlobalSettings =
+            serde_json::from_str(&serialized).expect("deserialize");
+        let roundtrip = decoded.to_domain();
+        assert_eq!(roundtrip.ui_scale, dolphin_domain::UiScale::Large110);
+        assert_eq!(roundtrip.font_size, dolphin_domain::FontSize::ExtraLarge);
     }
 }

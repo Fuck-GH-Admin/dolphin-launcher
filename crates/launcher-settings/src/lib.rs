@@ -2,8 +2,8 @@
 //! for global launcher settings.
 
 use dolphin_domain::{
-    AfterLaunchAction, GlobalSettings, GlobalSettingsPatch, PrefixEntryInfo, UpdateChannel,
-    XxmiDeleteMode, XxmiPackageId,
+    AfterLaunchAction, FontSize, GlobalSettings, GlobalSettingsPatch, PrefixEntryInfo, UiScale,
+    UpdateChannel, XxmiDeleteMode, XxmiPackageId,
 };
 
 /// Validates download workers count string (`1..=8`).
@@ -67,6 +67,9 @@ pub fn validate_speed_limit_kbps(val: &str) -> Result<u64, &'static str> {
 /// Computes which settings child inputs changed relative to the last synced baseline.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SettingsSyncDiff {
+    pub locale: Option<String>,
+    pub ui_scale: Option<UiScale>,
+    pub font_size: Option<FontSize>,
     pub after_launch: Option<AfterLaunchAction>,
     pub download_workers: Option<u8>,
     pub max_download_speed_kbps: Option<u64>,
@@ -85,7 +88,10 @@ pub struct SettingsSyncDiff {
 impl SettingsSyncDiff {
     /// Returns `true` if any field displayed in the settings panel changed.
     fn has_panel_changes(&self) -> bool {
-        self.after_launch.is_some()
+        self.locale.is_some()
+            || self.ui_scale.is_some()
+            || self.font_size.is_some()
+            || self.after_launch.is_some()
             || self.download_workers.is_some()
             || self.max_download_speed_kbps.is_some()
             || self.default_install_dir.is_some()
@@ -107,6 +113,9 @@ pub fn compute_settings_sync_diff(
     next: &GlobalSettings,
 ) -> SettingsSyncDiff {
     SettingsSyncDiff {
+        locale: (prev.locale != next.locale).then(|| next.locale.clone()),
+        ui_scale: (prev.ui_scale != next.ui_scale).then_some(next.ui_scale),
+        font_size: (prev.font_size != next.font_size).then_some(next.font_size),
         after_launch: (prev.after_launch != next.after_launch).then_some(next.after_launch),
         download_workers: (prev.download_workers != next.download_workers)
             .then_some(next.download_workers),
@@ -465,6 +474,58 @@ impl LauncherSettingsState {
         })
     }
 
+    /// Returns the configured launcher locale in the last synced baseline.
+    pub fn locale(&self) -> &str {
+        &self.last_synced_settings.locale
+    }
+
+    /// Updates `locale` baseline and returns a patch when changed.
+    pub fn set_locale(&mut self, locale: impl Into<String>) -> Option<GlobalSettingsPatch> {
+        let locale = locale.into();
+        if self.last_synced_settings.locale == locale {
+            return None;
+        }
+        self.last_synced_settings.locale = locale.clone();
+        Some(GlobalSettingsPatch {
+            locale: Some(locale),
+            ..Default::default()
+        })
+    }
+
+    /// Returns the configured UI display scale in the last synced baseline.
+    pub fn ui_scale(&self) -> UiScale {
+        self.last_synced_settings.ui_scale
+    }
+
+    /// Updates `ui_scale` baseline and returns a patch when changed.
+    pub fn set_ui_scale(&mut self, scale: UiScale) -> Option<GlobalSettingsPatch> {
+        if self.last_synced_settings.ui_scale == scale {
+            return None;
+        }
+        self.last_synced_settings.ui_scale = scale;
+        Some(GlobalSettingsPatch {
+            ui_scale: Some(scale),
+            ..Default::default()
+        })
+    }
+
+    /// Returns the configured UI font size in the last synced baseline.
+    pub fn font_size(&self) -> FontSize {
+        self.last_synced_settings.font_size
+    }
+
+    /// Updates `font_size` baseline and returns a patch when changed.
+    pub fn set_font_size(&mut self, size: FontSize) -> Option<GlobalSettingsPatch> {
+        if self.last_synced_settings.font_size == size {
+            return None;
+        }
+        self.last_synced_settings.font_size = size;
+        Some(GlobalSettingsPatch {
+            font_size: Some(size),
+            ..Default::default()
+        })
+    }
+
     /// Returns the configured launcher update channel in the last synced baseline.
     pub fn update_channel(&self) -> UpdateChannel {
         self.last_synced_settings.update_channel
@@ -738,6 +799,9 @@ mod tests {
         assert_eq!(
             diff,
             SettingsSyncDiff {
+                locale: None,
+                ui_scale: None,
+                font_size: None,
                 after_launch: Some(AfterLaunchAction::ExitLauncher),
                 download_workers: None,
                 max_download_speed_kbps: Some(25_000),
@@ -1131,5 +1195,59 @@ mod tests {
             delete_xxmi_package_warning_message(XxmiPackageId::Gimi, XxmiDeleteMode::CleanRemove);
         assert!(warn_clean.contains("GIMI"));
         assert!(warn_clean.contains("Mods/"));
+    }
+
+    #[test]
+    fn settings_state_tracks_locale_ui_scale_and_font_size_diffs() {
+        let mut state = LauncherSettingsState::default();
+        assert_eq!(state.locale(), "en_US");
+        assert_eq!(state.ui_scale(), dolphin_domain::UiScale::Default100);
+        assert_eq!(state.font_size(), dolphin_domain::FontSize::Default);
+
+        assert_eq!(state.set_locale("en_US"), None);
+        assert_eq!(
+            state.set_locale("id_ID"),
+            Some(GlobalSettingsPatch {
+                locale: Some("id_ID".into()),
+                ..Default::default()
+            })
+        );
+        assert_eq!(state.locale(), "id_ID");
+
+        assert_eq!(state.set_ui_scale(dolphin_domain::UiScale::Default100), None);
+        assert_eq!(
+            state.set_ui_scale(dolphin_domain::UiScale::Compact85),
+            Some(GlobalSettingsPatch {
+                ui_scale: Some(dolphin_domain::UiScale::Compact85),
+                ..Default::default()
+            })
+        );
+        assert_eq!(state.ui_scale(), dolphin_domain::UiScale::Compact85);
+
+        assert_eq!(state.set_font_size(dolphin_domain::FontSize::Default), None);
+        assert_eq!(
+            state.set_font_size(dolphin_domain::FontSize::Large),
+            Some(GlobalSettingsPatch {
+                font_size: Some(dolphin_domain::FontSize::Large),
+                ..Default::default()
+            })
+        );
+        assert_eq!(state.font_size(), dolphin_domain::FontSize::Large);
+
+        let next = GlobalSettings {
+            locale: "ja_JP".into(),
+            ui_scale: dolphin_domain::UiScale::XLarge125,
+            font_size: dolphin_domain::FontSize::ExtraLarge,
+            ..state.last_synced_settings().clone()
+        };
+        let diff = state
+            .sync_from_session(&next)
+            .expect("should detect locale, ui_scale, and font_size diff");
+        assert_eq!(diff.locale.as_deref(), Some("ja_JP"));
+        assert_eq!(diff.ui_scale, Some(dolphin_domain::UiScale::XLarge125));
+        assert_eq!(diff.font_size, Some(dolphin_domain::FontSize::ExtraLarge));
+        assert_eq!(state.locale(), "ja_JP");
+        assert_eq!(state.ui_scale(), dolphin_domain::UiScale::XLarge125);
+        assert_eq!(state.font_size(), dolphin_domain::FontSize::ExtraLarge);
     }
 }

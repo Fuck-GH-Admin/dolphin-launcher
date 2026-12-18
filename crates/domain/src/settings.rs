@@ -387,6 +387,79 @@ impl LibraryLayoutMode {
     }
 }
 
+/// Global UI display scale preset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum UiScale {
+    Compact85,
+    Small90,
+    #[default]
+    Default100,
+    Large110,
+    XLarge125,
+}
+
+impl UiScale {
+    pub const ALL: [Self; 5] = [
+        Self::Compact85,
+        Self::Small90,
+        Self::Default100,
+        Self::Large110,
+        Self::XLarge125,
+    ];
+
+    pub const fn factor(self) -> f32 {
+        match self {
+            Self::Compact85 => 0.85,
+            Self::Small90 => 0.90,
+            Self::Default100 => 1.00,
+            Self::Large110 => 1.10,
+            Self::XLarge125 => 1.25,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Compact85 => "85%",
+            Self::Small90 => "90%",
+            Self::Default100 => "100%",
+            Self::Large110 => "110%",
+            Self::XLarge125 => "125%",
+        }
+    }
+}
+
+/// Global UI font size preset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum FontSize {
+    Small,
+    #[default]
+    Default,
+    Large,
+    ExtraLarge,
+}
+
+impl FontSize {
+    pub const ALL: [Self; 4] = [Self::Small, Self::Default, Self::Large, Self::ExtraLarge];
+
+    pub const fn factor(self) -> f32 {
+        match self {
+            Self::Small => 0.90,
+            Self::Default => 1.00,
+            Self::Large => 1.12,
+            Self::ExtraLarge => 1.25,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Small => "Small",
+            Self::Default => "Default",
+            Self::Large => "Large",
+            Self::ExtraLarge => "XL",
+        }
+    }
+}
+
 /// Application-wide global settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GlobalSettings {
@@ -404,6 +477,8 @@ pub struct GlobalSettings {
     pub show_navigation_guide: bool,
     pub show_brand_logo: bool,
     pub library_layout: LibraryLayoutMode,
+    pub ui_scale: UiScale,
+    pub font_size: FontSize,
     pub update_channel: UpdateChannel,
     pub auto_check_updates: bool,
     pub steamgriddb_api_key: String,
@@ -434,6 +509,8 @@ impl Default for GlobalSettings {
             show_navigation_guide: true,
             show_brand_logo: true,
             library_layout: LibraryLayoutMode::Grid,
+            ui_scale: UiScale::Default100,
+            font_size: FontSize::Default,
             update_channel: UpdateChannel::Beta,
             auto_check_updates: true,
             steamgriddb_api_key: String::new(),
@@ -459,6 +536,8 @@ pub struct GlobalSettingsPatch {
     pub show_navigation_guide: Option<bool>,
     pub show_brand_logo: Option<bool>,
     pub library_layout: Option<LibraryLayoutMode>,
+    pub ui_scale: Option<UiScale>,
+    pub font_size: Option<FontSize>,
     pub update_channel: Option<UpdateChannel>,
     pub auto_check_updates: Option<bool>,
     pub steamgriddb_api_key: Option<String>,
@@ -719,5 +798,40 @@ mod tests {
             ),
             vec!["-dx11".to_string(), "-windowed".to_string()]
         );
+    }
+
+    #[test]
+    fn ui_scale_and_font_size_factors_and_defaults() {
+        assert_eq!(UiScale::default(), UiScale::Default100);
+        assert_eq!(UiScale::ALL.len(), 5);
+        assert_eq!(UiScale::Compact85.factor(), 0.85);
+        assert_eq!(UiScale::Small90.factor(), 0.90);
+        assert_eq!(UiScale::Default100.factor(), 1.00);
+        assert_eq!(UiScale::Large110.factor(), 1.10);
+        assert_eq!(UiScale::XLarge125.factor(), 1.25);
+        assert_eq!(UiScale::Compact85.label(), "85%");
+        assert_eq!(UiScale::Small90.label(), "90%");
+        assert_eq!(UiScale::Default100.label(), "100%");
+        assert_eq!(UiScale::Large110.label(), "110%");
+        assert_eq!(UiScale::XLarge125.label(), "125%");
+
+        assert_eq!(FontSize::default(), FontSize::Default);
+        assert_eq!(FontSize::ALL.len(), 4);
+        assert_eq!(FontSize::Small.factor(), 0.90);
+        assert_eq!(FontSize::Default.factor(), 1.00);
+        assert_eq!(FontSize::Large.factor(), 1.12);
+        assert_eq!(FontSize::ExtraLarge.factor(), 1.25);
+        assert_eq!(FontSize::Small.label(), "Small");
+        assert_eq!(FontSize::Default.label(), "Default");
+        assert_eq!(FontSize::Large.label(), "Large");
+        assert_eq!(FontSize::ExtraLarge.label(), "XL");
+
+        let defaults = GlobalSettings::default();
+        assert_eq!(defaults.ui_scale, UiScale::Default100);
+        assert_eq!(defaults.font_size, FontSize::Default);
+
+        let patch = GlobalSettingsPatch::default();
+        assert_eq!(patch.ui_scale, None);
+        assert_eq!(patch.font_size, None);
     }
 }
