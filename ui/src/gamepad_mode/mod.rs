@@ -859,6 +859,17 @@ impl GamepadShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.global_hud.read(cx).is_hud_preview_lightbox_open(cx) {
+            if cmd == GamepadCommand::Back {
+                self.global_hud
+                    .update(cx, |hud, cx| hud.close_hud_preview_lightbox(cx));
+                self.play_sfx(Some(UiSfxKind::Back));
+                self.focus_handle.focus(window, cx);
+                cx.notify();
+            }
+            return true;
+        }
+
         let cards = build_card_refs(self.library.read(cx));
         let game_count = cards.len();
         let prev_idx = self.controller.focused_index();

@@ -18,7 +18,7 @@ use dolphin_gamepad::{
     Direction, GamepadCommand, GamepadFocusGate, GamepadServiceEvent, InputMode,
 };
 use dolphin_gamepad_ui_ctrl::GamepadSurface;
-use dolphin_ui_sfx::UiSfxEngine;
+use dolphin_ui_sfx::{UiSfxEngine, UiSfxKind};
 use dolphin_video_player::VideoOverlayPhase;
 
 use crate::UiSfxGlobal;
@@ -99,6 +99,7 @@ pub struct RootShell {
     gamepad_gate: Arc<GamepadFocusGate>,
     gamepad_task: Option<Task<()>>,
     displayed_gamepad_mode: bool,
+    last_displayed_gamepad_mode: bool,
     video_transitions_enabled: bool,
     video_overlay: VideoOverlayHost,
 }
@@ -544,6 +545,7 @@ impl RootShell {
             gamepad_gate,
             gamepad_task: None,
             displayed_gamepad_mode,
+            last_displayed_gamepad_mode: displayed_gamepad_mode,
             video_transitions_enabled,
             video_overlay,
         }
@@ -757,6 +759,18 @@ impl RootShell {
             }
         } else if crate::gamepad::set_directional_focus_visible(true, cx) {
             cx.notify();
+        }
+
+        if self.global_hud.read(cx).is_hud_preview_lightbox_open(cx) {
+            if cmd == GamepadCommand::Back {
+                self.global_hud
+                    .update(cx, |hud, cx| hud.close_hud_preview_lightbox(cx));
+                crate::play_ui_sfx(cx, UiSfxKind::Back);
+                let overlay = self.last_active_overlay.clone();
+                self.focus_active_overlay(&overlay, window, cx);
+                cx.notify();
+            }
+            return true;
         }
 
         if !self._session.read(cx).global_settings.setup_completed {
@@ -1133,6 +1147,9 @@ impl Render for RootShell {
             ActiveOverlay::None
         };
 
+        let mode_switched = self.displayed_gamepad_mode != self.last_displayed_gamepad_mode;
+        self.last_displayed_gamepad_mode = self.displayed_gamepad_mode;
+
         let stale_input_focus = self
             .global_hud
             .read(cx)
@@ -1142,9 +1159,15 @@ impl Render for RootShell {
         let transfer_to_gamepad = self.displayed_gamepad_mode
             && current_overlay == ActiveOverlay::None
             && self.focus_handle.is_focused(window);
-        if current_overlay != self.last_active_overlay
+        let transfer_to_classic = !self.displayed_gamepad_mode
+            && current_overlay == ActiveOverlay::None
+            && !self.global_hud.read(cx).is_drawer_open()
+            && !self.focus_handle.contains_focused(window, cx);
+        if mode_switched
+            || current_overlay != self.last_active_overlay
             || stale_input_focus
             || transfer_to_gamepad
+            || transfer_to_classic
             || window.focused(cx).is_none()
         {
             self.last_active_overlay = current_overlay.clone();
