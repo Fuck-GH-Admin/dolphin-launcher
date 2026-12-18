@@ -74,13 +74,23 @@ pub fn format_clock_12h(dt: chrono::DateTime<Local>) -> String {
 
 /// Renders a subtle non-interactive top black vignette scrim so top-right badges stay crisp
 /// over bright artwork. Starts at `left_inset` (`sidebar_width` in Classic Mode, `0` in Gamepad Mode).
-pub fn render_top_scrim(left_inset: Pixels, t: &DesignTokens) -> AnyElement {
+pub fn render_top_scrim(
+    left_inset: Pixels,
+    top_corners: (bool, bool),
+    t: &DesignTokens,
+) -> AnyElement {
+    let radius = dolphin_components::tokens::csd::corner_radius(t);
+    let (round_tl, round_tr) = top_corners;
     div()
         .absolute()
         .top_0()
         .left(left_inset)
         .right_0()
         .h(t.scale.gamepad_top_scrim_height())
+        .when(round_tl && left_inset == Pixels::ZERO, |d| {
+            d.rounded_tl(radius)
+        })
+        .when(round_tr, |d| d.rounded_tr(radius))
         .bg(linear_gradient(
             180.0,
             linear_color_stop(t.colors.bg_overlay_dim, 0.0),

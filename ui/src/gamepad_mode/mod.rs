@@ -2287,6 +2287,10 @@ impl Render for GamepadShell {
                     .child(render_controller_guide_bar(
                         surface,
                         current_input_mode(cx),
+                        {
+                            let geom = crate::root_shell::window_chrome::WindowChromeGeometry::from_window(window);
+                            (geom.rounded_corners[3], geom.rounded_corners[2])
+                        },
                         move |_, cx| {
                             guide_settings_entity.update(cx, |this, cx| {
                                 if this.is_morphing() {

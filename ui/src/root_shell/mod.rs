@@ -7,13 +7,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     ParentElement, Point, Render, ResizeEdge, Styled, Task, Window, div,
 };
 use dolphin_backend_api::LauncherBackend;
-use dolphin_components::tokens::{DesignTokens, ThemeExt};
+use dolphin_components::tokens::{DesignTokens, ThemeExt, csd};
 use dolphin_domain::{ActivePopup, MainView, RunningState};
 use dolphin_game_focus::GameFocusController;
 use dolphin_gamepad::{
@@ -1057,7 +1058,11 @@ impl RootShell {
         }
     }
 
-    fn render_classic_guide_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_classic_guide_bar(
+        &self,
+        bottom_corners: (bool, bool),
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if self.displayed_gamepad_mode
             || !self._session.read(cx).global_settings.show_navigation_guide
         {
@@ -1085,9 +1090,9 @@ impl RootShell {
             });
         };
         let bar = if surface == GamepadSurface::Home {
-            render_classic_home_guide_bar(current_input_mode(cx), on_open_settings, &t)
+            render_classic_home_guide_bar(current_input_mode(cx), bottom_corners, on_open_settings, &t)
         } else {
-            render_controller_guide_bar(surface, current_input_mode(cx), on_open_settings, &t)
+            render_controller_guide_bar(surface, current_input_mode(cx), bottom_corners, on_open_settings, &t)
         };
         Some(
             div()
@@ -1153,6 +1158,8 @@ impl Render for RootShell {
 
         let t = *cx.tokens();
         let chrome_geom = WindowChromeGeometry::from_window(window);
+        let radius = csd::corner_radius(&t);
+        let [r_tl, r_tr, r_br, r_bl] = chrome_geom.rounded_corners;
         let ambient_paused =
             self._session.read(cx).running_state != RunningState::Idle || !window.is_window_active();
         self.background_stage.update(cx, |stage, cx| {
@@ -1179,6 +1186,10 @@ impl Render for RootShell {
                 .size_full()
                 .relative()
                 .overflow_hidden()
+                .when(r_tl, |d| d.rounded_tl(radius))
+                .when(r_tr, |d| d.rounded_tr(radius))
+                .when(r_br, |d| d.rounded_br(radius))
+                .when(r_bl, |d| d.rounded_bl(radius))
                 .bg(t.colors.bg_canvas)
                 .capture_any_mouse_down(cx.listener(|_this, _ev: &MouseDownEvent, _w, cx| {
                     if set_input_mode(InputMode::Pointer, None, cx) {
@@ -1272,6 +1283,10 @@ impl Render for RootShell {
             .size_full()
             .relative()
             .overflow_hidden()
+            .when(r_tl, |d| d.rounded_tl(radius))
+            .when(r_tr, |d| d.rounded_tr(radius))
+            .when(r_br, |d| d.rounded_br(radius))
+            .when(r_bl, |d| d.rounded_bl(radius))
             .bg(t.colors.bg_canvas)
             .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _w, cx| {
                 if this.video_overlay.is_active() {
@@ -1482,7 +1497,7 @@ impl Render for RootShell {
             } else {
                 t.scale.sidebar_width()
             };
-            root = root.child(render_top_scrim(left_inset, &t));
+            root = root.child(render_top_scrim(left_inset, (r_tl, r_tr), &t));
         }
 
         if self.displayed_gamepad_mode {
@@ -1637,7 +1652,7 @@ impl Render for RootShell {
             ));
         }
 
-        if let Some(guide_bar) = self.render_classic_guide_bar(cx) {
+        if let Some(guide_bar) = self.render_classic_guide_bar((r_bl, r_br), cx) {
             root = root.child(guide_bar);
         }
 

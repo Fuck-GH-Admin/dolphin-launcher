@@ -23,7 +23,7 @@ pub struct WindowChromeGeometry {
     pub outer_insets: Edges<bool>,
     /// Corner rounding flags in `[top_left, top_right, bottom_right, bottom_left]` order.
     pub rounded_corners: [bool; 4],
-    pub apply_shadow_and_border: bool,
+    pub apply_border: bool,
     pub client_inset_enabled: bool,
 }
 
@@ -48,7 +48,7 @@ impl WindowChromeGeometry {
                 tiling: Tiling::tiled(),
                 outer_insets: Edges::all(false),
                 rounded_corners: [false; 4],
-                apply_shadow_and_border: false,
+                apply_border: false,
                 client_inset_enabled: false,
             };
         };
@@ -61,22 +61,12 @@ impl WindowChromeGeometry {
         };
         let is_floating_untiled = !flush_edges && !tiling.is_tiled();
 
-        let outer_insets = if is_floating_untiled {
-            Edges::all(true)
-        } else {
-            Edges::all(false)
-        };
+        let outer_insets = Edges::all(false);
 
-        let rounded_corners = if flush_edges {
-            [false; 4]
-        } else {
-            [
-                !tiling.top && !tiling.left,
-                !tiling.top && !tiling.right,
-                !tiling.bottom && !tiling.right,
-                !tiling.bottom && !tiling.left,
-            ]
-        };
+        // GPUI 0.3.0 ContentMask is strictly rectangular, so keep client corners flush 0px
+        // to avoid corner bleed on ObjectFit::Cover artwork, video overlays, and backdrop blurs;
+        // compositors (Hyprland, Niri, KDE) still apply external rounding cleanly.
+        let rounded_corners = [false; 4];
 
         let show_window_buttons = !is_fullscreen;
 
@@ -91,8 +81,8 @@ impl WindowChromeGeometry {
             tiling,
             outer_insets,
             rounded_corners,
-            apply_shadow_and_border: is_floating_untiled,
-            client_inset_enabled: is_floating_untiled,
+            apply_border: is_floating_untiled,
+            client_inset_enabled: false,
         }
     }
 
@@ -323,17 +313,27 @@ pub fn wrap_with_window_chrome(
         .size_full()
         .relative()
         .overflow_hidden()
-        .bg(t.colors.bg_canvas)
+        .bg(t.colors.transparent)
         .when(r_tl, |d| d.rounded_tl(radius))
         .when(r_tr, |d| d.rounded_tr(radius))
         .when(r_br, |d| d.rounded_br(radius))
         .when(r_bl, |d| d.rounded_bl(radius))
-        .when(geom.apply_shadow_and_border, |d| {
-            d.border_1()
-                .border_color(t.colors.border_subtle)
-                .shadow(csd::floating_window_shadow(t))
-        })
-        .child(inner_root);
+        .child(inner_root)
+        .when(geom.apply_border, |d| {
+            // Crisp hairline border painted on top of full-bleed rounded artwork
+            d.child(
+                div()
+                    .id("csd_window_border_overlay")
+                    .absolute()
+                    .inset_0()
+                    .when(r_tl, |b| b.rounded_tl(radius))
+                    .when(r_tr, |b| b.rounded_tr(radius))
+                    .when(r_br, |b| b.rounded_br(radius))
+                    .when(r_bl, |b| b.rounded_bl(radius))
+                    .border_1()
+                    .border_color(t.colors.border_subtle),
+            )
+        });
 
     let mut outer = div()
         .id("csd_outer_window_shell")
@@ -381,10 +381,10 @@ mod tests {
         assert!(geom.show_maximize);
         assert!(geom.show_close);
         assert!(geom.show_window_menu);
-        assert_eq!(geom.rounded_corners, [true, true, true, true]);
-        assert!(geom.apply_shadow_and_border);
-        assert!(geom.client_inset_enabled);
-        assert_eq!(geom.outer_insets, Edges::all(true));
+        assert_eq!(geom.rounded_corners, [false, false, false, false]);
+        assert!(geom.apply_border);
+        assert!(!geom.client_inset_enabled);
+        assert_eq!(geom.outer_insets, Edges::all(false));
     }
 
     #[test]
@@ -400,7 +400,7 @@ mod tests {
         assert!(max_geom.use_client_chrome);
         assert!(max_geom.show_window_buttons);
         assert_eq!(max_geom.rounded_corners, [false, false, false, false]);
-        assert!(!max_geom.apply_shadow_and_border);
+        assert!(!max_geom.apply_border);
         assert!(!max_geom.client_inset_enabled);
         assert_eq!(max_geom.outer_insets, Edges::all(false));
 
@@ -441,7 +441,7 @@ mod tests {
         assert!(!tiled.show_maximize);
         assert!(!tiled.show_window_menu);
         assert_eq!(tiled.rounded_corners, [false, false, false, false]);
-        assert!(!tiled.apply_shadow_and_border);
+        assert!(!tiled.apply_border);
         assert!(!tiled.client_inset_enabled);
     }
 
@@ -474,7 +474,7 @@ mod tests {
             false,
             all_controls(),
         );
-        assert_eq!(geom_left.rounded_corners, [false, true, true, false]);
+        assert_eq!(geom_left.rounded_corners, [false, false, false, false]);
     }
 
     #[test]

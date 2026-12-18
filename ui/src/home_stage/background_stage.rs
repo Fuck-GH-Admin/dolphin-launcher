@@ -5,13 +5,14 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui::prelude::FluentBuilder;
 use gpui::{
     Animation, AnimationExt, ColorExt, Context, ElementId, ImageSource, InteractiveElement,
     IntoElement, ObjectFit, ParentElement, Render, Styled, StyledImage, Task, Window, div,
     ease_out_quint, img, linear_color_stop, linear_gradient, relative,
 };
 use dolphin_components::ThemeExt;
-use dolphin_components::tokens::DesignTokens;
+use dolphin_components::tokens::{DesignTokens, csd};
 pub use dolphin_home_stage::background::MAX_BACKGROUND_IMAGE_CACHE;
 use dolphin_home_stage::background::{
     BackgroundChangeAction, BackgroundImageState, ImageLruCache,
@@ -362,6 +363,9 @@ impl Render for BackgroundStage {
             let _ = window.drop_image(retired);
         }
         let t = *cx.tokens();
+        let chrome_geom = crate::root_shell::window_chrome::WindowChromeGeometry::from_window(window);
+        let radius = csd::corner_radius(&t);
+        let [r_tl, r_tr, r_br, r_bl] = chrome_geom.rounded_corners;
 
         let mut root = div()
             .id("background_stage")
@@ -369,6 +373,10 @@ impl Render for BackgroundStage {
             .absolute()
             .inset_0()
             .overflow_hidden()
+            .when(r_tl, |d| d.rounded_tl(radius))
+            .when(r_tr, |d| d.rounded_tr(radius))
+            .when(r_br, |d| d.rounded_br(radius))
+            .when(r_bl, |d| d.rounded_bl(radius))
             .bg(linear_gradient(
                 135.0,
                 linear_color_stop(t.colors.bg_fallback_start, 0.0),
@@ -393,7 +401,11 @@ impl Render for BackgroundStage {
                     .child(
                         img(ImageSource::Render(prev_handle))
                             .size_full()
-                            .object_fit(ObjectFit::Cover),
+                            .object_fit(ObjectFit::Cover)
+                            .when(r_tl, |d| d.rounded_tl(radius))
+                            .when(r_tr, |d| d.rounded_tr(radius))
+                            .when(r_br, |d| d.rounded_br(radius))
+                            .when(r_bl, |d| d.rounded_bl(radius)),
                     ),
             );
         }
@@ -416,7 +428,11 @@ impl Render for BackgroundStage {
                         .child(
                             img(ImageSource::Render(active_handle))
                                 .size_full()
-                                .object_fit(ObjectFit::Cover),
+                                .object_fit(ObjectFit::Cover)
+                                .when(r_tl, |d| d.rounded_tl(radius))
+                                .when(r_tr, |d| d.rounded_tr(radius))
+                                .when(r_br, |d| d.rounded_br(radius))
+                                .when(r_bl, |d| d.rounded_bl(radius)),
                         )
                         .with_animation(
                             anim_id,
@@ -480,6 +496,8 @@ impl Render for BackgroundStage {
             .bottom_0()
             .left_0()
             .w_1_2()
+            .when(r_tl, |d| d.rounded_tl(radius))
+            .when(r_bl, |d| d.rounded_bl(radius))
             .bg(linear_gradient(
                 90.0,
                 linear_color_stop(t.colors.bg_overlay_dim, 0.0),
@@ -493,6 +511,8 @@ impl Render for BackgroundStage {
             .right_0()
             .bottom_0()
             .h_1_3()
+            .when(r_bl, |d| d.rounded_bl(radius))
+            .when(r_br, |d| d.rounded_br(radius))
             .bg(linear_gradient(
                 0.0,
                 linear_color_stop(t.colors.bg_overlay_dim, 0.0),

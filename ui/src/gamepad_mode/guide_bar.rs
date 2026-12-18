@@ -2,7 +2,8 @@ use gpui::{
     AnyElement, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     div, svg,
 };
-use dolphin_components::tokens::DesignTokens;
+use dolphin_components::tokens::{DesignTokens, csd};
+use gpui::prelude::FluentBuilder;
 use dolphin_gamepad::InputMode;
 use dolphin_gamepad_ui_ctrl::GamepadSurface;
 
@@ -170,27 +171,30 @@ pub fn classic_home_guide_prompts(input_mode: InputMode) -> (GuidePrompt, Vec<Gu
 /// Renders the persistent bottom guide bar for Classic Desktop Home Stage.
 pub fn render_classic_home_guide_bar(
     input_mode: InputMode,
+    bottom_corners: (bool, bool),
     on_open_settings: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     t: &DesignTokens,
 ) -> AnyElement {
     let (left_prompt, right_prompts) = classic_home_guide_prompts(input_mode);
-    render_guide_bar_layout(left_prompt, right_prompts, on_open_settings, t)
+    render_guide_bar_layout(left_prompt, right_prompts, bottom_corners, on_open_settings, t)
 }
 
 /// Renders the persistent bottom console controller/keyboard guide bar.
 pub fn render_controller_guide_bar(
     surface: GamepadSurface,
     input_mode: InputMode,
+    bottom_corners: (bool, bool),
     on_open_settings: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     t: &DesignTokens,
 ) -> AnyElement {
     let (left_prompt, right_prompts) = guide_prompts(surface, input_mode);
-    render_guide_bar_layout(left_prompt, right_prompts, on_open_settings, t)
+    render_guide_bar_layout(left_prompt, right_prompts, bottom_corners, on_open_settings, t)
 }
 
 fn render_guide_bar_layout(
     left_prompt: GuidePrompt,
     right_prompts: Vec<GuidePrompt>,
+    (round_bl, round_br): (bool, bool),
     on_open_settings: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     t: &DesignTokens,
 ) -> AnyElement {
@@ -207,12 +211,15 @@ fn render_guide_bar_layout(
         .on_click(move |_, window, cx| on_open_settings(window, cx))
         .child(render_guide_prompt(left_prompt, t));
 
+    let radius = csd::corner_radius(t);
     div()
         .id("gamepad-controller-guide-bar")
         .w_full()
         .h(t.scale.gamepad_guide_bar_height())
         .px(t.scale.space_xxl())
         .bg(t.colors.bg_hud_pill)
+        .when(round_bl, |d| d.rounded_bl(radius))
+        .when(round_br, |d| d.rounded_br(radius))
         .border_t_1()
         .border_color(t.colors.border_divider)
         .flex()

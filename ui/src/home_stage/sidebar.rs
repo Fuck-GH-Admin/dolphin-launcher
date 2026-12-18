@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use gpui::prelude::FluentBuilder;
 use gpui::{
     AppContext, Context, ElementId, Entity, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement,
@@ -11,7 +12,7 @@ use gpui::{
 };
 use dolphin_backend_api::LauncherBackend;
 use dolphin_domain::{InstallId, MainView};
-use dolphin_components::tokens::DesignTokens;
+use dolphin_components::tokens::{DesignTokens, csd};
 use dolphin_components::tooltip::{TooltipPlacement, TooltipWrapper};
 use dolphin_components::ThemeExt;
 
@@ -485,8 +486,11 @@ impl Sidebar {
 }
 
 impl Render for Sidebar {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *cx.tokens();
+        let chrome_geom = crate::root_shell::window_chrome::WindowChromeGeometry::from_window(window);
+        let radius = csd::corner_radius(&t);
+        let [r_tl, _, _, _] = chrome_geom.rounded_corners;
         let entries = self.dock_entries(cx);
 
         let rail = div()
@@ -502,6 +506,7 @@ impl Render for Sidebar {
             .gap(t.scale.space_xs())
             .py(t.scale.space_sm())
             .bg(t.colors.bg_sidebar)
+            .when(r_tl, |d| d.rounded_tl(radius))
             .border_r_1()
             .border_color(t.colors.border_divider);
 
