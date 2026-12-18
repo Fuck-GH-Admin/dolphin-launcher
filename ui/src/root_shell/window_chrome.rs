@@ -158,6 +158,9 @@ pub fn render_top_drag_strip(
 
     let slide_px = f32::from(csd::drag_hint_slide(t));
     let target_top = f32::from(csd::drag_pill_top(t));
+    let blur_radius = t.scale.drawer_backdrop_blur();
+    let glass_bg = t.colors.bg_detail_focus_dim;
+    let glass_border = t.colors.border_subtle;
     let anim_dur = t.motion.fast();
 
     let animated_hint: Option<AnyElement> = (pill_anim_gen > 0).then(|| {
@@ -166,9 +169,7 @@ pub fn render_top_drag_strip(
             .px(t.scale.space_sm())
             .py(t.scale.space_xxs())
             .rounded(t.radius.full)
-            .bg(t.colors.bg_overlay_dim.opacity(0.48))
             .border_1()
-            .border_color(t.colors.text_primary.opacity(0.18))
             .flex()
             .items_center()
             .gap(t.scale.space_xs())
@@ -191,7 +192,12 @@ pub fn render_top_drag_strip(
                 move |el, delta| {
                     let p = (if pill_hovered { delta } else { 1.0 - delta }).clamp(0.0, 1.0);
                     let y = -slide_px + (slide_px + target_top) * p;
-                    el.mt(Pixels::from(y)).opacity(p)
+                    // Never apply `.opacity(p)` on a `.backdrop_blur()` node in gpui-ce 0.3.0;
+                    // scale blur radius & glass tint alpha directly so text stays razor-sharp.
+                    el.mt(Pixels::from(y))
+                        .backdrop_blur(blur_radius * p)
+                        .bg(glass_bg.opacity(p))
+                        .border_color(glass_border.opacity(p))
                 },
             )
             .into_any_element()
