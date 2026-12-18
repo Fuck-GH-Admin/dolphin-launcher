@@ -2,6 +2,7 @@
 //! used by `GlobalHud` in both Classic Mode and Gamepad Mode.
 
 use dolphin_components::tokens::DesignTokens;
+use dolphin_components::LocaleExt;
 use gpui::{
     Animation, AnimationExt, AnyElement, ColorExt, Entity, InteractiveElement, IntoElement,
     MouseButton, ParentElement, Pixels, StatefulInteractiveElement, Styled, div, ease_out_quint,
@@ -86,6 +87,7 @@ pub fn render_downloads_drawer(
                 .relative()
                 .w_full()
                 .max_h(t.scale.gamepad_downloads_full_max_height())
+                .max_h_full()
                 .px(t.scale.space_xxl())
                 .pt(t.scale.space_lg())
                 .pb(t.scale.space_md())
@@ -108,10 +110,10 @@ pub fn render_downloads_drawer(
                         .justify_between()
                         .child(
                             div()
-                                .text_lg()
+                                .text_size(t.typography.lg())
                                 .font_weight(gpui::FontWeight::EXTRA_BOLD)
                                 .text_color(t.colors.text_primary)
-                                .child("Downloads & Queue"),
+                                .child(cx.tr("drawers.downloads_title")),
                         )
                         .child(
                             div()
@@ -139,10 +141,10 @@ pub fn render_downloads_drawer(
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(t.typography.xs())
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(t.colors.text_primary)
-                                        .child("Close"),
+                                        .child(cx.tr("common.close")),
                                 ),
                         ),
                 )
@@ -194,6 +196,7 @@ pub fn render_settings_drawer(
     bottom_inset: Pixels,
     on_close: impl Fn(&mut gpui::Window, &mut gpui::App) + Clone + 'static,
     t: &DesignTokens,
+    cx: &gpui::App,
 ) -> AnyElement {
     let slide_dur = t.motion.drawer_slide();
     let drawer_w = f32::from(t.scale.gamepad_settings_drawer_width());
@@ -231,6 +234,7 @@ pub fn render_settings_drawer(
                 .relative()
                 .w(t.scale.gamepad_settings_drawer_width())
                 .h_full()
+                .max_h_full()
                 .bg(t.colors.bg_canvas)
                 .border_r_1()
                 .border_color(t.colors.border_strong)
@@ -263,10 +267,10 @@ pub fn render_settings_drawer(
                                 )
                                 .child(
                                     div()
-                                        .text_base()
+                                        .text_size(t.typography.body())
                                         .font_weight(gpui::FontWeight::EXTRA_BOLD)
                                         .text_color(t.colors.text_primary)
-                                        .child("Settings"),
+                                        .child(cx.tr("drawers.settings_title")),
                                 ),
                         )
                         .child(
@@ -362,6 +366,7 @@ pub fn render_notifications_drawer(
                 .relative()
                 .w(t.scale.gamepad_notifications_drawer_width())
                 .max_h(t.scale.gamepad_notifications_drawer_max_height())
+                .max_h_full()
                 .p(t.scale.space_md())
                 .rounded(t.radius.card_gamepad())
                 .bg(t.colors.bg_canvas)
@@ -400,10 +405,10 @@ pub fn render_notifications_drawer(
                                 )
                                 .child(
                                     div()
-                                        .text_base()
+                                        .text_size(t.typography.body())
                                         .font_weight(gpui::FontWeight::EXTRA_BOLD)
                                         .text_color(t.colors.text_primary)
-                                        .child("Notifications"),
+                                        .child(cx.tr("drawers.notifications_title")),
                                 ),
                         )
                         .child(

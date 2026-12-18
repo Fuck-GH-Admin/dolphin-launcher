@@ -2,7 +2,9 @@
 
 use std::rc::Rc;
 
-use dolphin_components::{Button, ButtonSize, ButtonTone, DesignTokens, ThemeExt};
+use dolphin_components::{
+    ActiveLocale, Button, ButtonSize, ButtonTone, DesignTokens, LocaleExt, ThemeExt,
+};
 use dolphin_gamepad::GamepadCommand;
 use dolphin_notifications::{ToastNotification, format_copyable_log, format_utc_iso};
 use gpui::{
@@ -57,6 +59,8 @@ impl NotificationsPanel {
     pub fn new(session: Entity<SessionEntity>, cx: &mut Context<Self>) -> Self {
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<DesignTokens>(|_, cx| cx.notify())
+            .detach();
+        cx.observe_global::<ActiveLocale>(|_, cx| cx.notify())
             .detach();
         Self {
             session,
@@ -213,9 +217,10 @@ impl NotificationsPanel {
     fn open_log_dir(&mut self, cx: &mut Context<Self>) {
         let log_dir = self.session.read(cx).log_dir_path().to_path_buf();
         if let Err(err) = std::process::Command::new("xdg-open").arg(&log_dir).spawn() {
+            let failed_title = cx.tr("drawers.notifications_open_log_failed");
             self.session.update(cx, |sess, cx| {
                 sess.push_notification(
-                    "Failed to open log directory",
+                    failed_title,
                     true,
                     Some(err.to_string()),
                     "ui::log_dir",
@@ -335,8 +340,12 @@ impl NotificationsPanel {
                     .child(self.focus_ring(
                         ("global_notif_copy_focus", toast_id),
                         copy_target,
-                        Button::new(if is_copied { "Copied" } else { "Copy" })
-                            .id(("global_notif_copy_btn", toast_id))
+                        Button::new(if is_copied {
+                            cx.tr("common.copied")
+                        } else {
+                            cx.tr("common.copy")
+                        })
+                        .id(("global_notif_copy_btn", toast_id))
                             .tone(if is_copied {
                                 ButtonTone::Green
                             } else {
@@ -414,7 +423,7 @@ impl Render for NotificationsPanel {
                     .justify_center()
                     .text_size(t.typography.sm())
                     .text_color(t.colors.text_muted)
-                    .child("No notifications yet."),
+                    .child(cx.tr("drawers.notifications_empty")),
             );
         } else {
             for item in &history {
@@ -433,7 +442,7 @@ impl Render for NotificationsPanel {
             .child(self.focus_ring(
                 "global_notif_clear_all_focus",
                 NotificationsFocusTarget::ClearHistory,
-                Button::new("Clear All")
+                Button::new(cx.tr("drawers.notifications_clear_all"))
                     .id("global_notif_clear_all_btn")
                     .tone(ButtonTone::Danger)
                     .size(ButtonSize::Sm)
@@ -461,7 +470,7 @@ impl Render for NotificationsPanel {
             .child(self.focus_ring(
                 "global_notif_open_log_focus",
                 NotificationsFocusTarget::OpenLogDir,
-                Button::new("Open Log Directory")
+                Button::new(cx.tr("drawers.notifications_open_log_dir"))
                     .id("global_notif_open_log_btn")
                     .tone(ButtonTone::Secondary)
                     .size(ButtonSize::Sm)

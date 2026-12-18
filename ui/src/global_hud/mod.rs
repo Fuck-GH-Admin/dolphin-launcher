@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dolphin_backend_api::LauncherBackend;
-use dolphin_components::{DesignTokens, ThemeExt};
+use dolphin_components::{ActiveLocale, DesignTokens, ThemeExt};
 use dolphin_domain::RunningState;
 use dolphin_gamepad::GamepadCommand;
 use dolphin_ui_sfx::UiSfxKind;
@@ -98,6 +98,8 @@ impl GlobalHud {
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
         cx.observe(&settings_panel, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<DesignTokens>(|_, cx| cx.notify())
+            .detach();
+        cx.observe_global::<ActiveLocale>(|_, cx| cx.notify())
             .detach();
         cx.observe_global::<GamepadInputMode>(|_, cx| cx.notify())
             .detach();
@@ -289,7 +291,7 @@ impl GlobalHud {
         self.drawer_timer_task = None;
         self.downloads_panel
             .update(cx, |p, _| p.reset_gamepad_focus());
-        self.settings_panel.update(cx, |p, _| p.reset_state());
+        self.settings_panel.update(cx, |p, cx| p.reset_state(cx));
         self.notifications_panel
             .update(cx, |p, _| p.reset_gamepad_focus());
         cx.notify();
@@ -299,7 +301,7 @@ impl GlobalHud {
     /// before closing the drawer.
     pub fn is_capturing_back(&self, cx: &App) -> bool {
         matches!(self.active_drawer, Some(GlobalDrawer::Settings))
-            && self.settings_panel.read(cx).is_capturing_back()
+            && self.settings_panel.read(cx).is_capturing_back(cx)
     }
 
     /// Returns `true` when an embedded `TextInput` inside the active drawer is being edited.
@@ -615,6 +617,7 @@ impl Render for GlobalHud {
                     });
                 },
                 &t,
+                cx,
             ));
         }
 
@@ -795,13 +798,20 @@ mod tests {
                         hud.open_drawer(GlobalDrawer::Settings, cx);
                         assert!(hud.stale_input_focus_handles(cx).is_empty());
 
-                        // Navigate to SteamGridDbApiKey (index 6) & enter text edit
+                        // Navigate to SteamGridDbApiKey & enter text edit
+                        let key_idx = hud
+                            .settings_panel()
+                            .read(cx)
+                            .focus_rows(cx)
+                            .iter()
+                            .position(|r| matches!(r, SettingsRow::SteamGridDbApiKey))
+                            .expect("SteamGridDbApiKey row present");
                         assert!(hud.handle_gamepad_command(
                             GamepadCommand::Navigate(Direction::Right),
                             window,
                             cx
                         ));
-                        for _ in 0..6 {
+                        for _ in 0..key_idx {
                             assert!(hud.handle_gamepad_command(
                                 GamepadCommand::Navigate(Direction::Down),
                                 window,
@@ -869,7 +879,7 @@ mod tests {
                         let panel = hud.settings_panel().read(cx);
                         assert_eq!(panel.active_category(), SettingsCategory::General);
                         assert_eq!(panel.active_zone(), SettingsFocusZone::Content);
-                        assert!(panel.is_capturing_back());
+                        assert!(panel.is_capturing_back(cx));
                     })
                     .expect("update GlobalHud window");
                 });
@@ -919,7 +929,7 @@ mod tests {
                         hud.settings_panel()
                             .update(cx, |p, cx| p.open_hud_preview_lightbox(cx));
                         assert!(hud.settings_panel().read(cx).is_hud_preview_lightbox_open());
-                        assert!(hud.settings_panel().read(cx).is_capturing_back());
+                        assert!(hud.settings_panel().read(cx).is_capturing_back(cx));
                         assert!(hud.handle_gamepad_command(GamepadCommand::Back, window, cx));
                         assert!(!hud.settings_panel().read(cx).is_hud_preview_lightbox_open());
                     })

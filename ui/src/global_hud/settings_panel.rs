@@ -11,21 +11,22 @@ use gpui::{
 };
 use dolphin_app_state::format_bytes_compact;
 use dolphin_backend_api::LauncherBackend;
+use dolphin_components::select_dropdown::SelectDropdown;
 use dolphin_components::text_input::TextInput;
-use dolphin_components::{Button, ButtonSize, ButtonTone, DesignTokens, ThemeExt, ToggleSwitch};
+use dolphin_components::{
+    ActiveLocale, AppLocale, Button, ButtonSize, ButtonTone, DesignTokens, LocaleExt, ThemeExt,
+    ToggleSwitch,
+};
 use dolphin_domain::{
     AfterLaunchAction, AppUpdateOperationState, AppUpdateStatus, DolphinHudHealth,
-    DolphinHudOperationState, DolphinHudStatus, GlobalSettings, GlobalSettingsPatch,
+    DolphinHudOperationState, DolphinHudStatus, FontSize, GlobalSettings, GlobalSettingsPatch,
     NativeProtonStatus, ProtonHealth, ProtonOperationState, ReleaseChangelogEntry, RunningState,
-    UpdateChannel, XxmiDeleteMode,
+    UiScale, UpdateChannel, XxmiDeleteMode,
 };
 use dolphin_gamepad::{Direction, GamepadCommand};
 use dolphin_launcher_settings::{
-    LauncherSettingsState, XxmiDeletePrompt, after_launch_options,
-    delete_dolphin_hud_warning_message, delete_game_in_prefix_warning_message,
-    delete_prefix_warning_message, delete_xxmi_package_warning_message,
-    delete_xxmi_warning_message, format_speed_limit_label, step_download_workers,
-    step_speed_limit_kbps, xxmi_existing_data_reinstall_message,
+    LauncherSettingsState, XxmiDeletePrompt, after_launch_options, format_speed_limit_label,
+    step_download_workers, step_speed_limit_kbps,
 };
 
 use crate::entities::{LibraryEntity, SessionEntity};
@@ -141,11 +142,12 @@ fn open_launcher_logs_dir() {
     }
 }
 
-fn format_system_info_for_bug_report(
+fn format_system_info_for_bug_report_localized(
     launcher_version: &str,
     launcher_commit: &str,
     proton_version: Option<&str>,
     hud_version: Option<&str>,
+    locale: AppLocale,
 ) -> String {
     let distro = std::fs::read_to_string("/etc/os-release")
         .ok()
@@ -156,19 +158,45 @@ fn format_system_info_for_bug_report(
             })
         })
         .unwrap_or_else(|| "Linux".to_string());
+    let unknown = dolphin_i18n::tr(locale, "settings.about_distro_unknown");
     let session_type = std::env::var("XDG_SESSION_TYPE")
         .ok()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "unknown".to_string());
+        .unwrap_or_else(|| unknown.to_string());
     let launcher_line = if launcher_commit.trim().is_empty() {
         format!("v{launcher_version}")
     } else {
         format!("v{launcher_version} ({launcher_commit})")
     };
-    let proton_line = proton_version.unwrap_or("Not installed");
-    let hud_line = hud_version.unwrap_or("Not installed");
-    format!(
-        "Dolphin Launcher: {launcher_line}\nDolphin Proton: {proton_line}\nDolphin HUD: {hud_line}\nOS: {distro} ({session_type})"
+    let not_installed = dolphin_i18n::tr(locale, "settings.about_not_installed");
+    let proton_line = proton_version.unwrap_or(not_installed);
+    let hud_line = hud_version.unwrap_or(not_installed);
+    dolphin_i18n::tf(
+        locale,
+        "settings.about_sys_info_template",
+        &[
+            ("launcher_line", &launcher_line),
+            ("proton_line", proton_line),
+            ("hud_line", hud_line),
+            ("distro", &distro),
+            ("session_type", &session_type),
+        ],
+    )
+}
+
+#[cfg(test)]
+fn format_system_info_for_bug_report(
+    launcher_version: &str,
+    launcher_commit: &str,
+    proton_version: Option<&str>,
+    hud_version: Option<&str>,
+) -> String {
+    format_system_info_for_bug_report_localized(
+        launcher_version,
+        launcher_commit,
+        proton_version,
+        hud_version,
+        AppLocale::EnUs,
     )
 }
 
@@ -273,6 +301,21 @@ impl SettingsCategory {
         Self::About,
     ];
 
+    /// Stable non-localized slug used for GPUI element IDs so focus/hover state persists across language switches.
+    pub const fn id_slug(self) -> &'static str {
+        match self {
+            Self::General => "general",
+            Self::Downloads => "downloads",
+            Self::Storage => "storage",
+            Self::Proton => "proton",
+            Self::DolphinHud => "dolphin_hud",
+            Self::Prefixes => "prefixes",
+            Self::Xxmi => "xxmi",
+            Self::Updates => "updates",
+            Self::About => "about",
+        }
+    }
+
     /// Display label for the category rail item and content header.
     pub const fn label(self) -> &'static str {
         match self {
@@ -288,6 +331,21 @@ impl SettingsCategory {
         }
     }
 
+    /// Localized display label for the category rail item and content header.
+    pub fn localized_label(self, cx: &App) -> &'static str {
+        match self {
+            Self::General => cx.tr("settings.cat_general"),
+            Self::Downloads => cx.tr("settings.cat_downloads"),
+            Self::Storage => cx.tr("settings.cat_storage"),
+            Self::Proton => cx.tr("settings.cat_proton"),
+            Self::DolphinHud => cx.tr("settings.cat_dolphin_hud"),
+            Self::Prefixes => cx.tr("settings.cat_prefixes"),
+            Self::Xxmi => cx.tr("settings.cat_xxmi"),
+            Self::Updates => cx.tr("settings.cat_updates"),
+            Self::About => cx.tr("settings.cat_about"),
+        }
+    }
+
     /// Short subtitle shown under the category header.
     pub const fn description(self) -> &'static str {
         match self {
@@ -300,6 +358,21 @@ impl SettingsCategory {
             Self::Xxmi => "Official GitHub 3DMigoto mod loader packages and per-game toggles.",
             Self::Updates => "Update channel, startup check, and in-place launcher updates.",
             Self::About => "Project links, bug reports, game requests, and system info.",
+        }
+    }
+
+    /// Localized short subtitle shown under the category header.
+    pub fn localized_description(self, cx: &App) -> &'static str {
+        match self {
+            Self::General => cx.tr("settings.cat_general_desc"),
+            Self::Downloads => cx.tr("settings.cat_downloads_desc"),
+            Self::Storage => cx.tr("settings.cat_storage_desc"),
+            Self::Proton => cx.tr("settings.cat_proton_desc"),
+            Self::DolphinHud => cx.tr("settings.cat_dolphin_hud_desc"),
+            Self::Prefixes => cx.tr("settings.cat_prefixes_desc"),
+            Self::Xxmi => cx.tr("settings.cat_xxmi_desc"),
+            Self::Updates => cx.tr("settings.cat_updates_desc"),
+            Self::About => cx.tr("settings.cat_about_desc"),
         }
     }
 
@@ -330,6 +403,9 @@ pub enum SettingsFocusZone {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SettingsRow {
     GamepadModeUi,
+    Language,
+    UiScale,
+    FontSize,
     UiSoundEffects,
     StartupVideo,
     NavigationGuide,
@@ -386,6 +462,8 @@ impl SettingsRow {
         matches!(
             self,
             Self::GamepadModeUi
+                | Self::UiScale
+                | Self::FontSize
                 | Self::AfterLaunch
                 | Self::DownloadWorkers
                 | Self::SpeedLimit
@@ -406,6 +484,7 @@ pub struct SettingsPanel {
     inline_prompt_choice: usize,
 
     gamepad_mode_ui_toggle: Entity<ToggleSwitch>,
+    language_dropdown: Entity<SelectDropdown<AppLocale>>,
     ui_sound_effects_toggle: Entity<ToggleSwitch>,
     startup_video_toggle: Entity<ToggleSwitch>,
     navigation_guide_toggle: Entity<ToggleSwitch>,
@@ -438,6 +517,25 @@ impl SettingsPanel {
     ) -> Self {
         let initial_settings = session.read(cx).global_settings.clone();
 
+        let panel_weak = cx.entity().downgrade();
+        let initial_locale = AppLocale::from_code(&initial_settings.locale);
+        let language_dropdown = cx.new(|cx| {
+            let mut dd = SelectDropdown::new(
+                AppLocale::ALL.to_vec(),
+                |loc: &AppLocale| SharedString::from(loc.native_label()),
+                cx,
+            );
+            let idx = AppLocale::ALL.iter().position(|&l| l == initial_locale);
+            dd.set_selected_index(idx, cx);
+            let weak = panel_weak.clone();
+            dd.on_select = Some(Rc::new(move |loc: &AppLocale, _window, cx| {
+                let chosen = *loc;
+                let _ = weak.update(cx, |this, cx| {
+                    this.set_language(chosen, cx);
+                });
+            }));
+            dd
+        });
         let gamepad_mode_ui_toggle =
             cx.new(|_| ToggleSwitch::new(initial_settings.gamepad_mode_ui));
         let ui_sound_effects_toggle =
@@ -448,9 +546,9 @@ impl SettingsPanel {
             cx.new(|_| ToggleSwitch::new(initial_settings.show_navigation_guide));
         let brand_logo_toggle =
             cx.new(|_| ToggleSwitch::new(initial_settings.show_brand_logo));
+        let sgdb_placeholder = cx.tr("settings.general_sgdb_placeholder");
         let steamgriddb_api_key_input = cx.new(|cx| {
-            let mut input =
-                TextInput::new(cx).placeholder("Optional — Steam Store works without a key");
+            let mut input = TextInput::new(cx).placeholder(sgdb_placeholder);
             input.set_text(initial_settings.steamgriddb_api_key.clone(), cx);
             input
         });
@@ -460,7 +558,6 @@ impl SettingsPanel {
             cx.new(|_| ToggleSwitch::new(initial_settings.auto_check_updates));
 
         let initial_xxmi = session.read(cx).xxmi.clone();
-        let panel_weak = cx.entity().downgrade();
         let xxmi_master_toggle = cx.new(|_| {
             let weak = panel_weak.clone();
             ToggleSwitch::new(initial_xxmi.enabled).on_toggle(move |checked, _window, cx| {
@@ -566,6 +663,14 @@ impl SettingsPanel {
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<DesignTokens>(|_, cx| cx.notify())
             .detach();
+        cx.observe_global::<ActiveLocale>(|this, cx| {
+            let placeholder = cx.tr("settings.general_sgdb_placeholder");
+            this.steamgriddb_api_key_input.update(cx, |ti, cx| {
+                ti.set_placeholder(placeholder, cx);
+            });
+            cx.notify();
+        })
+        .detach();
 
         Self {
             backend,
@@ -577,6 +682,7 @@ impl SettingsPanel {
             focused_row: None,
             inline_prompt_choice: 0,
             gamepad_mode_ui_toggle,
+            language_dropdown,
             ui_sound_effects_toggle,
             startup_video_toggle,
             navigation_guide_toggle,
@@ -662,11 +768,17 @@ impl SettingsPanel {
     }
 
     /// Returns `true` when `Back` (`B` / `Esc`) should be captured by the panel rather than closing the drawer.
-    pub fn is_capturing_back(&self) -> bool {
+    pub fn is_capturing_back(&self, cx: &App) -> bool {
         self.hud_preview_lightbox_open
             || self.is_editing_text()
+            || self.language_dropdown.read(cx).is_open()
             || self.has_inline_confirmation()
             || self.active_zone == SettingsFocusZone::Content
+    }
+
+    /// Returns the embedded language selector dropdown entity.
+    pub fn language_dropdown(&self) -> &Entity<SelectDropdown<AppLocale>> {
+        &self.language_dropdown
     }
 
     /// Returns `true` when the Dolphin HUD overview preview lightbox is open.
@@ -690,8 +802,13 @@ impl SettingsPanel {
         }
     }
 
-    /// Dismisses active text-edit state, an inline confirmation banner, or steps back from `Content` to `Rail`.
+    /// Dismisses active text-edit state, an open dropdown, an inline confirmation banner, or steps back from `Content` to `Rail`.
     pub fn dismiss_back_capture(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.language_dropdown.read(cx).is_open() {
+            self.language_dropdown.update(cx, |dd, cx| dd.close(cx));
+            cx.notify();
+            return true;
+        }
         if self.text_edit.exit() {
             cx.notify();
             return true;
@@ -716,6 +833,7 @@ impl SettingsPanel {
         self.inline_prompt_choice = 0;
         self.hud_preview_lightbox_open = false;
         self.pending_scroll_to_focus = false;
+        self.language_dropdown.update(cx, |dd, cx| dd.close(cx));
         self.text_edit.reset();
         self.state.clear_all_delete_prompts();
         self.reset_content_scroll();
@@ -751,13 +869,14 @@ impl SettingsPanel {
     }
 
     /// Resets category, focus zone, inline confirmation, text-edit state, and cached bounds.
-    pub fn reset_state(&mut self) {
+    pub fn reset_state(&mut self, cx: &mut Context<Self>) {
         self.active_category = SettingsCategory::General;
         self.active_zone = SettingsFocusZone::Rail;
         self.focused_row = None;
         self.inline_prompt_choice = 0;
         self.hud_preview_lightbox_open = false;
         self.pending_scroll_to_focus = false;
+        self.language_dropdown.update(cx, |dd, cx| dd.close(cx));
         self.text_edit.reset();
         self.state.clear_all_delete_prompts();
         self.focus_bounds.borrow_mut().clear();
@@ -770,6 +889,9 @@ impl SettingsPanel {
             SettingsCategory::General => {
                 let mut rows = vec![
                     SettingsRow::GamepadModeUi,
+                    SettingsRow::Language,
+                    SettingsRow::UiScale,
+                    SettingsRow::FontSize,
                     SettingsRow::UiSoundEffects,
                     SettingsRow::StartupVideo,
                     SettingsRow::NavigationGuide,
@@ -972,6 +1094,44 @@ impl SettingsPanel {
             }
             return true;
         }
+        if self.language_dropdown.read(cx).is_open() {
+            match cmd {
+                GamepadCommand::Navigate(Direction::Up) => {
+                    self.language_dropdown.update(cx, |dd, cx| {
+                        dd.move_highlight(-1, cx);
+                    });
+                    return true;
+                }
+                GamepadCommand::Navigate(Direction::Down) => {
+                    self.language_dropdown.update(cx, |dd, cx| {
+                        dd.move_highlight(1, cx);
+                    });
+                    return true;
+                }
+                GamepadCommand::Navigate(Direction::Left | Direction::Right) => {
+                    return true;
+                }
+                GamepadCommand::Confirm => {
+                    if let Some(chosen) = self.language_dropdown.update(cx, |dd, cx| {
+                        let on_select = dd.on_select.take();
+                        let res = dd.confirm_highlighted(window, cx);
+                        dd.on_select = on_select;
+                        res
+                    }) {
+                        self.set_language(chosen, cx);
+                    }
+                    return true;
+                }
+                GamepadCommand::Back => {
+                    self.language_dropdown.update(cx, |dd, cx| {
+                        dd.close(cx);
+                    });
+                    cx.notify();
+                    return true;
+                }
+                _ => return true,
+            }
+        }
         if self.text_edit.is_editing() {
             if matches!(cmd, GamepadCommand::Back) {
                 return self.exit_text_edit(window, cx);
@@ -1116,6 +1276,7 @@ impl SettingsPanel {
             self.active_category = category;
             self.focused_row = None;
             self.pending_scroll_to_focus = false;
+            self.language_dropdown.update(cx, |dd, cx| dd.close(cx));
             self.text_edit.reset();
             self.state.clear_all_delete_prompts();
             self.inline_prompt_choice = 0;
@@ -1137,6 +1298,7 @@ impl SettingsPanel {
             self.active_category = next_cat;
             self.focused_row = None;
             self.pending_scroll_to_focus = false;
+            self.language_dropdown.update(cx, |dd, cx| dd.close(cx));
             self.text_edit.reset();
             self.state.clear_all_delete_prompts();
             self.inline_prompt_choice = 0;
@@ -1210,6 +1372,26 @@ impl SettingsPanel {
         cx: &mut Context<Self>,
     ) {
         match row {
+            SettingsRow::UiScale => {
+                let current = self.state.ui_scale();
+                let idx = UiScale::ALL
+                    .iter()
+                    .position(|&s| s == current)
+                    .unwrap_or(2) as isize;
+                let next_idx =
+                    (idx + isize::from(delta)).clamp(0, UiScale::ALL.len() as isize - 1) as usize;
+                self.set_ui_scale(UiScale::ALL[next_idx], cx);
+            }
+            SettingsRow::FontSize => {
+                let current = self.state.font_size();
+                let idx = FontSize::ALL
+                    .iter()
+                    .position(|&s| s == current)
+                    .unwrap_or(1) as isize;
+                let next_idx =
+                    (idx + isize::from(delta)).clamp(0, FontSize::ALL.len() as isize - 1) as usize;
+                self.set_font_size(FontSize::ALL[next_idx], cx);
+            }
             SettingsRow::AfterLaunch => {
                 let options = after_launch_options();
                 let current = self.state.after_launch();
@@ -1260,6 +1442,28 @@ impl SettingsPanel {
                     cx.notify();
                 });
                 self.set_gamepad_mode_ui(next, cx);
+            }
+            SettingsRow::Language => {
+                self.language_dropdown.update(cx, |dd, cx| {
+                    if dd.is_open() {
+                        dd.close(cx);
+                    } else {
+                        dd.open_menu(cx);
+                    }
+                });
+                cx.notify();
+            }
+            SettingsRow::UiScale => {
+                let current = self.state.ui_scale();
+                let idx = UiScale::ALL.iter().position(|&s| s == current).unwrap_or(2);
+                let next_idx = (idx + 1) % UiScale::ALL.len();
+                self.set_ui_scale(UiScale::ALL[next_idx], cx);
+            }
+            SettingsRow::FontSize => {
+                let current = self.state.font_size();
+                let idx = FontSize::ALL.iter().position(|&s| s == current).unwrap_or(1);
+                let next_idx = (idx + 1) % FontSize::ALL.len();
+                self.set_font_size(FontSize::ALL[next_idx], cx);
             }
             SettingsRow::UiSoundEffects => {
                 let next = !self.ui_sound_effects_toggle.read(cx).checked;
@@ -1658,6 +1862,13 @@ impl SettingsPanel {
         let sgdb_changed =
             self.state.last_synced_settings().steamgriddb_api_key != next.steamgriddb_api_key;
         if let Some(diff) = self.state.sync_from_session(next) {
+            if let Some(ref locale_code) = diff.locale {
+                let loc = AppLocale::from_code(locale_code);
+                let idx = AppLocale::ALL.iter().position(|&l| l == loc);
+                self.language_dropdown.update(cx, |dd, cx| {
+                    dd.set_selected_index(idx, cx);
+                });
+            }
             if let Some(allow) = diff.allow_downloads_while_playing {
                 self.allow_downloads_while_playing_toggle.update(cx, |t, cx| {
                     t.checked = allow;
@@ -1745,7 +1956,57 @@ impl SettingsPanel {
             sess.global_settings.gamepad_mode_ui = enabled;
             cx.notify();
         });
-        self.spawn_update_global_settings(patch, "Failed to update Gamepad Mode UI setting", cx);
+        let err_title = cx.tr("settings.general_interface_mode_err");
+        self.spawn_update_global_settings(patch, err_title, cx);
+        cx.notify();
+    }
+
+    fn set_language(&mut self, locale: AppLocale, cx: &mut Context<Self>) {
+        let idx = AppLocale::ALL.iter().position(|&l| l == locale);
+        self.language_dropdown.update(cx, |dd, cx| {
+            if dd.selected_index != idx {
+                dd.set_selected_index(idx, cx);
+            }
+            if dd.is_open() {
+                dd.close(cx);
+            }
+        });
+        let code = locale.code().to_string();
+        let Some(patch) = self.state.set_locale(code.clone()) else {
+            return;
+        };
+        self.session.update(cx, |sess, cx| {
+            sess.global_settings.locale = code;
+            cx.notify();
+        });
+        let err_title = cx.tr("settings.general_language_err");
+        self.spawn_update_global_settings(patch, err_title, cx);
+        cx.notify();
+    }
+
+    fn set_ui_scale(&mut self, scale: UiScale, cx: &mut Context<Self>) {
+        let Some(patch) = self.state.set_ui_scale(scale) else {
+            return;
+        };
+        self.session.update(cx, |sess, cx| {
+            sess.global_settings.ui_scale = scale;
+            cx.notify();
+        });
+        let err_title = cx.tr("settings.general_ui_scale_err");
+        self.spawn_update_global_settings(patch, err_title, cx);
+        cx.notify();
+    }
+
+    fn set_font_size(&mut self, size: FontSize, cx: &mut Context<Self>) {
+        let Some(patch) = self.state.set_font_size(size) else {
+            return;
+        };
+        self.session.update(cx, |sess, cx| {
+            sess.global_settings.font_size = size;
+            cx.notify();
+        });
+        let err_title = cx.tr("settings.general_font_size_err");
+        self.spawn_update_global_settings(patch, err_title, cx);
         cx.notify();
     }
 
@@ -1757,7 +2018,8 @@ impl SettingsPanel {
             sess.global_settings.ui_sound_effects = enabled;
             cx.notify();
         });
-        self.spawn_update_global_settings(patch, "Failed to update UI sound effects setting", cx);
+        let err_title = cx.tr("settings.general_ui_sfx_err");
+        self.spawn_update_global_settings(patch, err_title, cx);
         cx.notify();
     }
 
@@ -1769,7 +2031,8 @@ impl SettingsPanel {
             sess.global_settings.startup_video_enabled = enabled;
             cx.notify();
         });
-        self.spawn_update_global_settings(patch, "Failed to update startup video setting", cx);
+        let err_title = cx.tr("settings.general_startup_video_err");
+        self.spawn_update_global_settings(patch, err_title, cx);
         cx.notify();
     }
 
@@ -1781,7 +2044,8 @@ impl SettingsPanel {
             sess.global_settings.show_navigation_guide = enabled;
             cx.notify();
         });
-        self.spawn_update_global_settings(patch, "Failed to update navigation guide setting", cx);
+        let err_title = cx.tr("settings.general_nav_guide_err");
+        self.spawn_update_global_settings(patch, err_title, cx);
         cx.notify();
     }
 
@@ -1793,7 +2057,8 @@ impl SettingsPanel {
             sess.global_settings.show_brand_logo = enabled;
             cx.notify();
         });
-        self.spawn_update_global_settings(patch, "Failed to update launcher logo setting", cx);
+        let err_title = cx.tr("settings.general_brand_logo_err");
+        self.spawn_update_global_settings(patch, err_title, cx);
         cx.notify();
     }
 
@@ -1805,7 +2070,8 @@ impl SettingsPanel {
             sess.global_settings.after_launch = action;
             cx.notify();
         });
-        self.spawn_update_global_settings(patch, "Failed to update After Launch setting", cx);
+        let err_title = cx.tr("settings.general_after_launch_err");
+        self.spawn_update_global_settings(patch, err_title, cx);
         cx.notify();
     }
 
@@ -1845,24 +2111,23 @@ impl SettingsPanel {
 
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let toast_msg = if clear {
+            cx.tr("settings.general_sgdb_cleared")
+        } else {
+            cx.tr("settings.general_sgdb_saved")
+        };
+        let err_title = cx.tr("settings.general_sgdb_save_err");
         cx.spawn(async move |_this, cx| match backend.update_global_settings(patch).await {
             Ok(()) => {
                 session.update(cx, |sess, cx| {
-                    sess.push_toast(
-                        if clear {
-                            "SteamGridDB API key cleared."
-                        } else {
-                            "SteamGridDB API key saved."
-                        },
-                        false,
-                    );
+                    sess.push_toast(toast_msg, false);
                     cx.notify();
                 });
             }
             Err(err) => {
                 session.update(cx, |sess, cx| {
                     sess.push_notification(
-                        "Failed to save SteamGridDB API key",
+                        err_title,
                         true,
                         Some(err.to_string()),
                         "ui::settings",
@@ -1888,7 +2153,8 @@ impl SettingsPanel {
             download_workers: Some(clamped),
             ..Default::default()
         };
-        self.spawn_update_global_settings(patch, "Failed to update download workers", cx);
+        let err_title = cx.tr("settings.downloads_workers_err");
+        self.spawn_update_global_settings(patch, err_title, cx);
         cx.notify();
     }
 
@@ -1904,7 +2170,8 @@ impl SettingsPanel {
             max_download_speed_kbps: Some(kbps),
             ..Default::default()
         };
-        self.spawn_update_global_settings(patch, "Failed to update speed limit", cx);
+        let err_title = cx.tr("settings.downloads_speed_limit_err");
+        self.spawn_update_global_settings(patch, err_title, cx);
         cx.notify();
     }
 
@@ -1916,19 +2183,16 @@ impl SettingsPanel {
             sess.global_settings.allow_downloads_while_playing = allow;
             cx.notify();
         });
-        self.spawn_update_global_settings(
-            patch,
-            "Failed to update download-while-playing setting",
-            cx,
-        );
+        let err_title = cx.tr("settings.downloads_while_playing_err");
+        self.spawn_update_global_settings(patch, err_title, cx);
         cx.notify();
     }
 
     fn browse_directory(&self, is_install_dir: bool, cx: &mut Context<Self>) {
         let prompt_label = if is_install_dir {
-            "Select Default Install Directory"
+            cx.tr("settings.storage_select_install_dir")
         } else {
-            "Select Default Prefix Directory"
+            cx.tr("settings.storage_select_prefix_dir")
         };
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -1938,6 +2202,7 @@ impl SettingsPanel {
         });
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let save_err_title = cx.tr("settings.storage_save_err");
         cx.spawn(async move |_, cx| {
             if let Some(path_str) = rx
                 .await
@@ -1962,7 +2227,7 @@ impl SettingsPanel {
                 if let Err(err) = backend.update_global_settings(patch).await {
                     session.update(cx, |sess, cx| {
                         sess.push_notification(
-                            "Failed to save folder paths",
+                            save_err_title,
                             true,
                             Some(err.to_string()),
                             "ui::gamepad_settings",
@@ -2023,6 +2288,7 @@ impl SettingsPanel {
     fn set_xxmi_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let err_title = cx.tr("settings.xxmi_master_err");
         cx.spawn(async move |_, cx| match backend.set_xxmi_enabled(enabled).await {
             Ok(overview) => {
                 session.update(cx, |sess, cx| {
@@ -2033,7 +2299,7 @@ impl SettingsPanel {
             Err(err) => {
                 session.update(cx, |sess, cx| {
                     sess.push_notification(
-                        "Failed to update XXMI master toggle",
+                        err_title,
                         true,
                         Some(err.to_string()),
                         "ui::settings_xxmi",
@@ -2048,6 +2314,7 @@ impl SettingsPanel {
     fn set_xxmi_game_enabled(&mut self, game_id: String, enabled: bool, cx: &mut Context<Self>) {
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let locale = cx.locale();
         cx.spawn(async move |_, cx| {
             match backend.set_xxmi_game_enabled(&game_id, enabled).await {
                 Ok(overview) => {
@@ -2057,11 +2324,17 @@ impl SettingsPanel {
                     });
                 }
                 Err(err) => {
+                    let err_str = err.to_string();
+                    let msg = dolphin_i18n::tf(
+                        locale,
+                        "settings.xxmi_cannot_update_game",
+                        &[("game", &game_id), ("err", &err_str)],
+                    );
                     session.update(cx, |sess, cx| {
                         sess.push_notification(
-                            format!("Cannot update XXMI for {game_id}: {err}"),
+                            msg,
                             true,
-                            Some(err.to_string()),
+                            Some(err_str),
                             "ui::settings_xxmi",
                         );
                         cx.notify();
@@ -2075,6 +2348,7 @@ impl SettingsPanel {
     fn check_xxmi_updates(&mut self, cx: &mut Context<Self>) {
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let err_title = cx.tr("settings.xxmi_check_err");
         cx.spawn(async move |_, cx| match backend.check_xxmi_updates().await {
             Ok(overview) => {
                 session.update(cx, |sess, cx| {
@@ -2085,7 +2359,7 @@ impl SettingsPanel {
             Err(err) => {
                 session.update(cx, |sess, cx| {
                     sess.push_notification(
-                        "Failed to check XXMI updates",
+                        err_title,
                         true,
                         Some(err.to_string()),
                         "ui::settings_xxmi",
@@ -2134,6 +2408,10 @@ impl SettingsPanel {
     ) {
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let err_msg = cx.tf(
+            "settings.xxmi_download_pkg_err",
+            &[("name", pkg.display_name()), ("code", pkg.short_code())],
+        );
         cx.spawn(async move |_, cx| {
             match backend
                 .download_or_update_xxmi_package_with_options(pkg, clean_existing_user_data)
@@ -2148,11 +2426,7 @@ impl SettingsPanel {
                 Err(err) => {
                     session.update(cx, |sess, cx| {
                         sess.push_notification(
-                            format!(
-                                "Failed to download {} ({})",
-                                pkg.display_name(),
-                                pkg.short_code()
-                            ),
+                            err_msg,
                             true,
                             Some(err.to_string()),
                             "ui::settings_xxmi",
@@ -2168,6 +2442,7 @@ impl SettingsPanel {
     fn delete_xxmi_confirmed(&mut self, mode: XxmiDeleteMode, cx: &mut Context<Self>) {
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let err_title = cx.tr("settings.xxmi_delete_err");
         cx.spawn(async move |_, cx| match backend.delete_xxmi(mode).await {
             Ok(overview) => {
                 session.update(cx, |sess, cx| {
@@ -2178,7 +2453,7 @@ impl SettingsPanel {
             Err(err) => {
                 session.update(cx, |sess, cx| {
                     sess.push_notification(
-                        "Failed to delete XXMI Mods",
+                        err_title,
                         true,
                         Some(err.to_string()),
                         "ui::settings_xxmi",
@@ -2198,6 +2473,10 @@ impl SettingsPanel {
     ) {
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let err_msg = cx.tf(
+            "settings.xxmi_delete_pkg_err",
+            &[("name", pkg.display_name()), ("code", pkg.short_code())],
+        );
         cx.spawn(
             async move |_, cx| match backend.delete_xxmi_package(pkg, mode).await {
                 Ok(overview) => {
@@ -2209,7 +2488,7 @@ impl SettingsPanel {
                 Err(err) => {
                     session.update(cx, |sess, cx| {
                         sess.push_notification(
-                            format!("Failed to delete {} ({})", pkg.display_name(), pkg.short_code()),
+                            err_msg,
                             true,
                             Some(err.to_string()),
                             "ui::settings_xxmi",
@@ -2225,11 +2504,12 @@ impl SettingsPanel {
     fn open_xxmi_mods_dir(&mut self, game_id: String, cx: &mut Context<Self>) {
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let err_title = cx.tr("settings.xxmi_open_mods_err");
         cx.spawn(async move |_, cx| {
             if let Err(err) = backend.open_xxmi_mods_dir(&game_id).await {
                 session.update(cx, |sess, cx| {
                     sess.push_notification(
-                        "Failed to open XXMI Mods folder",
+                        err_title,
                         true,
                         Some(err.to_string()),
                         "ui::settings_xxmi",
@@ -2244,6 +2524,7 @@ impl SettingsPanel {
     fn download_or_update_nrmm(&mut self, cx: &mut Context<Self>) {
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let err_title = cx.tr("settings.xxmi_nrmm_dl_err");
         cx.spawn(async move |_, cx| match backend.download_or_update_nrmm().await {
             Ok(overview) => {
                 session.update(cx, |sess, cx| {
@@ -2254,7 +2535,7 @@ impl SettingsPanel {
             Err(err) => {
                 session.update(cx, |sess, cx| {
                     sess.push_notification(
-                        "Failed to download No Reload Mod Manager",
+                        err_title,
                         true,
                         Some(err.to_string()),
                         "ui::settings_nrmm",
@@ -2269,11 +2550,12 @@ impl SettingsPanel {
     fn launch_nrmm(&mut self, cx: &mut Context<Self>) {
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let err_title = cx.tr("settings.xxmi_nrmm_launch_err");
         cx.spawn(async move |_, cx| {
             if let Err(err) = backend.launch_nrmm().await {
                 session.update(cx, |sess, cx| {
                     sess.push_notification(
-                        "Failed to launch No Reload Mod Manager",
+                        err_title,
                         true,
                         Some(err.to_string()),
                         "ui::settings_nrmm",
@@ -2288,6 +2570,7 @@ impl SettingsPanel {
     fn set_nrmm_auto_launch(&mut self, enabled: bool, cx: &mut Context<Self>) {
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let locale = cx.locale();
         cx.spawn(async move |_, cx| match backend.set_nrmm_auto_launch(enabled).await {
             Ok(overview) => {
                 session.update(cx, |sess, cx| {
@@ -2296,11 +2579,17 @@ impl SettingsPanel {
                 });
             }
             Err(err) => {
+                let err_str = err.to_string();
+                let msg = dolphin_i18n::tf(
+                    locale,
+                    "settings.xxmi_nrmm_auto_launch_err",
+                    &[("err", &err_str)],
+                );
                 session.update(cx, |sess, cx| {
                     sess.push_notification(
-                        format!("Cannot update NRMM Auto-Launch: {err}"),
+                        msg,
                         true,
-                        Some(err.to_string()),
+                        Some(err_str),
                         "ui::settings_nrmm",
                     );
                     cx.notify();
@@ -2313,6 +2602,7 @@ impl SettingsPanel {
     fn check_proton_update(&mut self, cx: &mut Context<Self>) {
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let err_title = cx.tr("settings.proton_check_err");
         cx.spawn(async move |_, cx| match backend.check_proton_update().await {
             Ok(status) => {
                 session.update(cx, |sess, cx| {
@@ -2323,7 +2613,7 @@ impl SettingsPanel {
             Err(err) => {
                 session.update(cx, |sess, cx| {
                     sess.push_notification(
-                        "Failed to check for Dolphin Proton updates",
+                        err_title,
                         true,
                         Some(err.to_string()),
                         "ui::gamepad_settings",
@@ -2338,6 +2628,7 @@ impl SettingsPanel {
     fn install_or_update_proton(&mut self, cx: &mut Context<Self>) {
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let err_title = cx.tr("settings.proton_install_err");
         cx.spawn(async move |_, cx| match backend.install_or_update_proton().await {
             Ok(status) => {
                 session.update(cx, |sess, cx| {
@@ -2348,7 +2639,7 @@ impl SettingsPanel {
             Err(err) => {
                 session.update(cx, |sess, cx| {
                     sess.push_notification(
-                        "Failed to install/update Dolphin Proton",
+                        err_title,
                         true,
                         Some(err.to_string()),
                         "ui::gamepad_settings",
@@ -2363,6 +2654,7 @@ impl SettingsPanel {
     fn repair_proton(&mut self, cx: &mut Context<Self>) {
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let err_title = cx.tr("settings.proton_repair_err");
         cx.spawn(async move |_, cx| match backend.repair_proton().await {
             Ok(status) => {
                 session.update(cx, |sess, cx| {
@@ -2373,7 +2665,7 @@ impl SettingsPanel {
             Err(err) => {
                 session.update(cx, |sess, cx| {
                     sess.push_notification(
-                        "Failed to repair Dolphin Proton",
+                        err_title,
                         true,
                         Some(err.to_string()),
                         "ui::gamepad_settings",
@@ -2421,6 +2713,7 @@ impl SettingsPanel {
     fn check_dolphin_hud_update(&mut self, cx: &mut Context<Self>) {
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let err_title = cx.tr("settings.hud_check_err");
         cx.spawn(async move |_, cx| match backend.check_dolphin_hud_update().await {
             Ok(status) => {
                 session.update(cx, |sess, cx| {
@@ -2431,7 +2724,7 @@ impl SettingsPanel {
             Err(err) => {
                 session.update(cx, |sess, cx| {
                     sess.push_notification(
-                        "Failed to check for Dolphin HUD updates",
+                        err_title,
                         true,
                         Some(err.to_string()),
                         "ui::gamepad_settings",
@@ -2446,6 +2739,7 @@ impl SettingsPanel {
     fn install_or_update_dolphin_hud(&mut self, cx: &mut Context<Self>) {
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let err_title = cx.tr("settings.hud_install_err");
         cx.spawn(async move |_, cx| match backend.install_or_update_dolphin_hud().await {
             Ok(status) => {
                 session.update(cx, |sess, cx| {
@@ -2456,7 +2750,7 @@ impl SettingsPanel {
             Err(err) => {
                 session.update(cx, |sess, cx| {
                     sess.push_notification(
-                        "Failed to install/update Dolphin HUD",
+                        err_title,
                         true,
                         Some(err.to_string()),
                         "ui::gamepad_settings",
@@ -2471,6 +2765,7 @@ impl SettingsPanel {
     fn repair_dolphin_hud(&mut self, cx: &mut Context<Self>) {
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let err_title = cx.tr("settings.hud_repair_err");
         cx.spawn(async move |_, cx| match backend.repair_dolphin_hud().await {
             Ok(status) => {
                 session.update(cx, |sess, cx| {
@@ -2481,7 +2776,7 @@ impl SettingsPanel {
             Err(err) => {
                 session.update(cx, |sess, cx| {
                     sess.push_notification(
-                        "Failed to repair Dolphin HUD",
+                        err_title,
                         true,
                         Some(err.to_string()),
                         "ui::gamepad_settings",
@@ -2496,6 +2791,7 @@ impl SettingsPanel {
     fn delete_dolphin_hud_confirmed(&mut self, cx: &mut Context<Self>) {
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let err_title = cx.tr("settings.hud_delete_err");
         cx.spawn(async move |_, cx| match backend.delete_dolphin_hud().await {
             Ok(status) => {
                 session.update(cx, |sess, cx| {
@@ -2506,7 +2802,7 @@ impl SettingsPanel {
             Err(err) => {
                 session.update(cx, |sess, cx| {
                     sess.push_notification(
-                        "Failed to delete Dolphin HUD",
+                        err_title,
                         true,
                         Some(err.to_string()),
                         "ui::gamepad_settings",
@@ -2557,7 +2853,8 @@ impl SettingsPanel {
             sess.app_update.channel = channel;
             cx.notify();
         });
-        self.spawn_update_global_settings(patch, "Failed to update launcher update channel", cx);
+        let err_title = cx.tr("settings.updates_channel_err");
+        self.spawn_update_global_settings(patch, err_title, cx);
         cx.notify();
     }
 
@@ -2569,11 +2866,8 @@ impl SettingsPanel {
             sess.global_settings.auto_check_updates = enabled;
             cx.notify();
         });
-        self.spawn_update_global_settings(
-            patch,
-            "Failed to update startup update check setting",
-            cx,
-        );
+        let err_title = cx.tr("settings.updates_auto_check_err");
+        self.spawn_update_global_settings(patch, err_title, cx);
         cx.notify();
     }
 
@@ -2587,17 +2881,25 @@ impl SettingsPanel {
         )
     }
 
-    fn app_update_install_label(status: &AppUpdateStatus) -> &'static str {
+    fn app_update_install_label_for_locale(
+        status: &AppUpdateStatus,
+        locale: AppLocale,
+    ) -> &'static str {
         if status.operation == AppUpdateOperationState::ReadyToRestart {
-            "Restart Now"
+            dolphin_i18n::tr(locale, "settings.updates_restart_now")
         } else if status.is_channel_switch {
             match status.channel {
-                UpdateChannel::Beta => "Switch to Beta & Restart",
-                UpdateChannel::Stable => "Switch to Stable & Restart",
+                UpdateChannel::Beta => dolphin_i18n::tr(locale, "settings.updates_switch_beta_restart"),
+                UpdateChannel::Stable => dolphin_i18n::tr(locale, "settings.updates_switch_stable_restart"),
             }
         } else {
-            "Update & Restart"
+            dolphin_i18n::tr(locale, "settings.updates_update_and_restart")
         }
+    }
+
+    #[cfg(test)]
+    fn app_update_install_label(status: &AppUpdateStatus) -> &'static str {
+        Self::app_update_install_label_for_locale(status, AppLocale::EnUs)
     }
 
     fn app_update_install_enabled(status: &AppUpdateStatus) -> bool {
@@ -2619,6 +2921,7 @@ impl SettingsPanel {
         }
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let err_title = cx.tr("settings.updates_check_err");
         cx.spawn(async move |_, cx| match backend.check_app_update().await {
             Ok(status) => {
                 session.update(cx, |sess, cx| {
@@ -2629,7 +2932,7 @@ impl SettingsPanel {
             Err(err) => {
                 session.update(cx, |sess, cx| {
                     sess.push_notification(
-                        "Failed to check for launcher updates",
+                        err_title,
                         true,
                         Some(err.to_string()),
                         "ui::gamepad_settings",
@@ -2648,12 +2951,14 @@ impl SettingsPanel {
         }
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let ready_msg = cx.tr("settings.updates_ready_close_hint");
+        let install_err_msg = cx.tr("settings.updates_install_err");
         if status.operation == AppUpdateOperationState::ReadyToRestart {
             cx.spawn(async move |_, cx| {
                 if let Err(err) = backend.request_restart_for_update().await {
                     session.update(cx, |sess, cx| {
                         sess.push_notification(
-                            "Update ready — close active game or downloads to restart",
+                            ready_msg,
                             false,
                             Some(err.to_string()),
                             "ui::gamepad_settings",
@@ -2676,7 +2981,7 @@ impl SettingsPanel {
                 if ready && let Err(err) = backend.request_restart_for_update().await {
                     session.update(cx, |sess, cx| {
                         sess.push_notification(
-                            "Update ready — close active game or downloads to restart",
+                            ready_msg,
                             false,
                             Some(err.to_string()),
                             "ui::gamepad_settings",
@@ -2688,7 +2993,7 @@ impl SettingsPanel {
             Err(err) => {
                 session.update(cx, |sess, cx| {
                     sess.push_notification(
-                        "Failed to install launcher update",
+                        install_err_msg,
                         true,
                         Some(err.to_string()),
                         "ui::gamepad_settings",
@@ -2707,6 +3012,7 @@ impl SettingsPanel {
         }
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let err_title = cx.tr("settings.updates_repair_err");
         cx.spawn(async move |_, cx| match backend.repair_app_update().await {
             Ok(next_status) => {
                 session.update(cx, |sess, cx| {
@@ -2717,7 +3023,7 @@ impl SettingsPanel {
             Err(err) => {
                 session.update(cx, |sess, cx| {
                     sess.push_notification(
-                        "Failed to repair launcher",
+                        err_title,
                         true,
                         Some(err.to_string()),
                         "ui::gamepad_settings",
@@ -2732,6 +3038,7 @@ impl SettingsPanel {
     fn open_external_dir(&mut self, dir: String, cx: &mut Context<Self>) {
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let err_title = cx.tr("common.failed_to_open_folder");
         cx.spawn(async move |_, cx| {
             if let Err(err) = backend
                 .open_external(dolphin_domain::ExternalTarget::OpenDir(dir))
@@ -2739,7 +3046,7 @@ impl SettingsPanel {
             {
                 session.update(cx, |sess, cx| {
                     sess.push_notification(
-                        "Failed to open folder",
+                        err_title,
                         true,
                         Some(err.to_string()),
                         "ui::gamepad_settings",
@@ -2754,6 +3061,7 @@ impl SettingsPanel {
     fn open_external_url_via_backend(&mut self, url: &'static str, cx: &mut Context<Self>) {
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let err_title = cx.tr("common.failed_to_open_link");
         cx.spawn(async move |_, cx| {
             if let Err(err) = backend
                 .open_external(dolphin_domain::ExternalTarget::Url(url.to_string()))
@@ -2761,7 +3069,7 @@ impl SettingsPanel {
             {
                 session.update(cx, |sess, cx| {
                     sess.push_notification(
-                        "Failed to open link",
+                        err_title,
                         true,
                         Some(err.to_string()),
                         "ui::gamepad_settings",
@@ -3047,13 +3355,13 @@ impl SettingsPanel {
                             .text_size(t.typography.sm())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(t.colors.text_primary)
-                            .child("Interface Mode"),
+                            .child(cx.tr("settings.general_interface_mode")),
                     )
                     .child(
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child("Switch between desktop sidebar and full-screen controller layout"),
+                            .child(cx.tr("settings.general_interface_mode_desc")),
                     ),
             )
             .child(
@@ -3064,8 +3372,8 @@ impl SettingsPanel {
                     .child(self.render_interface_mode_card(
                         "gp_set_mode_card_classic",
                         "icons/monitor.svg",
-                        "Classic Mode",
-                        "Desktop sidebar & mouse",
+                        cx.tr("settings.general_interface_mode_classic"),
+                        cx.tr("settings.general_interface_mode_classic_desc"),
                         !gamepad_active,
                         false,
                         t,
@@ -3074,8 +3382,8 @@ impl SettingsPanel {
                     .child(self.render_interface_mode_card(
                         "gp_set_mode_card_gamepad",
                         "icons/gamepad.svg",
-                        "Gamepad Mode",
-                        "Full-screen carousel",
+                        cx.tr("settings.general_interface_mode_gamepad"),
+                        cx.tr("settings.general_interface_mode_gamepad_desc"),
                         gamepad_active,
                         true,
                         t,
@@ -3084,35 +3392,191 @@ impl SettingsPanel {
             )
             .into_any_element(),
         );
+
+        items.push(
+            self.row_container(
+                "gp_set_row_language",
+                SettingsRow::Language,
+                cx,
+                t,
+            )
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(t.scale.space_md())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(t.scale.space_xxs())
+                    .child(
+                        div()
+                            .text_size(t.typography.sm())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(t.colors.text_primary)
+                            .child(cx.tr("settings.general_language")),
+                    )
+                    .child(
+                        div()
+                            .text_size(t.typography.xs())
+                            .text_color(t.colors.text_muted)
+                            .child(cx.tr("settings.general_language_desc")),
+                    ),
+            )
+            .child(
+                div()
+                    .w(t.scale.control_height_lg() * 4.5)
+                    .flex_shrink_0()
+                    .child(self.language_dropdown.clone()),
+            )
+            .into_any_element(),
+        );
+
+        let active_ui_scale = self.state.ui_scale();
+        let mut ui_scale_pills = div()
+            .p(t.scale.space_xxs())
+            .rounded(t.radius.md)
+            .bg(t.colors.bg_input)
+            .border_1()
+            .border_color(t.colors.border_subtle)
+            .flex()
+            .items_center()
+            .self_start()
+            .gap(t.scale.space_xxs());
+        for scale in UiScale::ALL {
+            let active = active_ui_scale == scale;
+            ui_scale_pills = ui_scale_pills.child(
+                Button::new(scale.label())
+                    .id(format!("gp_set_ui_scale_{}", scale.label().trim_end_matches('%')))
+                    .tone(if active {
+                        ButtonTone::Primary
+                    } else {
+                        ButtonTone::Ghost
+                    })
+                    .size(ButtonSize::Sm)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_ui_scale(scale, cx);
+                    })),
+            );
+        }
+        items.push(
+            self.row_container(
+                "gp_set_row_ui_scale",
+                SettingsRow::UiScale,
+                cx,
+                t,
+            )
+            .flex()
+            .flex_col()
+            .gap(t.scale.space_xs())
+            .child(
+                div()
+                    .text_size(t.typography.sm())
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(t.colors.text_primary)
+                    .child(cx.tr("settings.general_ui_scale")),
+            )
+            .child(
+                div()
+                    .text_size(t.typography.xs())
+                    .text_color(t.colors.text_muted)
+                    .child(cx.tr("settings.general_ui_scale_desc")),
+            )
+            .child(ui_scale_pills)
+            .into_any_element(),
+        );
+
+        let active_font_size = self.state.font_size();
+        let mut font_size_pills = div()
+            .p(t.scale.space_xxs())
+            .rounded(t.radius.md)
+            .bg(t.colors.bg_input)
+            .border_1()
+            .border_color(t.colors.border_subtle)
+            .flex()
+            .items_center()
+            .self_start()
+            .gap(t.scale.space_xxs());
+        for size in FontSize::ALL {
+            let active = active_font_size == size;
+            let (label_key, id_suffix) = match size {
+                FontSize::Small => ("settings.general_font_size_small", "small"),
+                FontSize::Default => ("settings.general_font_size_default", "default"),
+                FontSize::Large => ("settings.general_font_size_large", "large"),
+                FontSize::ExtraLarge => ("settings.general_font_size_xl", "xl"),
+            };
+            font_size_pills = font_size_pills.child(
+                Button::new(cx.tr(label_key))
+                    .id(format!("gp_set_font_size_{id_suffix}"))
+                    .tone(if active {
+                        ButtonTone::Primary
+                    } else {
+                        ButtonTone::Ghost
+                    })
+                    .size(ButtonSize::Sm)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_font_size(size, cx);
+                    })),
+            );
+        }
+        items.push(
+            self.row_container(
+                "gp_set_row_font_size",
+                SettingsRow::FontSize,
+                cx,
+                t,
+            )
+            .flex()
+            .flex_col()
+            .gap(t.scale.space_xs())
+            .child(
+                div()
+                    .text_size(t.typography.sm())
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(t.colors.text_primary)
+                    .child(cx.tr("settings.general_font_size")),
+            )
+            .child(
+                div()
+                    .text_size(t.typography.xs())
+                    .text_color(t.colors.text_muted)
+                    .child(cx.tr("settings.general_font_size_desc")),
+            )
+            .child(font_size_pills)
+            .into_any_element(),
+        );
+
         items.push(self.render_toggle_row(
             "gp_set_row_ui_sfx",
             SettingsRow::UiSoundEffects,
-            "UI Sound Effects",
-            "Navigation and confirmation audio cues",
+            cx.tr("settings.general_ui_sfx"),
+            cx.tr("settings.general_ui_sfx_desc"),
             &self.ui_sound_effects_toggle,
             cx,
         ));
         items.push(self.render_toggle_row(
             "gp_set_row_startup_video",
             SettingsRow::StartupVideo,
-            "Startup Video",
-            "Play intro animation when launching",
+            cx.tr("settings.general_startup_video"),
+            cx.tr("settings.general_startup_video_desc"),
             &self.startup_video_toggle,
             cx,
         ));
         items.push(self.render_toggle_row(
             "gp_set_row_navigation_guide",
             SettingsRow::NavigationGuide,
-            "Navigation Guide Bar",
-            "Show keyboard and controller button prompts at the bottom",
+            cx.tr("settings.general_nav_guide"),
+            cx.tr("settings.general_nav_guide_desc"),
             &self.navigation_guide_toggle,
             cx,
         ));
         items.push(self.render_toggle_row(
             "gp_set_row_brand_logo",
             SettingsRow::BrandLogo,
-            "Launcher Logo",
-            "Show the Dolphin Launcher logo in the top-left corner",
+            cx.tr("settings.general_brand_logo"),
+            cx.tr("settings.general_brand_logo_desc"),
             &self.brand_logo_toggle,
             cx,
         ));
@@ -3127,8 +3591,13 @@ impl SettingsPanel {
             .items_center()
             .self_start()
             .gap(t.scale.space_xxs());
-        for &(label, id, action) in after_launch_options() {
+        for &(_default_label, id, action) in after_launch_options() {
             let active = self.state.after_launch() == action;
+            let label = match action {
+                AfterLaunchAction::SystemTray => cx.tr("settings.general_after_launch_system_tray"),
+                AfterLaunchAction::KeepOpen => cx.tr("settings.general_after_launch_keep_open"),
+                AfterLaunchAction::ExitLauncher => cx.tr("settings.general_after_launch_exit"),
+            };
             lifecycle_pill = lifecycle_pill.child(
                 Button::new(label)
                     .id(format!("gp_{id}"))
@@ -3158,13 +3627,13 @@ impl SettingsPanel {
                     .text_size(t.typography.sm())
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(t.colors.text_primary)
-                    .child("After Launch"),
+                    .child(cx.tr("settings.general_after_launch")),
             )
             .child(
                 div()
                     .text_size(t.typography.xs())
                     .text_color(t.colors.text_muted)
-                    .child("Hide to system tray while playing to free VRAM/CPU and reopen on exit."),
+                    .child(cx.tr("settings.general_after_launch_desc")),
             )
             .child(lifecycle_pill)
             .into_any_element(),
@@ -3192,7 +3661,7 @@ impl SettingsPanel {
                             .text_size(t.typography.sm())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(t.colors.text_primary)
-                            .child("SteamGridDB API Key (Optional)"),
+                            .child(cx.tr("settings.general_sgdb_label")),
                     )
                     .child(
                         div()
@@ -3200,7 +3669,7 @@ impl SettingsPanel {
                             .items_center()
                             .gap(t.scale.space_xxs())
                             .child(
-                                Button::new("Clear")
+                                Button::new(cx.tr("common.clear"))
                                     .id("global_settings_sgdb_clear")
                                     .tone(ButtonTone::Ghost)
                                     .size(ButtonSize::Sm)
@@ -3210,7 +3679,7 @@ impl SettingsPanel {
                                     })),
                             )
                             .child(
-                                Button::new("Save")
+                                Button::new(cx.tr("common.save"))
                                     .id("global_settings_sgdb_save")
                                     .tone(ButtonTone::Secondary)
                                     .size(ButtonSize::Sm)
@@ -3226,7 +3695,7 @@ impl SettingsPanel {
                 div()
                     .text_size(t.typography.xs())
                     .text_color(t.colors.text_muted)
-                    .child("Stored locally in config.json. Leave blank to use Steam Store search without a key."),
+                    .child(cx.tr("settings.general_sgdb_hint")),
             )
             .into_any_element(),
         );
@@ -3254,13 +3723,13 @@ impl SettingsPanel {
                         .text_size(t.typography.sm())
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(t.colors.text_primary)
-                        .child("How to get a free SteamGridDB API Key (HD Artwork)"),
+                        .child(cx.tr("settings.general_sgdb_help_title")),
                 )
                 .child(
                     div()
                         .text_size(t.typography.xs())
                         .text_color(t.colors.text_secondary)
-                        .child("1. Sign in to SteamGridDB  2. Open Preferences → API  3. Generate your API key, paste it above, and click Save (activates immediately without restart)."),
+                        .child(cx.tr("settings.general_sgdb_help_steps")),
                 )
                 .child(
                     div()
@@ -3284,7 +3753,7 @@ impl SettingsPanel {
                                 .child(STEAMGRIDDB_API_PREFS_URL),
                         )
                         .child(
-                            Button::new("Get API Key")
+                            Button::new(cx.tr("settings.general_get_api_key"))
                                 .id("global_settings_sgdb_open_api_prefs")
                                 .tone(ButtonTone::Secondary)
                                 .size(ButtonSize::Sm)
@@ -3308,7 +3777,11 @@ impl SettingsPanel {
         let settings = &self.session.read(cx).global_settings;
         let workers = settings.download_workers.clamp(1, 8);
         let speed_kbps = settings.max_download_speed_kbps;
-        let speed_label = format_speed_limit_label(speed_kbps);
+        let speed_label = if speed_kbps == 0 {
+            cx.tr("common.unlimited").to_string()
+        } else {
+            format_speed_limit_label(speed_kbps)
+        };
 
         let workers_stepper = div()
             .flex()
@@ -3439,13 +3912,13 @@ impl SettingsPanel {
                             .text_size(t.typography.sm())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(t.colors.text_primary)
-                            .child("Download Workers"),
+                            .child(cx.tr("settings.downloads_workers")),
                     )
                     .child(
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child("Parallel download connections (1-8)"),
+                            .child(cx.tr("settings.downloads_workers_desc")),
                     ),
             )
             .child(workers_stepper)
@@ -3472,13 +3945,13 @@ impl SettingsPanel {
                             .text_size(t.typography.sm())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(t.colors.text_primary)
-                            .child("Speed Limit"),
+                            .child(cx.tr("settings.downloads_speed_limit")),
                     )
                     .child(
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child("Maximum download bandwidth preset"),
+                            .child(cx.tr("settings.downloads_speed_limit_desc")),
                     ),
             )
             .child(speed_selector)
@@ -3486,8 +3959,8 @@ impl SettingsPanel {
             self.render_toggle_row(
                 "gp_set_row_allow_while_playing",
                 SettingsRow::AllowWhilePlaying,
-                "Download while playing",
-                "Keep background downloads active while a game is running",
+                cx.tr("settings.downloads_while_playing"),
+                cx.tr("settings.downloads_while_playing_desc"),
                 &self.allow_downloads_while_playing_toggle,
                 cx,
             ),
@@ -3496,13 +3969,14 @@ impl SettingsPanel {
 
     fn render_storage_category(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let settings = &self.session.read(cx).global_settings;
+        let not_configured = cx.tr("common.not_configured");
         let install_dir = if settings.default_install_dir.trim().is_empty() {
-            "(Not configured)".to_string()
+            not_configured.to_string()
         } else {
             settings.default_install_dir.clone()
         };
         let prefix_dir = if settings.default_prefix_dir.trim().is_empty() {
-            "(Not configured)".to_string()
+            not_configured.to_string()
         } else {
             settings.default_prefix_dir.clone()
         };
@@ -3511,7 +3985,7 @@ impl SettingsPanel {
             self.render_path_row(
                 "gp_set_row_install_dir",
                 SettingsRow::DefaultInstallDir,
-                "Default Install Directory",
+                cx.tr("settings.storage_default_install_dir"),
                 install_dir,
                 true,
                 cx,
@@ -3519,7 +3993,7 @@ impl SettingsPanel {
             self.render_path_row(
                 "gp_set_row_prefix_dir",
                 SettingsRow::DefaultPrefixDir,
-                "Default Prefix Directory",
+                cx.tr("settings.storage_default_prefix_dir"),
                 prefix_dir,
                 false,
                 cx,
@@ -3565,7 +4039,7 @@ impl SettingsPanel {
                     ),
             )
             .child(
-                Button::new("Browse")
+                Button::new(cx.tr("common.browse"))
                     .id(format!("{id}_browse"))
                     .tone(ButtonTone::Secondary)
                     .size(ButtonSize::Sm)
@@ -3594,18 +4068,20 @@ impl SettingsPanel {
             && native_proton.path.as_deref() != Some("/usr/share/dolphin-proton");
 
         let (badge_text, badge_color) = match &native_proton.operation {
-            ProtonOperationState::Checking => ("Checking", t.colors.accent_primary),
-            ProtonOperationState::Downloading { .. } => ("Downloading", t.colors.accent_primary),
-            ProtonOperationState::Verifying => ("Verifying", t.colors.accent_primary),
-            ProtonOperationState::Extracting => ("Extracting", t.colors.accent_primary),
-            ProtonOperationState::Failed(_) => ("Failed", t.colors.danger),
+            ProtonOperationState::Checking => (cx.tr("common.checking"), t.colors.accent_primary),
+            ProtonOperationState::Downloading { .. } => {
+                (cx.tr("common.downloading"), t.colors.accent_primary)
+            }
+            ProtonOperationState::Verifying => (cx.tr("common.verifying"), t.colors.accent_primary),
+            ProtonOperationState::Extracting => (cx.tr("common.extracting"), t.colors.accent_primary),
+            ProtonOperationState::Failed(_) => (cx.tr("common.failed"), t.colors.danger),
             ProtonOperationState::Idle => match native_proton.health {
-                ProtonHealth::Corrupted => ("Needs Repair", t.colors.danger),
-                ProtonHealth::NotInstalled => ("Not Installed", t.colors.warning),
+                ProtonHealth::Corrupted => (cx.tr("settings.proton_needs_repair"), t.colors.danger),
+                ProtonHealth::NotInstalled => (cx.tr("common.not_installed"), t.colors.warning),
                 ProtonHealth::Healthy if native_proton.update_available => {
-                    ("Update Available", t.colors.accent_primary)
+                    (cx.tr("common.update_available"), t.colors.accent_primary)
                 }
-                ProtonHealth::Healthy => ("Up to Date", t.colors.success),
+                ProtonHealth::Healthy => (cx.tr("common.up_to_date"), t.colors.success),
             },
         };
 
@@ -3613,15 +4089,23 @@ impl SettingsPanel {
             native_proton.version.as_deref(),
             native_proton.latest_version.as_deref(),
         ) {
-            (Some(installed), Some(latest)) if native_proton.update_available => {
-                format!("Installed: {installed} · Latest: {latest}")
-            }
-            (Some(installed), Some(latest)) => {
-                format!("Version: {installed} (Latest: {latest})")
-            }
-            (Some(installed), None) => format!("Version: {installed}"),
-            (None, Some(latest)) => format!("Latest version available: {latest}"),
-            (None, None) => "No version installed yet".to_string(),
+            (Some(installed), Some(latest)) if native_proton.update_available => cx.tf(
+                "settings.runtime_installed_latest",
+                &[("installed", installed), ("latest", latest)],
+            ),
+            (Some(installed), Some(latest)) => cx.tf(
+                "settings.runtime_version_with_latest",
+                &[("installed", installed), ("latest", latest)],
+            ),
+            (Some(installed), None) => cx.tf(
+                "settings.runtime_version_only",
+                &[("installed", installed)],
+            ),
+            (None, Some(latest)) => cx.tf(
+                "settings.runtime_latest_available",
+                &[("latest", latest)],
+            ),
+            (None, None) => cx.tr("settings.runtime_no_version").to_string(),
         };
 
         let mut status_card = div()
@@ -3647,7 +4131,7 @@ impl SettingsPanel {
                             .text_size(t.typography.sm())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(t.colors.text_primary)
-                            .child("Runtime Status"),
+                            .child(cx.tr("settings.proton_runtime_status")),
                     )
                     .child(
                         div()
@@ -3684,7 +4168,7 @@ impl SettingsPanel {
                     .text_size(t.typography.xs())
                     .text_color(t.colors.text_muted)
                     .truncate()
-                    .child(format!("Location: {path}")),
+                    .child(cx.tf("settings.runtime_location", &[("path", path)])),
             );
         }
 
@@ -3693,7 +4177,7 @@ impl SettingsPanel {
                 div()
                     .text_size(t.typography.xs())
                     .text_color(t.colors.warning)
-                    .child("Manually managed via DOLPHIN_PROTON_PATH (read-only)."),
+                    .child(cx.tr("settings.proton_manual_env_notice")),
             );
         }
 
@@ -3712,23 +4196,38 @@ impl SettingsPanel {
                 let mb_done = *bytes_downloaded as f64 / (1024.0 * 1024.0);
                 let mb_total = *total_bytes as f64 / (1024.0 * 1024.0);
                 let mb_speed = *speed_bps as f64 / (1024.0 * 1024.0);
+                let pct_s = pct.to_string();
+                let mb_done_s = format!("{mb_done:.1}");
+                let mb_total_s = format!("{mb_total:.1}");
+                let mb_speed_s = format!("{mb_speed:.1}");
                 let progress_label = if *total_bytes > 0 {
-                    format!("{pct}% · {mb_done:.1} MB / {mb_total:.1} MB · {mb_speed:.1} MB/s")
+                    cx.tf(
+                        "settings.runtime_progress_mb",
+                        &[
+                            ("pct", &pct_s),
+                            ("mb_done", &mb_done_s),
+                            ("mb_total", &mb_total_s),
+                            ("mb_speed", &mb_speed_s),
+                        ],
+                    )
                 } else {
-                    format!("{mb_done:.1} MB · {mb_speed:.1} MB/s")
+                    cx.tf(
+                        "settings.runtime_progress_mb_only",
+                        &[("mb_done", &mb_done_s), ("mb_speed", &mb_speed_s)],
+                    )
                 };
                 status_card = status_card.child(Self::render_progress_block(progress_label, ratio, t));
             }
             ProtonOperationState::Verifying => {
                 status_card = status_card.child(Self::render_progress_block(
-                    "Verifying SHA256 checksum...".to_string(),
+                    cx.tr("settings.runtime_verifying_sha256").to_string(),
                     1.0,
                     t,
                 ));
             }
             ProtonOperationState::Extracting => {
                 status_card = status_card.child(Self::render_progress_block(
-                    "Extracting Dolphin Proton atomically...".to_string(),
+                    cx.tr("settings.proton_extracting_atomic").to_string(),
                     1.0,
                     t,
                 ));
@@ -3755,10 +4254,10 @@ impl SettingsPanel {
                         .text_size(t.typography.sm())
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(t.colors.text_primary)
-                        .child("Check for Updates"),
+                        .child(cx.tr("settings.proton_check_updates")),
                 )
                 .child(
-                    Button::new("Check Update")
+                    Button::new(cx.tr("home.check_update"))
                         .id("gp_set_proton_check_btn")
                         .tone(ButtonTone::Secondary)
                         .size(ButtonSize::Sm)
@@ -3778,9 +4277,9 @@ impl SettingsPanel {
 
         if !actions_disabled {
             let install_label = if !native_proton.installed {
-                "Install"
+                cx.tr("common.install")
             } else {
-                "Update"
+                cx.tr("common.update")
             };
             let primary = !native_proton.installed || native_proton.update_available;
             let update_disabled = Self::proton_update_disabled(&native_proton);
@@ -3801,9 +4300,9 @@ impl SettingsPanel {
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(t.colors.text_primary)
                         .child(if !native_proton.installed {
-                            "Install Dolphin Proton"
+                            cx.tr("settings.proton_install_action")
                         } else {
-                            "Update Dolphin Proton"
+                            cx.tr("settings.proton_update_action")
                         }),
                 )
                 .child(
@@ -3854,10 +4353,10 @@ impl SettingsPanel {
                             .text_size(t.typography.sm())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(t.colors.text_primary)
-                            .child("Repair Runtime"),
+                            .child(cx.tr("settings.proton_repair_runtime")),
                     )
                     .child(
-                        Button::new("Repair")
+                        Button::new(cx.tr("common.repair"))
                             .id("gp_set_proton_repair_btn")
                             .tone(if repair_danger {
                                 ButtonTone::Danger
@@ -3889,7 +4388,7 @@ impl SettingsPanel {
                 div()
                     .text_size(t.typography.xs())
                     .text_color(t.colors.warning)
-                    .child("Close the game to Install/Update/Repair.")
+                    .child(cx.tr("settings.proton_close_game_hint"))
                     .into_any_element(),
             );
         }
@@ -3920,31 +4419,49 @@ impl SettingsPanel {
         let show_repair = Self::hud_show_repair(&hud);
 
         let (badge_text, badge_color) = match &hud.operation {
-            DolphinHudOperationState::Checking => ("Checking...", t.colors.text_secondary),
-            DolphinHudOperationState::Downloading { .. } => {
-                ("Downloading...", t.colors.accent_primary)
+            DolphinHudOperationState::Checking => {
+                (cx.tr("common.checking_ellipsis"), t.colors.text_secondary)
             }
-            DolphinHudOperationState::Verifying => ("Verifying...", t.colors.accent_primary),
-            DolphinHudOperationState::Extracting => ("Extracting...", t.colors.accent_primary),
-            DolphinHudOperationState::Failed(_) => ("Failed", t.colors.danger),
+            DolphinHudOperationState::Downloading { .. } => {
+                (cx.tr("common.downloading_ellipsis"), t.colors.accent_primary)
+            }
+            DolphinHudOperationState::Verifying => {
+                (cx.tr("common.verifying_ellipsis"), t.colors.accent_primary)
+            }
+            DolphinHudOperationState::Extracting => {
+                (cx.tr("common.extracting_ellipsis"), t.colors.accent_primary)
+            }
+            DolphinHudOperationState::Failed(_) => (cx.tr("common.failed"), t.colors.danger),
             DolphinHudOperationState::Idle => match hud.health {
-                DolphinHudHealth::NotInstalled => ("Not Installed", t.colors.text_muted),
-                DolphinHudHealth::Corrupted => ("Corrupted", t.colors.danger),
-                DolphinHudHealth::Healthy if hud.update_available => {
-                    ("Update Available", t.colors.accent_primary)
+                DolphinHudHealth::NotInstalled => {
+                    (cx.tr("common.not_installed"), t.colors.text_muted)
                 }
-                DolphinHudHealth::Healthy => ("Up to Date", t.colors.success),
+                DolphinHudHealth::Corrupted => (cx.tr("settings.hud_corrupted"), t.colors.danger),
+                DolphinHudHealth::Healthy if hud.update_available => {
+                    (cx.tr("common.update_available"), t.colors.accent_primary)
+                }
+                DolphinHudHealth::Healthy => (cx.tr("common.up_to_date"), t.colors.success),
             },
         };
 
         let version_line = match (hud.version.as_deref(), hud.latest_version.as_deref()) {
-            (Some(installed), Some(latest)) if hud.update_available => {
-                format!("Installed: {installed} · Latest: {latest}")
-            }
-            (Some(installed), Some(latest)) => format!("Version: {installed} (Latest: {latest})"),
-            (Some(installed), None) => format!("Version: {installed}"),
-            (None, Some(latest)) => format!("Latest version available: {latest}"),
-            (None, None) => "No version installed yet".to_string(),
+            (Some(installed), Some(latest)) if hud.update_available => cx.tf(
+                "settings.runtime_installed_latest",
+                &[("installed", installed), ("latest", latest)],
+            ),
+            (Some(installed), Some(latest)) => cx.tf(
+                "settings.runtime_version_with_latest",
+                &[("installed", installed), ("latest", latest)],
+            ),
+            (Some(installed), None) => cx.tf(
+                "settings.runtime_version_only",
+                &[("installed", installed)],
+            ),
+            (None, Some(latest)) => cx.tf(
+                "settings.runtime_latest_available",
+                &[("latest", latest)],
+            ),
+            (None, None) => cx.tr("settings.runtime_no_version").to_string(),
         };
 
         let mut items: Vec<AnyElement> = Vec::new();
@@ -3967,15 +4484,13 @@ impl SettingsPanel {
                         .text_size(t.typography.sm())
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(t.colors.warning)
-                        .child("Beta · Experimental Feature"),
+                        .child(cx.tr("settings.hud_beta_badge")),
                 )
                 .child(
                     div()
                         .text_size(t.typography.xs())
                         .text_color(t.colors.text_secondary)
-                        .child(
-                            "Dolphin HUD is in early beta. Some games or drivers may show quirks. Press Insert in-game to open the HUD menu, or Alt + Insert to hide and show the overlay.",
-                        ),
+                        .child(cx.tr("settings.hud_beta_notice")),
                 )
                 .into_any_element(),
         );
@@ -4002,20 +4517,20 @@ impl SettingsPanel {
                             .text_size(t.typography.sm())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(t.colors.text_primary)
-                            .child("Overlay Overview"),
+                            .child(cx.tr("settings.hud_overlay_overview")),
                     )
                     .child(
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child("Click or press Enter to enlarge"),
+                            .child(cx.tr("settings.hud_preview_hint")),
                     ),
             )
             .child(
                 div()
                     .id("gp_set_hud_preview_thumb")
                     .w_full()
-                    .h(Pixels::from(240.0))
+                    .h(t.scale.pixels(240.0))
                     .rounded(t.radius.sm)
                     .bg(t.colors.bg_surface_elevated)
                     .border_1()
@@ -4040,7 +4555,7 @@ impl SettingsPanel {
                 div()
                     .text_size(t.typography.xs())
                     .text_color(t.colors.text_muted)
-                    .child("Enable per game in Game Settings → Compatibility once installed."),
+                    .child(cx.tr("settings.hud_enable_hint")),
             )
             .into_any_element(),
         );
@@ -4069,7 +4584,7 @@ impl SettingsPanel {
                             .text_size(t.typography.sm())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(t.colors.text_primary)
-                            .child("Overlay Status"),
+                            .child(cx.tr("settings.hud_overlay_status")),
                     )
                     .child(
                         div()
@@ -4106,7 +4621,7 @@ impl SettingsPanel {
                     .text_size(t.typography.xs())
                     .text_color(t.colors.text_muted)
                     .truncate()
-                    .child(format!("Location: {path}")),
+                    .child(cx.tf("settings.runtime_location", &[("path", path)])),
             );
         }
 
@@ -4134,24 +4649,39 @@ impl SettingsPanel {
                 let kb_done = *bytes_downloaded as f64 / 1024.0;
                 let kb_total = *total_bytes as f64 / 1024.0;
                 let mb_speed = *speed_bps as f64 / (1024.0 * 1024.0);
+                let pct_s = pct.to_string();
+                let kb_done_s = format!("{kb_done:.0}");
+                let kb_total_s = format!("{kb_total:.0}");
+                let mb_speed_s = format!("{mb_speed:.1}");
                 let progress_label = if *total_bytes > 0 {
-                    format!("{pct}% · {kb_done:.0} KB / {kb_total:.0} KB · {mb_speed:.1} MB/s")
+                    cx.tf(
+                        "settings.hud_progress_kb",
+                        &[
+                            ("pct", &pct_s),
+                            ("kb_done", &kb_done_s),
+                            ("kb_total", &kb_total_s),
+                            ("mb_speed", &mb_speed_s),
+                        ],
+                    )
                 } else {
-                    format!("{kb_done:.0} KB · {mb_speed:.1} MB/s")
+                    cx.tf(
+                        "settings.hud_progress_kb_only",
+                        &[("kb_done", &kb_done_s), ("mb_speed", &mb_speed_s)],
+                    )
                 };
                 status_card =
                     status_card.child(Self::render_progress_block(progress_label, ratio, t));
             }
             DolphinHudOperationState::Verifying => {
                 status_card = status_card.child(Self::render_progress_block(
-                    "Verifying SHA256 checksum...".to_string(),
+                    cx.tr("settings.runtime_verifying_sha256").to_string(),
                     1.0,
                     t,
                 ));
             }
             DolphinHudOperationState::Extracting => {
                 status_card = status_card.child(Self::render_progress_block(
-                    "Installing Dolphin HUD atomically...".to_string(),
+                    cx.tr("settings.hud_installing_atomic").to_string(),
                     1.0,
                     t,
                 ));
@@ -4187,10 +4717,10 @@ impl SettingsPanel {
                         .text_size(t.typography.sm())
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(t.colors.text_primary)
-                        .child("Check for Updates"),
+                        .child(cx.tr("settings.hud_check_updates")),
                 )
                 .child(
-                    Button::new("Check Update")
+                    Button::new(cx.tr("home.check_update"))
                         .id("gp_set_hud_check_btn")
                         .tone(ButtonTone::Secondary)
                         .size(ButtonSize::Sm)
@@ -4209,7 +4739,11 @@ impl SettingsPanel {
         }
 
         if !actions_disabled {
-            let install_label = if !hud.installed { "Install" } else { "Update" };
+            let install_label = if !hud.installed {
+                cx.tr("common.install")
+            } else {
+                cx.tr("common.update")
+            };
             let primary = !hud.installed || hud.update_available;
             let update_disabled = Self::hud_update_disabled(&hud);
             items.push(
@@ -4229,9 +4763,9 @@ impl SettingsPanel {
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(t.colors.text_primary)
                         .child(if !hud.installed {
-                            "Install Dolphin HUD"
+                            cx.tr("settings.hud_install_action")
                         } else {
-                            "Update Dolphin HUD"
+                            cx.tr("settings.hud_update_action")
                         }),
                 )
                 .child(
@@ -4282,10 +4816,10 @@ impl SettingsPanel {
                             .text_size(t.typography.sm())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(t.colors.text_primary)
-                            .child("Repair Dolphin HUD"),
+                            .child(cx.tr("settings.hud_repair_title")),
                     )
                     .child(
-                        Button::new("Repair")
+                        Button::new(cx.tr("common.repair"))
                             .id("gp_set_hud_repair_btn")
                             .tone(if repair_danger {
                                 ButtonTone::Danger
@@ -4335,17 +4869,17 @@ impl SettingsPanel {
                                     .text_size(t.typography.sm())
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(t.colors.text_primary)
-                                    .child("Delete Dolphin HUD"),
+                                    .child(cx.tr("settings.hud_delete_title")),
                             )
                             .child(
                                 div()
                                     .text_size(t.typography.xs())
                                     .text_color(t.colors.text_muted)
-                                    .child("Remove installed Dolphin HUD files and Vulkan layer manifest."),
+                                    .child(cx.tr("settings.hud_delete_desc")),
                             ),
                     )
                     .child(
-                        Button::new("Delete")
+                        Button::new(cx.tr("common.delete"))
                             .id("gp_set_hud_delete_btn")
                             .tone(ButtonTone::Danger)
                             .size(ButtonSize::Sm)
@@ -4368,8 +4902,8 @@ impl SettingsPanel {
                 if self.state.confirm_delete_hud() {
                     items.push(self.render_confirm_banner(
                         "gp_set_confirm_delete_hud_banner",
-                        delete_dolphin_hud_warning_message().to_string(),
-                        "Yes, Delete Dolphin HUD",
+                        cx.tr("dialogs.delete_dolphin_hud").to_string(),
+                        cx.tr("settings.hud_confirm_delete"),
                         t.colors.danger,
                         t,
                         cx,
@@ -4383,7 +4917,7 @@ impl SettingsPanel {
                 div()
                     .text_size(t.typography.xs())
                     .text_color(t.colors.warning)
-                    .child("Close the game to Install/Update/Repair/Delete.")
+                    .child(cx.tr("settings.hud_close_game_hint"))
                     .into_any_element(),
             );
         }
@@ -4443,17 +4977,17 @@ impl SettingsPanel {
                                     .text_size(t.typography.sm())
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(t.colors.text_primary)
-                                    .child("Release Changelog"),
+                                    .child(cx.tr("settings.changelog_title")),
                             )
                             .child(
                                 div()
                                     .text_size(t.typography.xs())
                                     .text_color(t.colors.text_muted)
-                                    .child("Last 5 releases from GitHub"),
+                                    .child(cx.tr("settings.changelog_last_5")),
                             ),
                     )
                     .child(
-                        Button::new("GitHub Releases")
+                        Button::new(cx.tr("settings.changelog_github_releases"))
                             .id(format!("gp_set_changelog_repo_{scope}"))
                             .tone(ButtonTone::Secondary)
                             .size(ButtonSize::Sm)
@@ -4474,7 +5008,7 @@ impl SettingsPanel {
                 div()
                     .text_size(t.typography.xs())
                     .text_color(t.colors.text_muted)
-                    .child("No release notes loaded yet. Click Check Update or open GitHub Releases."),
+                    .child(cx.tr("settings.changelog_no_notes_loaded")),
             );
             return card.into_any_element();
         }
@@ -4532,7 +5066,7 @@ impl SettingsPanel {
                         .text_size(t.typography.xs())
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(t.colors.accent_primary)
-                        .child("Latest"),
+                        .child(cx.tr("common.latest")),
                 );
             }
 
@@ -4615,7 +5149,7 @@ impl SettingsPanel {
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child("No release notes provided."),
+                            .child(cx.tr("settings.changelog_no_notes_provided")),
                     );
                 } else {
                     for line in parsed {
@@ -4725,7 +5259,7 @@ impl SettingsPanel {
                     .border_color(t.colors.border_subtle)
                     .text_size(t.typography.xs())
                     .text_color(t.colors.text_muted)
-                    .child("No prefix directories yet.")
+                    .child(cx.tr("settings.prefixes_no_dirs"))
                     .into_any_element(),
             );
         } else {
@@ -4784,14 +5318,17 @@ impl SettingsPanel {
                                             .text_size(t.typography.xs())
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(t.colors.text_secondary)
-                                            .child(format!(
-                                                "{} Games · {}",
-                                                pfx.used_by_install_ids.len(),
-                                                format_bytes_compact(pfx.size_bytes)
-                                            )),
+                                            .child({
+                                                let count_str = pfx.used_by_install_ids.len().to_string();
+                                                let size_str = format_bytes_compact(pfx.size_bytes);
+                                                cx.tf(
+                                                    "settings.prefixes_games_summary",
+                                                    &[("count", &count_str), ("size", &size_str)],
+                                                )
+                                            }),
                                     )
                                     .child(
-                                        Button::new("Open Folder")
+                                        Button::new(cx.tr("common.open_folder"))
                                             .id(format!("gp_set_open_shared_pfx_{}", pfx.name))
                                             .tone(ButtonTone::Secondary)
                                             .size(ButtonSize::Sm)
@@ -4818,7 +5355,7 @@ impl SettingsPanel {
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_secondary)
-                            .child("Shared Wine prefix (protected). Delete individual game data below."),
+                            .child(cx.tr("settings.prefixes_shared_protected")),
                     )
                     .into_any_element(),
                 );
@@ -4831,7 +5368,7 @@ impl SettingsPanel {
                         .text_size(t.typography.xs())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(t.colors.text_muted)
-                        .child("PER-GAME PREFIX DATA")
+                        .child(cx.tr("settings.prefixes_per_game_header"))
                         .into_any_element(),
                 );
 
@@ -4901,7 +5438,7 @@ impl SettingsPanel {
                                     )
                                     .child(
                                         self.focus_button_wrap(&open_row, t, cx).child(
-                                            Button::new("Open Folder")
+                                            Button::new(cx.tr("common.open_folder"))
                                                 .id(format!(
                                                     "gp_set_open_game_{}_{}",
                                                     pfx.name, install_id
@@ -4921,7 +5458,7 @@ impl SettingsPanel {
                                     )
                                     .child(
                                         self.focus_button_wrap(&delete_row, t, cx).child(
-                                            Button::new("Delete Data")
+                                            Button::new(cx.tr("settings.prefixes_delete_data"))
                                                 .id(format!(
                                                     "gp_set_del_game_{}_{}",
                                                     pfx.name, install_id
@@ -4958,12 +5495,14 @@ impl SettingsPanel {
                                 .find(|c| c.id == *install_id)
                                 .map(|c| c.display_name.clone())
                                 .unwrap_or_else(|| install_id.clone());
-                            let warning_msg =
-                                delete_game_in_prefix_warning_message(&pfx.name, &game_name);
+                            let warning_msg = cx.tf(
+                                "dialogs.delete_game_in_prefix",
+                                &[("install_id", &game_name), ("prefix_name", &pfx.name)],
+                            );
                             items.push(self.render_confirm_banner(
                                 "gp_set_confirm_delete_game_banner",
                                 warning_msg,
-                                "Yes, Delete Data",
+                                cx.tr("settings.prefixes_confirm_delete_data"),
                                 t.colors.warning,
                                 t,
                                 cx,
@@ -4978,7 +5517,7 @@ impl SettingsPanel {
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child("No per-game prefix data recorded yet.")
+                            .child(cx.tr("settings.prefixes_no_per_game"))
                             .into_any_element(),
                     );
                 }
@@ -4991,7 +5530,7 @@ impl SettingsPanel {
                         .text_size(t.typography.xs())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(t.colors.text_muted)
-                        .child("LEGACY PREFIXES")
+                        .child(cx.tr("settings.prefixes_legacy_header"))
                         .into_any_element(),
                 );
                 for pfx in legacy_prefixes {
@@ -5039,7 +5578,7 @@ impl SettingsPanel {
                                 .gap(t.scale.space_xs())
                                 .child(
                                     self.focus_button_wrap(&open_row, t, cx).child(
-                                        Button::new("Open Folder")
+                                        Button::new(cx.tr("common.open_folder"))
                                             .id(format!("gp_set_open_legacy_pfx_{}", pfx.name))
                                             .tone(ButtonTone::Secondary)
                                             .size(ButtonSize::Sm)
@@ -5056,7 +5595,7 @@ impl SettingsPanel {
                                 )
                                 .child(
                                     self.focus_button_wrap(&delete_row, t, cx).child(
-                                        Button::new("Delete")
+                                        Button::new(cx.tr("common.delete"))
                                             .id(format!("gp_set_del_legacy_pfx_{}", pfx.name))
                                             .tone(ButtonTone::Danger)
                                             .size(ButtonSize::Sm)
@@ -5081,11 +5620,15 @@ impl SettingsPanel {
                     if let Some(ref target) = confirm_prefix_target
                         && target.name == pfx.name
                     {
-                        let warning_msg = delete_prefix_warning_message(target);
+                        let warning_msg = if target.is_shared {
+                            cx.tf("dialogs.delete_prefix_shared", &[("name", &target.name)])
+                        } else {
+                            cx.tf("dialogs.delete_prefix_single", &[("name", &target.name)])
+                        };
                         items.push(self.render_confirm_banner(
                             "gp_set_confirm_delete_prefix_banner",
                             warning_msg,
-                            "Yes, Delete Prefix",
+                            cx.tr("settings.prefixes_confirm_delete_prefix"),
                             t.colors.danger,
                             t,
                             cx,
@@ -5103,21 +5646,28 @@ impl SettingsPanel {
                     .find(|c| c.id == install_id)
                     .map(|c| c.display_name.clone())
                     .unwrap_or_else(|| install_id.clone());
-                let warning_msg = delete_game_in_prefix_warning_message(&pfx_name, &game_name);
+                let warning_msg = cx.tf(
+                    "dialogs.delete_game_in_prefix",
+                    &[("install_id", &game_name), ("prefix_name", &pfx_name)],
+                );
                 items.push(self.render_confirm_banner(
                     "gp_set_confirm_delete_game_banner",
                     warning_msg,
-                    "Yes, Delete Data",
+                    cx.tr("settings.prefixes_confirm_delete_data"),
                     t.colors.warning,
                     t,
                     cx,
                 ));
             } else if let Some(target) = confirm_prefix_target {
-                let warning_msg = delete_prefix_warning_message(&target);
+                let warning_msg = if target.is_shared {
+                    cx.tf("dialogs.delete_prefix_shared", &[("name", &target.name)])
+                } else {
+                    cx.tf("dialogs.delete_prefix_single", &[("name", &target.name)])
+                };
                 items.push(self.render_confirm_banner(
                     "gp_set_confirm_delete_prefix_banner",
                     warning_msg,
-                    "Yes, Delete Prefix",
+                    cx.tr("settings.prefixes_confirm_delete_prefix"),
                     t.colors.danger,
                     t,
                     cx,
@@ -5135,7 +5685,9 @@ impl SettingsPanel {
         let active_channel = self.state.update_channel();
 
         let (badge_text, badge_color): (SharedString, _) = match &app_update.operation {
-            AppUpdateOperationState::Checking => ("Checking".into(), t.colors.accent_primary),
+            AppUpdateOperationState::Checking => {
+                (cx.tr("common.checking").into(), t.colors.accent_primary)
+            }
             AppUpdateOperationState::Downloading {
                 bytes_downloaded,
                 total_bytes,
@@ -5145,25 +5697,36 @@ impl SettingsPanel {
                     let pct = ((*bytes_downloaded as f64 / *total_bytes as f64) * 100.0)
                         .clamp(0.0, 100.0)
                         .round() as u8;
-                    format!("Downloading {pct}%")
+                    cx.tf("common.downloading_pct", &[("pct", &pct.to_string())])
                 } else {
-                    "Downloading".to_string()
+                    cx.tr("common.downloading").to_string()
                 };
                 (label.into(), t.colors.accent_primary)
             }
-            AppUpdateOperationState::Verifying => ("Verifying".into(), t.colors.accent_primary),
-            AppUpdateOperationState::Applying => ("Applying".into(), t.colors.accent_primary),
-            AppUpdateOperationState::ReadyToRestart => {
-                ("Ready to Restart".into(), t.colors.success)
+            AppUpdateOperationState::Verifying => {
+                (cx.tr("common.verifying").into(), t.colors.accent_primary)
             }
-            AppUpdateOperationState::Failed(_) => ("Failed".into(), t.colors.danger),
+            AppUpdateOperationState::Applying => {
+                (cx.tr("settings.updates_applying").into(), t.colors.accent_primary)
+            }
+            AppUpdateOperationState::ReadyToRestart => (
+                cx.tr("settings.updates_ready_to_restart").into(),
+                t.colors.success,
+            ),
+            AppUpdateOperationState::Failed(_) => (cx.tr("common.failed").into(), t.colors.danger),
             AppUpdateOperationState::Idle => {
                 if !app_update.managed_install {
-                    ("Managed Externally".into(), t.colors.warning)
+                    (
+                        cx.tr("settings.updates_managed_externally").into(),
+                        t.colors.warning,
+                    )
                 } else if app_update.update_available {
-                    ("Update Available".into(), t.colors.accent_primary)
+                    (
+                        cx.tr("common.update_available").into(),
+                        t.colors.accent_primary,
+                    )
                 } else {
-                    ("Up to Date".into(), t.colors.success)
+                    (cx.tr("common.up_to_date").into(), t.colors.success)
                 }
             }
         };
@@ -5202,7 +5765,7 @@ impl SettingsPanel {
                             .text_size(t.typography.sm())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(t.colors.text_primary)
-                            .child("Launcher Version"),
+                            .child(cx.tr("settings.updates_launcher_version")),
                     )
                     .child(
                         div()
@@ -5237,8 +5800,11 @@ impl SettingsPanel {
             && let Some(ref latest) = app_update.latest_version
         {
             let latest_line = match app_update.latest_commit.as_deref() {
-                Some(commit) if !commit.is_empty() => format!("Available: v{latest} · {commit}"),
-                _ => format!("Available: v{latest}"),
+                Some(commit) if !commit.is_empty() => cx.tf(
+                    "settings.updates_available_commit",
+                    &[("latest", latest), ("commit", commit)],
+                ),
+                _ => cx.tf("settings.updates_available_version", &[("latest", latest)]),
             };
             status_card = status_card.child(
                 div()
@@ -5252,7 +5818,7 @@ impl SettingsPanel {
             let reason = app_update
                 .unmanaged_reason
                 .as_deref()
-                .unwrap_or("Self-updates are disabled for externally managed installations.");
+                .unwrap_or_else(|| cx.tr("settings.updates_external_disabled"));
             status_card = status_card.child(
                 div()
                     .text_size(t.typography.xs())
@@ -5285,23 +5851,38 @@ impl SettingsPanel {
                 let mb_done = *bytes_downloaded as f64 / (1024.0 * 1024.0);
                 let mb_total = *total_bytes as f64 / (1024.0 * 1024.0);
                 let mb_speed = *speed_bps as f64 / (1024.0 * 1024.0);
+                let pct_s = pct.to_string();
+                let mb_done_s = format!("{mb_done:.1}");
+                let mb_total_s = format!("{mb_total:.1}");
+                let mb_speed_s = format!("{mb_speed:.1}");
                 let progress_label = if *total_bytes > 0 {
-                    format!("{pct}% · {mb_done:.1} MB / {mb_total:.1} MB · {mb_speed:.1} MB/s")
+                    cx.tf(
+                        "settings.runtime_progress_mb",
+                        &[
+                            ("pct", &pct_s),
+                            ("mb_done", &mb_done_s),
+                            ("mb_total", &mb_total_s),
+                            ("mb_speed", &mb_speed_s),
+                        ],
+                    )
                 } else {
-                    format!("{mb_done:.1} MB · {mb_speed:.1} MB/s")
+                    cx.tf(
+                        "settings.runtime_progress_mb_only",
+                        &[("mb_done", &mb_done_s), ("mb_speed", &mb_speed_s)],
+                    )
                 };
                 status_card = status_card.child(Self::render_progress_block(progress_label, ratio, t));
             }
             AppUpdateOperationState::Verifying => {
                 status_card = status_card.child(Self::render_progress_block(
-                    "Verifying SHA256 checksum...".to_string(),
+                    cx.tr("settings.runtime_verifying_sha256").to_string(),
                     1.0,
                     t,
                 ));
             }
             AppUpdateOperationState::Applying => {
                 status_card = status_card.child(Self::render_progress_block(
-                    "Applying launcher update atomically...".to_string(),
+                    cx.tr("settings.updates_applying_atomic").to_string(),
                     1.0,
                     t,
                 ));
@@ -5334,14 +5915,14 @@ impl SettingsPanel {
                     })),
             )
             .child(
-                Button::new("Stable · Coming Soon")
+                Button::new(cx.tr("settings.updates_stable_coming_soon"))
                     .id("gp_set_update_channel_stable")
                     .tone(ButtonTone::Ghost)
                     .size(ButtonSize::Sm)
                     .disabled(true),
             );
 
-        let install_label = Self::app_update_install_label(&app_update);
+        let install_label = Self::app_update_install_label_for_locale(&app_update, cx.locale());
         let install_primary = install_enabled;
         let show_repair = Self::app_update_show_repair(&app_update);
         let repair_danger = matches!(app_update.operation, AppUpdateOperationState::Failed(_));
@@ -5370,13 +5951,13 @@ impl SettingsPanel {
                             .text_size(t.typography.sm())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(t.colors.text_primary)
-                            .child("Update Channel"),
+                            .child(cx.tr("settings.updates_channel")),
                     )
                     .child(
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child("Beta is active now · Stable channel is coming soon"),
+                            .child(cx.tr("settings.updates_channel_desc")),
                     ),
             )
             .child(channel_pill)
@@ -5384,8 +5965,8 @@ impl SettingsPanel {
             self.render_toggle_row(
                 "gp_set_row_auto_check_updates",
                 SettingsRow::AutoCheckUpdates,
-                "Check on Startup",
-                "Automatically check for launcher updates when opening",
+                cx.tr("settings.updates_auto_check"),
+                cx.tr("settings.updates_auto_check_desc"),
                 &self.auto_check_updates_toggle,
                 cx,
             ),
@@ -5404,10 +5985,10 @@ impl SettingsPanel {
                     .text_size(t.typography.sm())
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(t.colors.text_primary)
-                    .child("Check for Updates"),
+                    .child(cx.tr("settings.updates_check_for_updates")),
             )
             .child(
-                Button::new("Check Update")
+                Button::new(cx.tr("home.check_update"))
                     .id("gp_set_app_check_btn")
                     .tone(ButtonTone::Secondary)
                     .size(ButtonSize::Sm)
@@ -5490,17 +6071,17 @@ impl SettingsPanel {
                             .text_size(t.typography.sm())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(t.colors.text_primary)
-                            .child("Repair Launcher"),
+                            .child(cx.tr("settings.updates_repair_title")),
                     )
                     .child(
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child("Re-download and verify the current launcher binary and desktop assets"),
+                            .child(cx.tr("settings.updates_repair_desc")),
                     ),
             )
             .child(
-                Button::new("Repair")
+                Button::new(cx.tr("common.repair"))
                     .id("gp_set_app_repair_btn")
                     .tone(if repair_danger && show_repair {
                         ButtonTone::Danger
@@ -5542,11 +6123,12 @@ impl SettingsPanel {
 
     fn copy_system_info(&mut self, cx: &mut Context<Self>) {
         let sess = self.session.read(cx);
-        let text = format_system_info_for_bug_report(
+        let text = format_system_info_for_bug_report_localized(
             &sess.app_update.current_version,
             &sess.app_update.current_commit,
             sess.native_proton.version.as_deref(),
             sess.dolphin_hud.version.as_deref(),
+            cx.locale(),
         );
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.system_info_copied = true;
@@ -5567,13 +6149,13 @@ impl SettingsPanel {
         let libs_update_available = libs.as_ref().is_some_and(|p| p.update_available);
         let libs_busy = libs.as_ref().is_some_and(|p| p.busy);
         let libs_status = if libs_busy {
-            "Downloading...".to_string()
+            cx.tr("common.downloading_ellipsis").to_string()
         } else if libs_update_available {
             let latest = libs
                 .as_ref()
                 .and_then(|p| p.latest_version.as_deref())
                 .unwrap_or("new");
-            format!("Update v{latest}")
+            cx.tf("settings.xxmi_update_version", &[("latest", latest)])
         } else if libs_installed {
             let ver = libs
                 .as_ref()
@@ -5581,7 +6163,7 @@ impl SettingsPanel {
                 .unwrap_or("installed");
             format!("v{ver}")
         } else {
-            "Not Installed".to_string()
+            cx.tr("common.not_installed").to_string()
         };
 
         let mut items: Vec<AnyElement> = Vec::new();
@@ -5604,15 +6186,13 @@ impl SettingsPanel {
                         .text_size(t.typography.sm())
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(t.colors.warning)
-                        .child("Experimental Feature"),
+                        .child(cx.tr("settings.xxmi_experimental_badge")),
                 )
                 .child(
                     div()
                         .text_size(t.typography.xs())
                         .text_color(t.colors.text_secondary)
-                        .child(
-                            "XXMI Mod Loader on Linux/Proton is still experimental and unstable. Expect frequent bugs, visual glitches, game crashes, or broken mods after game updates. Use at your own risk.",
-                        ),
+                        .child(cx.tr("settings.xxmi_experimental_warning")),
                 )
                 .into_any_element(),
         );
@@ -5642,15 +6222,13 @@ impl SettingsPanel {
                             .text_size(t.typography.sm())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(t.colors.text_primary)
-                            .child("Enable XXMI Mod Loader"),
+                            .child(cx.tr("settings.xxmi_enable_master")),
                     )
                     .child(
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child(
-                                "Opt-in 3DMigoto mod injection from official GitHub packages. Isolated from game folders; requires DirectX 11.",
-                            ),
+                            .child(cx.tr("settings.xxmi_enable_master_desc")),
                     ),
             )
             .child(self.xxmi_master_toggle.clone())
@@ -5698,7 +6276,7 @@ impl SettingsPanel {
                                         .text_size(t.typography.sm())
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(t.colors.text_primary)
-                                        .child("XXMI Core Libraries (Official GitHub)"),
+                                        .child(cx.tr("settings.xxmi_core_libs_title")),
                                 )
                                 .child(
                                     div()
@@ -5721,7 +6299,7 @@ impl SettingsPanel {
                             div()
                                 .text_size(t.typography.xs())
                                 .text_color(t.colors.text_muted)
-                                .child("SpectrumQT/XXMI-Libs-Package · Manual update checks only."),
+                                .child(cx.tr("settings.xxmi_core_libs_desc")),
                         ),
                 )
                 .child(
@@ -5730,18 +6308,26 @@ impl SettingsPanel {
                         .items_center()
                         .gap(t.scale.space_xs())
                         .child(
-                            Button::new(if checking { "Checking..." } else { "Check Update" })
-                                .id("gp_set_xxmi_check_btn")
-                                .tone(ButtonTone::Secondary)
-                                .size(ButtonSize::Sm)
-                                .disabled(checking || any_busy)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.check_xxmi_updates(cx);
-                                })),
+                            Button::new(if checking {
+                                cx.tr("common.checking_ellipsis")
+                            } else {
+                                cx.tr("home.check_update")
+                            })
+                            .id("gp_set_xxmi_check_btn")
+                            .tone(ButtonTone::Secondary)
+                            .size(ButtonSize::Sm)
+                            .disabled(checking || any_busy)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.check_xxmi_updates(cx);
+                            })),
                         )
                         .child(
-                            Button::new(if libs_busy { "Updating..." } else { "Update Libs" })
-                                .id("gp_set_xxmi_update_libs_btn")
+                            Button::new(if libs_busy {
+                                cx.tr("common.updating_ellipsis")
+                            } else {
+                                cx.tr("settings.xxmi_update_libs")
+                            })
+                            .id("gp_set_xxmi_update_libs_btn")
                                 .tone(if libs_update_available {
                                     ButtonTone::Primary
                                 } else {
@@ -5778,10 +6364,10 @@ impl SettingsPanel {
                         .text_size(t.typography.sm())
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(t.colors.warning)
-                        .child("Update XXMI Core Libraries"),
+                        .child(cx.tr("settings.xxmi_update_libs_title")),
                 )
                 .child(
-                    Button::new("Update Now")
+                    Button::new(cx.tr("settings.xxmi_update_now"))
                         .id("gp_set_xxmi_update_libs_row_btn")
                         .tone(ButtonTone::Primary)
                         .size(ButtonSize::Sm)
@@ -5799,15 +6385,15 @@ impl SettingsPanel {
         // 2.5 No Reload Mod Manager (Companion AppImage)
         let nrmm = overview.nrmm.clone();
         let nrmm_status = if nrmm.busy {
-            "Downloading...".to_string()
+            cx.tr("common.downloading_ellipsis").to_string()
         } else if nrmm.update_available {
             let latest = nrmm.latest_version.as_deref().unwrap_or("new");
-            format!("Update v{latest}")
+            cx.tf("settings.xxmi_update_version", &[("latest", latest)])
         } else if nrmm.installed {
             let ver = nrmm.installed_version.as_deref().unwrap_or("installed");
             format!("v{ver}")
         } else {
-            "Not Downloaded".to_string()
+            cx.tr("settings.xxmi_nrmm_not_downloaded").to_string()
         };
         let nrmm_card = if !nrmm.installed && !nrmm.busy {
             self.row_container(
@@ -5844,7 +6430,7 @@ impl SettingsPanel {
                             .text_size(t.typography.sm())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(t.colors.text_primary)
-                            .child("No Reload Mod Manager (NRMM)"),
+                            .child(cx.tr("settings.xxmi_nrmm_title")),
                     )
                     .child(
                         div()
@@ -5867,7 +6453,7 @@ impl SettingsPanel {
                 div()
                     .text_size(t.typography.xs())
                     .text_color(t.colors.text_muted)
-                    .child("Aglglg/No-Reload-Mod-Manager · Auto-syncs XXMI Mods folders; press Alt+W in-game or open from System Tray."),
+                    .child(cx.tr("settings.xxmi_nrmm_desc")),
             );
         if let Some(err) = nrmm.error.as_deref() {
             nrmm_info = nrmm_info.child(
@@ -5880,19 +6466,23 @@ impl SettingsPanel {
         let mut nrmm_actions = div().flex().items_center().gap(t.scale.space_xs());
         if !nrmm.installed {
             nrmm_actions = nrmm_actions.child(
-                Button::new(if nrmm.busy { "Downloading..." } else { "Download" })
-                    .id("gp_set_nrmm_download_btn")
-                    .tone(ButtonTone::Primary)
-                    .size(ButtonSize::Sm)
-                    .disabled(nrmm.busy)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.download_or_update_nrmm(cx);
-                    })),
+                Button::new(if nrmm.busy {
+                    cx.tr("common.downloading_ellipsis")
+                } else {
+                    cx.tr("common.download")
+                })
+                .id("gp_set_nrmm_download_btn")
+                .tone(ButtonTone::Primary)
+                .size(ButtonSize::Sm)
+                .disabled(nrmm.busy)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.download_or_update_nrmm(cx);
+                })),
             );
         } else {
             nrmm_actions = nrmm_actions
                 .child(
-                    Button::new("Launch")
+                    Button::new(cx.tr("common.launch"))
                         .id("gp_set_nrmm_launch_btn")
                         .tone(ButtonTone::Primary)
                         .size(ButtonSize::Sm)
@@ -5902,8 +6492,12 @@ impl SettingsPanel {
                         })),
                 )
                 .child(
-                    Button::new(if nrmm.busy { "Updating..." } else { "Update" })
-                        .id("gp_set_nrmm_update_btn")
+                    Button::new(if nrmm.busy {
+                        cx.tr("common.updating_ellipsis")
+                    } else {
+                        cx.tr("common.update")
+                    })
+                    .id("gp_set_nrmm_update_btn")
                         .tone(if nrmm.update_available {
                             ButtonTone::Primary
                         } else {
@@ -5966,16 +6560,16 @@ impl SettingsPanel {
                                 } else {
                                     t.colors.text_muted
                                 })
-                                .child("Auto-launch NRMM with XXMI"),
+                                .child(cx.tr("settings.xxmi_nrmm_auto_launch")),
                         )
                         .child(
                             div()
                                 .text_size(t.typography.xs())
                                 .text_color(t.colors.text_muted)
                                 .child(if nrmm.installed {
-                                    "Automatically sync Mods paths and start NRMM in the background when launching a game with XXMI active."
+                                    cx.tr("settings.xxmi_nrmm_auto_launch_desc")
                                 } else {
-                                    "Download No Reload Mod Manager above to enable auto-launch."
+                                    cx.tr("settings.xxmi_nrmm_auto_launch_need_dl")
                                 }),
                         ),
                 )
@@ -5987,11 +6581,11 @@ impl SettingsPanel {
         if overview.can_delete_anything() {
             let preserved_codes = overview.preserved_user_data_codes();
             let delete_subtitle = if overview.has_any_installed_runtime() {
-                "Remove XXMI runtime (Core Libs, NRMM, game importers) with option to keep or wipe mod data.".to_string()
+                cx.tr("settings.xxmi_delete_desc").to_string()
             } else {
-                format!(
-                    "Preserved mod data found on disk ({}). Use Clean Remove to delete it.",
-                    preserved_codes.join(", ")
+                cx.tf(
+                    "settings.xxmi_delete_preserved_notice",
+                    &[("list", &preserved_codes.join(", "))],
                 )
             };
             let delete_row = if !delete_disabled {
@@ -6024,7 +6618,7 @@ impl SettingsPanel {
                                     .text_size(t.typography.sm())
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(t.colors.text_primary)
-                                    .child("Delete XXMI"),
+                                    .child(cx.tr("settings.xxmi_delete_title")),
                             )
                             .child(
                                 div()
@@ -6038,7 +6632,7 @@ impl SettingsPanel {
                             ),
                     )
                     .child(
-                        Button::new("Delete")
+                        Button::new(cx.tr("common.delete"))
                             .id("gp_set_xxmi_delete_btn")
                             .tone(ButtonTone::Danger)
                             .size(ButtonSize::Sm)
@@ -6068,13 +6662,31 @@ impl SettingsPanel {
                     ));
                 }
                 Some(XxmiDeletePrompt::Confirm(mode)) => {
-                    let (label, accent) = match mode {
-                        XxmiDeleteMode::RuntimeOnly => ("Yes, Delete XXMI Only", t.colors.warning),
-                        XxmiDeleteMode::CleanRemove => ("Yes, Clean Remove", t.colors.danger),
+                    let (label, accent, msg) = match mode {
+                        XxmiDeleteMode::RuntimeOnly => (
+                            cx.tr("settings.xxmi_confirm_delete_only"),
+                            t.colors.warning,
+                            cx.tr("dialogs.delete_xxmi_runtime").to_string(),
+                        ),
+                        XxmiDeleteMode::CleanRemove => {
+                            let msg = if preserved_codes.is_empty() {
+                                cx.tr("dialogs.delete_xxmi_clean").to_string()
+                            } else {
+                                cx.tf(
+                                    "dialogs.delete_xxmi_clean_preserved",
+                                    &[("list", &preserved_codes.join(", "))],
+                                )
+                            };
+                            (
+                                cx.tr("settings.xxmi_confirm_clean_remove"),
+                                t.colors.danger,
+                                msg,
+                            )
+                        }
                     };
                     items.push(self.render_confirm_banner(
                         "gp_set_confirm_delete_xxmi_banner",
-                        delete_xxmi_warning_message(mode, &preserved_codes),
+                        msg,
                         label,
                         accent,
                         t,
@@ -6089,7 +6701,7 @@ impl SettingsPanel {
                     div()
                         .text_size(t.typography.xs())
                         .text_color(t.colors.warning)
-                        .child("Close the running game before deleting XXMI.")
+                        .child(cx.tr("settings.xxmi_close_game_delete"))
                         .into_any_element(),
                 );
             }
@@ -6105,19 +6717,19 @@ impl SettingsPanel {
             let err_msg = state.and_then(|p| p.error.clone());
 
             let status_text = if pkg_busy {
-                "Downloading...".to_string()
+                cx.tr("common.downloading_ellipsis").to_string()
             } else if update_available {
                 let latest = state
                     .and_then(|p| p.latest_version.as_deref())
                     .unwrap_or("new");
-                format!("Update v{latest}")
+                cx.tf("settings.xxmi_update_version", &[("latest", latest)])
             } else if installed {
                 let ver = state
                     .and_then(|p| p.installed_version.as_deref())
                     .unwrap_or("installed");
                 format!("v{ver}")
             } else {
-                "Not Installed".to_string()
+                cx.tr("common.not_installed").to_string()
             };
 
             let code = pkg_id.short_code();
@@ -6215,20 +6827,20 @@ impl SettingsPanel {
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child("Download required before enabling XXMI for this game."),
+                            .child(cx.tr("settings.xxmi_pkg_download_required")),
                     );
                 if has_old_data {
                     dl_info = dl_info.child(
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.warning)
-                            .child("Old mod data detected (Mods/, ShaderFixes/, d3dx_user.ini)."),
+                            .child(cx.tr("settings.xxmi_old_mod_data")),
                     );
                 }
                 let dl_btn = Button::new(if pkg_busy {
-                    "Downloading..."
+                    cx.tr("common.downloading_ellipsis")
                 } else {
-                    "Download"
+                    cx.tr("common.download")
                 })
                 .id(SharedString::from(format!("gp_set_xxmi_dl_btn_{code}")))
                 .tone(ButtonTone::Primary)
@@ -6253,7 +6865,7 @@ impl SettingsPanel {
                     dl_actions = dl_actions.child(
                         self.focus_button_wrap(&SettingsRow::XxmiDeletePackage(pkg_id), t, cx)
                             .child(
-                                Button::new("Delete Data")
+                                Button::new(cx.tr("settings.prefixes_delete_data"))
                                     .id(SharedString::from(format!(
                                         "gp_set_xxmi_del_data_btn_{code}"
                                     )))
@@ -6314,16 +6926,16 @@ impl SettingsPanel {
                                     .text_size(t.typography.sm())
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(t.colors.text_primary)
-                                    .child(format!("Enable {code}")),
+                                    .child(cx.tf("settings.xxmi_enable_code", &[("code", code)])),
                             )
                             .child(
                                 div()
                                     .text_size(t.typography.xs())
                                     .text_color(t.colors.text_muted)
                                     .child(if !master_enabled && enabled {
-                                        "Turn on the master XXMI switch above to inject on launch."
+                                        cx.tr("settings.xxmi_master_off_hint")
                                     } else {
-                                        "Inject 3DMigoto mods when launching this game."
+                                        cx.tr("settings.xxmi_inject_desc")
                                     }),
                             ),
                     )
@@ -6350,7 +6962,7 @@ impl SettingsPanel {
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_secondary)
-                            .child(format!("{code} Mods Folder & Package Actions")),
+                            .child(cx.tf("settings.xxmi_pkg_actions_title", &[("code", code)])),
                     )
                     .child(
                         div()
@@ -6364,7 +6976,7 @@ impl SettingsPanel {
                                     cx,
                                 )
                                 .child(
-                                    Button::new("Open Mods Folder")
+                                    Button::new(cx.tr("settings.xxmi_open_mods_folder"))
                                         .id(SharedString::from(format!(
                                             "gp_set_xxmi_mods_btn_{code}"
                                         )))
@@ -6376,18 +6988,22 @@ impl SettingsPanel {
                                 ),
                             )
                             .child(
-                                Button::new(if pkg_busy { "Updating..." } else { "Update" })
-                                    .id(SharedString::from(format!("gp_set_xxmi_upd_btn_{code}")))
-                                    .tone(if update_available {
-                                        ButtonTone::Primary
-                                    } else {
-                                        ButtonTone::Secondary
-                                    })
-                                    .size(ButtonSize::Sm)
-                                    .disabled(!update_available || checking || any_busy)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.download_or_update_xxmi_package(pkg_id, cx);
-                                    })),
+                                Button::new(if pkg_busy {
+                                    cx.tr("common.updating_ellipsis")
+                                } else {
+                                    cx.tr("common.update")
+                                })
+                                .id(SharedString::from(format!("gp_set_xxmi_upd_btn_{code}")))
+                                .tone(if update_available {
+                                    ButtonTone::Primary
+                                } else {
+                                    ButtonTone::Secondary
+                                })
+                                .size(ButtonSize::Sm)
+                                .disabled(!update_available || checking || any_busy)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.download_or_update_xxmi_package(pkg_id, cx);
+                                })),
                             )
                             .child(
                                 self.focus_button_wrap(
@@ -6396,7 +7012,7 @@ impl SettingsPanel {
                                     cx,
                                 )
                                 .child(
-                                    Button::new("Delete")
+                                    Button::new(cx.tr("common.delete"))
                                         .id(SharedString::from(format!(
                                             "gp_set_xxmi_del_btn_{code}"
                                         )))
@@ -6438,10 +7054,10 @@ impl SettingsPanel {
                                 .text_size(t.typography.sm())
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(t.colors.warning)
-                                .child(format!("Update {code} Package (preserves Mods/)")),
+                                .child(cx.tf("settings.xxmi_pkg_update_row", &[("code", code)])),
                         )
                         .child(
-                            Button::new("Update Now")
+                            Button::new(cx.tr("settings.xxmi_update_now"))
                                 .id(SharedString::from(format!("gp_set_xxmi_upd_row_btn_{code}")))
                                 .tone(ButtonTone::Primary)
                                 .size(ButtonSize::Sm)
@@ -6462,17 +7078,27 @@ impl SettingsPanel {
                         items.push(self.render_xxmi_package_mode_picker_banner(pkg_id, t, cx));
                     }
                     XxmiDeletePrompt::Confirm(mode) => {
-                        let (label, accent) = match mode {
-                            XxmiDeleteMode::RuntimeOnly => {
-                                (format!("Yes, Delete {code} Only"), t.colors.warning)
-                            }
-                            XxmiDeleteMode::CleanRemove => {
-                                (format!("Yes, Clean Remove {code}"), t.colors.danger)
-                            }
+                        let (label, accent, msg) = match mode {
+                            XxmiDeleteMode::RuntimeOnly => (
+                                cx.tf("settings.xxmi_confirm_delete_code_only", &[("code", code)]),
+                                t.colors.warning,
+                                cx.tf(
+                                    "dialogs.delete_xxmi_pkg_runtime",
+                                    &[("code", code), ("name", game_name)],
+                                ),
+                            ),
+                            XxmiDeleteMode::CleanRemove => (
+                                cx.tf("settings.xxmi_confirm_clean_remove_code", &[("code", code)]),
+                                t.colors.danger,
+                                cx.tf(
+                                    "dialogs.delete_xxmi_pkg_clean",
+                                    &[("code", code), ("name", game_name)],
+                                ),
+                            ),
                         };
                         items.push(self.render_confirm_banner(
                             SharedString::from(format!("gp_set_confirm_del_xxmi_pkg_{code}")),
-                            delete_xxmi_package_warning_message(pkg_id, mode),
+                            msg,
                             label,
                             accent,
                             t,
@@ -6489,7 +7115,7 @@ impl SettingsPanel {
     fn render_about_category(&self, t: &DesignTokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let app_update = self.session.read(cx).app_update.clone();
         let version_badge = if app_update.current_version.trim().is_empty() {
-            "Dev".to_string()
+            cx.tr("settings.about_dev").to_string()
         } else {
             format!("v{}", app_update.current_version)
         };
@@ -6522,14 +7148,14 @@ impl SettingsPanel {
                             .text_center()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_secondary)
-                            .child("Native Linux game launcher built with Rust & GPUI."),
+                            .child(cx.tr("settings.about_tagline")),
                     )
                     .child(
                         div()
                             .text_center()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child("Author: budicuy · License: MIT"),
+                            .child(cx.tr("settings.about_author_license")),
                     ),
             )
             .child(
@@ -6550,7 +7176,7 @@ impl SettingsPanel {
             .text_size(t.typography.xs())
             .font_weight(gpui::FontWeight::BOLD)
             .text_color(t.colors.text_muted)
-            .child("FEEDBACK & SUPPORT")
+            .child(cx.tr("settings.about_feedback_header"))
             .into_any_element();
 
         let links_header = div()
@@ -6558,13 +7184,13 @@ impl SettingsPanel {
             .text_size(t.typography.xs())
             .font_weight(gpui::FontWeight::BOLD)
             .text_color(t.colors.text_muted)
-            .child("LINKS")
+            .child(cx.tr("settings.about_links_header"))
             .into_any_element();
 
         let copy_label = if self.system_info_copied {
-            "Copied"
+            cx.tr("common.copied")
         } else {
-            "Copy Info"
+            cx.tr("settings.about_copy_info")
         };
 
         vec![
@@ -6574,9 +7200,9 @@ impl SettingsPanel {
                 "gp_set_row_about_bug",
                 "gp_set_btn_about_bug",
                 SettingsRow::AboutBugReport,
-                "Bug Report",
-                "Report a crash, download error, or UI issue on GitHub",
-                "Report a Bug",
+                cx.tr("settings.about_bug_report"),
+                cx.tr("settings.about_bug_report_desc"),
+                cx.tr("settings.about_bug_report_btn"),
                 "icons/external-link.svg",
                 BUG_REPORT_ISSUE_URL,
                 t,
@@ -6586,9 +7212,9 @@ impl SettingsPanel {
                 "gp_set_row_about_game_req",
                 "gp_set_btn_about_game_req",
                 SettingsRow::AboutGameRequest,
-                "Game Request",
-                "Suggest a new Windows PC game to support in Dolphin Launcher",
-                "Request a Game",
+                cx.tr("settings.about_game_req"),
+                cx.tr("settings.about_game_req_desc"),
+                cx.tr("settings.about_game_req_btn"),
                 "icons/external-link.svg",
                 GAME_REQUEST_ISSUE_URL,
                 t,
@@ -6616,13 +7242,13 @@ impl SettingsPanel {
                             .text_size(t.typography.sm())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(t.colors.text_primary)
-                            .child("Copy System Info"),
+                            .child(cx.tr("settings.about_copy_sys")),
                     )
                     .child(
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child("Copy launcher, Proton, OS, and session details for bug reports"),
+                            .child(cx.tr("settings.about_copy_sys_desc")),
                     ),
             )
             .child(
@@ -6675,17 +7301,17 @@ impl SettingsPanel {
                             .text_size(t.typography.sm())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(t.colors.text_primary)
-                            .child("Game Session Logs"),
+                            .child(cx.tr("settings.about_session_logs")),
                     )
                     .child(
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child("Open ~/.cache/dolphin-launcher/ to attach session logs"),
+                            .child(cx.tr("settings.about_session_logs_desc")),
                     ),
             )
             .child(
-                Button::new("Open Folder")
+                Button::new(cx.tr("common.open_folder"))
                     .id("gp_set_btn_about_logs")
                     .tone(ButtonTone::Secondary)
                     .size(ButtonSize::Sm)
@@ -6705,9 +7331,9 @@ impl SettingsPanel {
                 "gp_set_row_about_website",
                 "gp_set_btn_about_website",
                 SettingsRow::AboutWebsite,
-                "Official Website",
+                cx.tr("settings.about_official_website"),
                 "dolphinlauncher.vercel.app",
-                "Open Website",
+                cx.tr("settings.about_open_website"),
                 "icons/globe.svg",
                 ABOUT_WEBSITE_URL,
                 t,
@@ -6717,9 +7343,9 @@ impl SettingsPanel {
                 "gp_set_row_about_github",
                 "gp_set_btn_about_github",
                 SettingsRow::AboutGithubRepo,
-                "GitHub Repository",
+                cx.tr("settings.about_github_repo"),
                 "github.com/budicuy/dolphin-launcher",
-                "Open GitHub",
+                cx.tr("settings.about_open_github"),
                 "icons/github.svg",
                 ABOUT_GITHUB_URL,
                 t,
@@ -6731,7 +7357,7 @@ impl SettingsPanel {
                 SettingsRow::AboutDolphinProton,
                 "Dolphin Proton",
                 "github.com/budicuy/dolphin-proton",
-                "Open Repo",
+                cx.tr("settings.about_open_repo"),
                 "icons/cpu.svg",
                 ABOUT_PROTON_REPO_URL,
                 t,
@@ -6743,7 +7369,7 @@ impl SettingsPanel {
                 SettingsRow::AboutDolphinHud,
                 "Dolphin HUD",
                 "github.com/budicuy/dolphin-hud",
-                "Open Repo",
+                cx.tr("settings.about_open_repo"),
                 "icons/monitor.svg",
                 ABOUT_HUD_REPO_URL,
                 t,
@@ -6841,7 +7467,7 @@ impl SettingsPanel {
             .gap(t.scale.space_xs())
             .child(
                 choice_wrap(show_ring && self.inline_prompt_choice == 0).child(
-                    Button::new("Cancel")
+                    Button::new(cx.tr("common.cancel"))
                         .id("gp_set_xxmi_mode_cancel_btn")
                         .tone(ButtonTone::Ghost)
                         .size(ButtonSize::Sm)
@@ -6854,7 +7480,7 @@ impl SettingsPanel {
         if has_runtime {
             actions = actions.child(
                 choice_wrap(show_ring && self.inline_prompt_choice == 1).child(
-                    Button::new("Delete XXMI Only")
+                    Button::new(cx.tr("settings.xxmi_delete_only"))
                         .id("gp_set_xxmi_mode_runtime_btn")
                         .tone(ButtonTone::Secondary)
                         .size(ButtonSize::Sm)
@@ -6872,7 +7498,7 @@ impl SettingsPanel {
         let clean_idx = if has_runtime { 2 } else { 1 };
         actions = actions.child(
             choice_wrap(show_ring && self.inline_prompt_choice == clean_idx).child(
-                Button::new("Clean Remove")
+                Button::new(cx.tr("settings.xxmi_clean_remove"))
                     .id("gp_set_xxmi_mode_clean_btn")
                     .tone(ButtonTone::Danger)
                     .size(ButtonSize::Sm)
@@ -6887,9 +7513,9 @@ impl SettingsPanel {
         );
 
         let desc = if has_runtime {
-            "Choose how to remove XXMI:\n• Delete XXMI Only — Removes Core Libs, NRMM & game importers; keeps Mods/, ShaderFixes/, and d3dx_user.ini.\n• Clean Remove — Permanently deletes all XXMI files including Mods/, ShaderFixes/, and d3dx_user.ini."
+            cx.tr("settings.xxmi_remove_prompt")
         } else {
-            "Only preserved mod data remains on disk. Choose Clean Remove to permanently delete all saved XXMI mod data."
+            cx.tr("settings.xxmi_preserved_only_prompt")
         };
 
         div()
@@ -6950,7 +7576,10 @@ impl SettingsPanel {
                 div()
                     .text_size(t.typography.xs())
                     .text_color(t.colors.warning)
-                    .child(xxmi_existing_data_reinstall_message(pkg)),
+                    .child(cx.tf(
+                        "dialogs.xxmi_existing_data_reinstall",
+                        &[("name", pkg.display_name()), ("code", pkg.short_code())],
+                    )),
             )
             .child(
                 div()
@@ -6960,7 +7589,7 @@ impl SettingsPanel {
                     .gap(t.scale.space_xs())
                     .child(
                         choice_wrap(show_ring && self.inline_prompt_choice == 0).child(
-                            Button::new("Cancel")
+                            Button::new(cx.tr("common.cancel"))
                                 .id("gp_set_xxmi_reinstall_cancel_btn")
                                 .tone(ButtonTone::Ghost)
                                 .size(ButtonSize::Sm)
@@ -6971,7 +7600,7 @@ impl SettingsPanel {
                     )
                     .child(
                         choice_wrap(show_ring && self.inline_prompt_choice == 1).child(
-                            Button::new("Use Existing Data")
+                            Button::new(cx.tr("settings.xxmi_use_existing_data"))
                                 .id("gp_set_xxmi_reinstall_keep_btn")
                                 .tone(ButtonTone::Primary)
                                 .size(ButtonSize::Sm)
@@ -6987,7 +7616,7 @@ impl SettingsPanel {
                     )
                     .child(
                         choice_wrap(show_ring && self.inline_prompt_choice == 2).child(
-                            Button::new("Clean Install")
+                            Button::new(cx.tr("settings.xxmi_clean_install"))
                                 .id("gp_set_xxmi_reinstall_clean_btn")
                                 .tone(ButtonTone::Danger)
                                 .size(ButtonSize::Sm)
@@ -7033,7 +7662,7 @@ impl SettingsPanel {
             .gap(t.scale.space_xs())
             .child(
                 choice_wrap(show_ring && self.inline_prompt_choice == 0).child(
-                    Button::new("Cancel")
+                    Button::new(cx.tr("common.cancel"))
                         .id(SharedString::from(format!(
                             "gp_set_xxmi_pkg_mode_cancel_{code}"
                         )))
@@ -7046,7 +7675,7 @@ impl SettingsPanel {
             )
             .child(
                 choice_wrap(show_ring && self.inline_prompt_choice == 1).child(
-                    Button::new(format!("Delete {code} Only"))
+                    Button::new(cx.tf("settings.xxmi_delete_code_only", &[("code", code)]))
                         .id(SharedString::from(format!(
                             "gp_set_xxmi_pkg_mode_runtime_{code}"
                         )))
@@ -7063,7 +7692,7 @@ impl SettingsPanel {
             )
             .child(
                 choice_wrap(show_ring && self.inline_prompt_choice == 2).child(
-                    Button::new(format!("Clean Remove {code}"))
+                    Button::new(cx.tf("settings.xxmi_clean_remove_code", &[("code", code)]))
                         .id(SharedString::from(format!(
                             "gp_set_xxmi_pkg_mode_clean_{code}"
                         )))
@@ -7079,8 +7708,9 @@ impl SettingsPanel {
                 ),
             );
 
-        let desc = format!(
-            "Choose how to remove {name} ({code}):\n• Delete {code} Only — Removes importer runtime files and disables {code}; keeps Mods/, ShaderFixes/, and d3dx_user.ini.\n• Clean Remove {code} — Permanently deletes the {code} package directory including Mods/, ShaderFixes/, and d3dx_user.ini, and removes its NRMM path entry."
+        let desc = cx.tf(
+            "settings.xxmi_pkg_delete_prompt",
+            &[("name", name), ("code", code)],
         );
 
         div()
@@ -7168,7 +7798,7 @@ impl SettingsPanel {
                     .gap(t.scale.space_xs())
                     .child(
                         cancel_wrap.child(
-                            Button::new("Cancel")
+                            Button::new(cx.tr("common.cancel"))
                                 .id("gp_set_confirm_cancel_btn")
                                 .tone(ButtonTone::Ghost)
                                 .size(ButtonSize::Sm)
@@ -7252,10 +7882,7 @@ impl Render for SettingsPanel {
                 && self.active_zone == SettingsFocusZone::Rail
                 && is_active;
             let mut item = div()
-                .id(SharedString::from(format!(
-                    "gp_set_rail_{}",
-                    cat.label().to_lowercase().replace(' ', "_")
-                )))
+                .id(SharedString::from(format!("gp_set_rail_{}", cat.id_slug())))
                 .cursor_pointer()
                 .w_full()
                 .px(t.scale.space_sm())
@@ -7318,7 +7945,7 @@ impl Render for SettingsPanel {
                         } else {
                             t.colors.text_secondary
                         })
-                        .child(cat.label()),
+                        .child(cat.localized_label(cx)),
                 );
 
             if badge_count > 0 {
@@ -7367,13 +7994,13 @@ impl Render for SettingsPanel {
                             .text_size(t.typography.lg())
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(t.colors.text_primary)
-                            .child(self.active_category.label()),
+                            .child(self.active_category.localized_label(cx)),
                     )
                     .child(
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child(self.active_category.description()),
+                            .child(self.active_category.localized_description(cx)),
                     ),
             );
 
@@ -7862,7 +8489,7 @@ mod tests {
                     win.update(cx, |panel, window, cx| {
                         assert_eq!(panel.active_category(), SettingsCategory::General);
                         assert_eq!(panel.active_zone(), SettingsFocusZone::Rail);
-                        assert!(!panel.is_capturing_back());
+                        assert!(!panel.is_capturing_back(cx));
 
                         for expected in [
                             SettingsCategory::Downloads,
@@ -7975,10 +8602,10 @@ mod tests {
                             cx,
                         );
                         assert_eq!(panel.active_zone(), SettingsFocusZone::Content);
-                        assert!(panel.is_capturing_back());
+                        assert!(panel.is_capturing_back(cx));
                         assert!(panel.handle_gamepad_command(GamepadCommand::Back, window, cx));
                         assert_eq!(panel.active_zone(), SettingsFocusZone::Rail);
-                        assert!(!panel.is_capturing_back());
+                        assert!(!panel.is_capturing_back(cx));
 
                         // Navigate to Prefixes, enter Content, trigger inline confirmation
                         for _ in 0..4 {
@@ -8008,7 +8635,7 @@ mod tests {
                         );
                         panel.handle_gamepad_command(GamepadCommand::Confirm, window, cx);
                         assert!(panel.has_inline_confirmation());
-                        assert!(panel.is_capturing_back());
+                        assert!(panel.is_capturing_back(cx));
 
                         // Up/Down must be trapped and not leave confirmation or change zone
                         assert!(panel.handle_gamepad_command(
@@ -8264,7 +8891,7 @@ mod tests {
                         panel.on_drawer_opened(cx);
                         assert!(!panel.has_inline_confirmation());
                         assert_eq!(panel.inline_prompt_choice, 0);
-                        assert!(!panel.is_capturing_back());
+                        assert!(!panel.is_capturing_back(cx));
                         assert_eq!(panel.active_zone(), SettingsFocusZone::Rail);
                     })
                     .expect("panel update succeeds");
@@ -8292,6 +8919,9 @@ mod tests {
                             rows,
                             vec![
                                 SettingsRow::GamepadModeUi,
+                                SettingsRow::Language,
+                                SettingsRow::UiScale,
+                                SettingsRow::FontSize,
                                 SettingsRow::UiSoundEffects,
                                 SettingsRow::StartupVideo,
                                 SettingsRow::NavigationGuide,
@@ -8303,22 +8933,23 @@ mod tests {
                         );
                         assert!(panel.startup_video_toggle.read(cx).checked);
 
-                        // Enter Content -> GamepadModeUi -> Down -> UiSoundEffects -> Down -> StartupVideo
+                        // Enter Content -> navigate down to StartupVideo
+                        let startup_idx = rows
+                            .iter()
+                            .position(|r| matches!(r, SettingsRow::StartupVideo))
+                            .expect("StartupVideo row present");
                         assert!(panel.handle_gamepad_command(
                             GamepadCommand::Navigate(Direction::Right),
                             window,
                             cx
                         ));
-                        assert!(panel.handle_gamepad_command(
-                            GamepadCommand::Navigate(Direction::Down),
-                            window,
-                            cx
-                        ));
-                        assert!(panel.handle_gamepad_command(
-                            GamepadCommand::Navigate(Direction::Down),
-                            window,
-                            cx
-                        ));
+                        for _ in 0..startup_idx {
+                            assert!(panel.handle_gamepad_command(
+                                GamepadCommand::Navigate(Direction::Down),
+                                window,
+                                cx
+                            ));
+                        }
                         assert_eq!(
                             panel.focused_row.as_ref(),
                             Some(&SettingsRow::StartupVideo)
@@ -8568,13 +9199,18 @@ mod tests {
                         assert!(!panel.is_editing_text());
                         assert_eq!(panel.text_input_focus_handles(cx).len(), 1);
 
-                        // Navigate to SteamGridDbApiKey (index 6 in General)
+                        // Navigate to SteamGridDbApiKey in General
+                        let key_idx = panel
+                            .focus_rows(cx)
+                            .iter()
+                            .position(|r| matches!(r, SettingsRow::SteamGridDbApiKey))
+                            .expect("SteamGridDbApiKey row present");
                         assert!(panel.handle_gamepad_command(
                             GamepadCommand::Navigate(Direction::Right),
                             window,
                             cx
                         ));
-                        for _ in 0..6 {
+                        for _ in 0..key_idx {
                             assert!(panel.handle_gamepad_command(
                                 GamepadCommand::Navigate(Direction::Down),
                                 window,
@@ -8589,7 +9225,7 @@ mod tests {
                         // Confirm enters two-stage text edit mode
                         assert!(panel.handle_gamepad_command(GamepadCommand::Confirm, window, cx));
                         assert!(panel.is_editing_text());
-                        assert!(panel.is_capturing_back());
+                        assert!(panel.is_capturing_back(cx));
 
                         // Back exits text edit mode without leaving Content zone
                         assert!(panel.handle_gamepad_command(GamepadCommand::Back, window, cx));
@@ -9721,6 +10357,213 @@ mod tests {
                     );
                     cx.quit();
                 });
+            })
+            .detach();
+        });
+    }
+
+    #[test]
+    fn language_dropdown_captures_back_and_blocks_rail_escape_when_open() {
+        let backend = Arc::new(MockSettingsBackend::new());
+        let backend_c = Arc::clone(&backend);
+        gpui_platform::headless().run(move |cx: &mut App| {
+            cx.spawn(async move |cx| {
+                let (win, session) = cx.update(|cx| {
+                    open_test_panel(cx, backend_c, Vec::new(), Vec::new())
+                });
+                cx.update(|cx| {
+                    win.update(cx, |panel, window, cx| {
+                        let lang_idx = panel
+                            .focus_rows(cx)
+                            .iter()
+                            .position(|r| matches!(r, SettingsRow::Language))
+                            .expect("Language row present");
+
+                        assert!(panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Right),
+                            window,
+                            cx
+                        ));
+                        assert_eq!(panel.active_zone(), SettingsFocusZone::Content);
+                        for _ in 0..lang_idx {
+                            assert!(panel.handle_gamepad_command(
+                                GamepadCommand::Navigate(Direction::Down),
+                                window,
+                                cx
+                            ));
+                        }
+                        assert_eq!(
+                            panel.focused_row.as_ref(),
+                            Some(&SettingsRow::Language)
+                        );
+
+                        // Confirm opens Language dropdown and captures Back
+                        assert!(panel.handle_gamepad_command(GamepadCommand::Confirm, window, cx));
+                        assert!(panel.language_dropdown().read(cx).is_open());
+                        assert!(panel.is_capturing_back(cx));
+
+                        // Left/Right are absorbed while dropdown is open (never escape to Rail)
+                        assert!(panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Left),
+                            window,
+                            cx
+                        ));
+                        assert!(panel.language_dropdown().read(cx).is_open());
+                        assert_eq!(panel.active_zone(), SettingsFocusZone::Content);
+                        assert!(panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Right),
+                            window,
+                            cx
+                        ));
+                        assert!(panel.language_dropdown().read(cx).is_open());
+                        assert_eq!(panel.active_zone(), SettingsFocusZone::Content);
+
+                        // Down highlights Bahasa Indonesia (index 1); Confirm applies & closes
+                        assert!(panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Down),
+                            window,
+                            cx
+                        ));
+                        assert_eq!(panel.language_dropdown().read(cx).highlighted_index, 1);
+                        assert!(panel.handle_gamepad_command(GamepadCommand::Confirm, window, cx));
+                        assert!(!panel.language_dropdown().read(cx).is_open());
+                        assert_eq!(session.read(cx).global_settings.locale, "id_ID");
+                        assert_eq!(panel.active_zone(), SettingsFocusZone::Content);
+
+                        // Re-open, then dismiss_back_capture closes dropdown without jumping to Rail
+                        assert!(panel.handle_gamepad_command(GamepadCommand::Confirm, window, cx));
+                        assert!(panel.language_dropdown().read(cx).is_open());
+                        assert!(panel.dismiss_back_capture(cx));
+                        assert!(!panel.language_dropdown().read(cx).is_open());
+                        assert_eq!(panel.active_zone(), SettingsFocusZone::Content);
+
+                        // Re-open, then switching category closes dropdown cleanly
+                        assert!(panel.handle_gamepad_command(GamepadCommand::Confirm, window, cx));
+                        assert!(panel.language_dropdown().read(cx).is_open());
+                        panel.select_category(SettingsCategory::Downloads, cx);
+                        assert!(!panel.language_dropdown().read(cx).is_open());
+                    })
+                    .expect("panel update succeeds");
+                });
+
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(20))
+                    .await;
+
+                let patches = backend.recorded_patches();
+                assert!(
+                    patches
+                        .iter()
+                        .any(|p| p.locale.as_deref() == Some("id_ID")),
+                    "expected locale: Some(\"id_ID\") patch, got {patches:?}"
+                );
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+    }
+
+    #[test]
+    fn ui_scale_and_font_size_rows_step_horizontally_and_emit_patches() {
+        let backend = Arc::new(MockSettingsBackend::new());
+        let backend_c = Arc::clone(&backend);
+        gpui_platform::headless().run(move |cx: &mut App| {
+            cx.spawn(async move |cx| {
+                let (win, session) = cx.update(|cx| {
+                    open_test_panel(cx, backend_c, Vec::new(), Vec::new())
+                });
+                cx.update(|cx| {
+                    win.update(cx, |panel, window, cx| {
+                        let scale_idx = panel
+                            .focus_rows(cx)
+                            .iter()
+                            .position(|r| matches!(r, SettingsRow::UiScale))
+                            .expect("UiScale row present");
+
+                        assert!(panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Right),
+                            window,
+                            cx
+                        ));
+                        for _ in 0..scale_idx {
+                            assert!(panel.handle_gamepad_command(
+                                GamepadCommand::Navigate(Direction::Down),
+                                window,
+                                cx
+                            ));
+                        }
+                        assert_eq!(panel.focused_row.as_ref(), Some(&SettingsRow::UiScale));
+                        assert_eq!(session.read(cx).global_settings.ui_scale, UiScale::Default100);
+
+                        // Step Right: 100% -> 110%
+                        assert!(panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Right),
+                            window,
+                            cx
+                        ));
+                        assert_eq!(session.read(cx).global_settings.ui_scale, UiScale::Large110);
+
+                        // Step Left twice: 110% -> 100% -> 90%
+                        assert!(panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Left),
+                            window,
+                            cx
+                        ));
+                        assert!(panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Left),
+                            window,
+                            cx
+                        ));
+                        assert_eq!(session.read(cx).global_settings.ui_scale, UiScale::Small90);
+
+                        // Move down to FontSize and step Right: Default -> Large, then Left -> Default
+                        assert!(panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Down),
+                            window,
+                            cx
+                        ));
+                        assert_eq!(panel.focused_row.as_ref(), Some(&SettingsRow::FontSize));
+                        assert_eq!(session.read(cx).global_settings.font_size, FontSize::Default);
+
+                        assert!(panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Right),
+                            window,
+                            cx
+                        ));
+                        assert_eq!(session.read(cx).global_settings.font_size, FontSize::Large);
+
+                        assert!(panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Left),
+                            window,
+                            cx
+                        ));
+                        assert_eq!(session.read(cx).global_settings.font_size, FontSize::Default);
+                    })
+                    .expect("panel update succeeds");
+                });
+
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(20))
+                    .await;
+
+                let patches = backend.recorded_patches();
+                assert!(
+                    patches.iter().any(|p| p.ui_scale == Some(UiScale::Large110)),
+                    "expected ui_scale: Large110 patch, got {patches:?}"
+                );
+                assert!(
+                    patches.iter().any(|p| p.ui_scale == Some(UiScale::Small90)),
+                    "expected ui_scale: Small90 patch, got {patches:?}"
+                );
+                assert!(
+                    patches.iter().any(|p| p.font_size == Some(FontSize::Large)),
+                    "expected font_size: Large patch, got {patches:?}"
+                );
+                assert!(
+                    patches.iter().any(|p| p.font_size == Some(FontSize::Default)),
+                    "expected font_size: Default patch, got {patches:?}"
+                );
+                cx.update(|cx| cx.quit());
             })
             .detach();
         });

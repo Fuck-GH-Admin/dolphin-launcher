@@ -173,7 +173,7 @@ pub fn render_top_right_badges(
         .child(
             div()
                 .pl(t.scale.space_xs())
-                .text_sm()
+                .text_size(t.typography.sm())
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(t.colors.text_primary)
                 .child(time_str),

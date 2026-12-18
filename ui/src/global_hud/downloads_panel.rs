@@ -9,7 +9,8 @@ use dolphin_app_state::{
 };
 use dolphin_backend_api::LauncherBackend;
 use dolphin_components::{
-    Button, ButtonSize, ButtonTone, DesignTokens, SpeedChartCanvas, ThemeExt,
+    ActiveLocale, Button, ButtonSize, ButtonTone, DesignTokens, LocaleExt, SpeedChartCanvas,
+    ThemeExt,
 };
 use dolphin_domain::{JobId, QueueCommand, QueueJob, TelemetrySample};
 use dolphin_gamepad::GamepadCommand;
@@ -67,6 +68,8 @@ impl DownloadsPanel {
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<DesignTokens>(|_, cx| cx.notify())
+            .detach();
+        cx.observe_global::<ActiveLocale>(|_, cx| cx.notify())
             .detach();
         Self {
             backend,
@@ -295,11 +298,12 @@ impl DownloadsPanel {
 
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
+        let failed_title = cx.tr("drawers.downloads_queue_action_failed");
         cx.spawn(async move |weak_self, cx| {
             if let Err(err) = backend.queue_command(cmd).await {
                 session.update(cx, |sess, cx| {
                     sess.push_notification(
-                        "Queue action failed",
+                        failed_title,
                         true,
                         Some(err.to_string()),
                         "ui::queue",
@@ -444,10 +448,10 @@ impl Render for DownloadsPanel {
                             .flex()
                             .items_center()
                             .gap(t.scale.space_xs())
-                            .child(Self::render_stat_chip("Active", active_count, &t))
-                            .child(Self::render_stat_chip("Queued", queued_count, &t))
-                            .child(Self::render_stat_chip("Paused", paused_count, &t))
-                            .child(Self::render_stat_chip("Done", completed_count, &t)),
+                            .child(Self::render_stat_chip(cx.tr("common.active"), active_count, &t))
+                            .child(Self::render_stat_chip(cx.tr("common.queued"), queued_count, &t))
+                            .child(Self::render_stat_chip(cx.tr("common.paused"), paused_count, &t))
+                            .child(Self::render_stat_chip(cx.tr("common.done"), completed_count, &t)),
                     ),
             )
             // Telemetry chart card
@@ -472,7 +476,7 @@ impl Render for DownloadsPanel {
                                     .text_size(t.typography.xs())
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(t.colors.text_secondary)
-                                    .child("Throughput"),
+                                    .child(cx.tr("drawers.downloads_throughput")),
                             )
                             .child(
                                 div()
@@ -484,9 +488,12 @@ impl Render for DownloadsPanel {
                                             .font_family(t.typography.font_mono)
                                             .text_size(t.typography.xs())
                                             .text_color(t.colors.chart_network_stroke)
-                                            .child(format!(
-                                                "Net {}",
-                                                format_speed_bps(displayed_sample.net_bps)
+                                            .child(cx.tf(
+                                                "drawers.downloads_net_speed",
+                                                &[(
+                                                    "speed",
+                                                    &format_speed_bps(displayed_sample.net_bps),
+                                                )],
                                             )),
                                     )
                                     .child(
@@ -494,9 +501,12 @@ impl Render for DownloadsPanel {
                                             .font_family(t.typography.font_mono)
                                             .text_size(t.typography.xs())
                                             .text_color(t.colors.chart_disk_stroke)
-                                            .child(format!(
-                                                "Disk {}",
-                                                format_speed_bps(displayed_sample.disk_bps)
+                                            .child(cx.tf(
+                                                "drawers.downloads_disk_speed",
+                                                &[(
+                                                    "speed",
+                                                    &format_speed_bps(displayed_sample.disk_bps),
+                                                )],
                                             )),
                                     ),
                             ),
@@ -516,20 +526,28 @@ impl Render for DownloadsPanel {
             let pause_id = job.id.clone();
             let cancel_id = job.id.clone();
             let icon = self.resolve_icon_path(&job, cx);
+            let done_text = format_bytes(bytes);
+            let total_text = format_bytes(total);
+            let speed_text = format_speed(speed);
             let stats_line = match phase.as_deref() {
-                Some(p) if !p.is_empty() => format!(
-                    "{p} · {} / {} · {} · ETA {}",
-                    format_bytes(bytes),
-                    format_bytes(total),
-                    format_speed(speed),
-                    eta_text
+                Some(p) if !p.is_empty() => cx.tf(
+                    "drawers.downloads_progress_phase",
+                    &[
+                        ("phase", p),
+                        ("done", &done_text),
+                        ("total", &total_text),
+                        ("speed", &speed_text),
+                        ("eta", &eta_text),
+                    ],
                 ),
-                _ => format!(
-                    "{} / {} · {} · ETA {}",
-                    format_bytes(bytes),
-                    format_bytes(total),
-                    format_speed(speed),
-                    eta_text
+                _ => cx.tf(
+                    "drawers.downloads_progress",
+                    &[
+                        ("done", &done_text),
+                        ("total", &total_text),
+                        ("speed", &speed_text),
+                        ("eta", &eta_text),
+                    ],
                 ),
             };
 
@@ -593,7 +611,7 @@ impl Render for DownloadsPanel {
                                         self.focus_ring(
                                             ("focus_dl_pause_running", idx),
                                             pause_target,
-                                            Button::new("Pause")
+                                            Button::new(cx.tr("common.pause"))
                                                 .id(("global_dl_pause_running", idx))
                                                 .tone(ButtonTone::Secondary)
                                                 .size(ButtonSize::Sm)
@@ -611,7 +629,7 @@ impl Render for DownloadsPanel {
                                     .child(self.focus_ring(
                                         ("focus_dl_cancel_running", idx),
                                         DownloadsFocusTarget::CancelRunning(job.id.clone()),
-                                        Button::new("Cancel")
+                                        Button::new(cx.tr("common.cancel"))
                                             .id(("global_dl_cancel_running", idx))
                                             .tone(ButtonTone::Danger)
                                             .size(ButtonSize::Sm)
@@ -648,7 +666,10 @@ impl Render for DownloadsPanel {
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child(format!("{pct}% completed")),
+                            .child(cx.tf(
+                                "drawers.downloads_pct_completed",
+                                &[("pct", &pct.to_string())],
+                            )),
                     ),
             );
         }
@@ -660,7 +681,7 @@ impl Render for DownloadsPanel {
                     .text_size(t.typography.xs())
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(t.colors.text_secondary)
-                    .child("Up Next"),
+                    .child(cx.tr("drawers.downloads_up_next")),
             );
 
             for (idx, job) in queued_jobs.iter().enumerate() {
@@ -675,7 +696,7 @@ impl Render for DownloadsPanel {
                     .text_size(t.typography.xs())
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(t.colors.text_secondary)
-                    .child("Paused"),
+                    .child(cx.tr("drawers.downloads_paused")),
             );
             for (idx, job) in snap.paused_jobs.iter().enumerate() {
                 let resume_id = job.id.clone();
@@ -718,7 +739,10 @@ impl Render for DownloadsPanel {
                                             div()
                                                 .text_size(t.typography.xs())
                                                 .text_color(t.colors.text_muted)
-                                                .child(format!("{pct}% paused")),
+                                                .child(cx.tf(
+                                                    "drawers.downloads_pct_paused",
+                                                    &[("pct", &pct.to_string())],
+                                                )),
                                         ),
                                 ),
                         )
@@ -730,7 +754,7 @@ impl Render for DownloadsPanel {
                                 .child(self.focus_ring(
                                     ("focus_dl_resume", idx),
                                     DownloadsFocusTarget::ResumePaused(job.id.clone()),
-                                    Button::new("Resume")
+                                    Button::new(cx.tr("common.resume"))
                                         .id(("global_dl_resume", idx))
                                         .tone(ButtonTone::Primary)
                                         .size(ButtonSize::Sm)
@@ -750,7 +774,7 @@ impl Render for DownloadsPanel {
                                 .child(self.focus_ring(
                                     ("focus_dl_cancel_paused", idx),
                                     DownloadsFocusTarget::CancelPaused(job.id.clone()),
-                                    Button::new("Cancel")
+                                    Button::new(cx.tr("common.cancel"))
                                         .id(("global_dl_cancel_paused", idx))
                                         .tone(ButtonTone::Danger)
                                         .size(ButtonSize::Sm)
@@ -789,12 +813,12 @@ impl Render for DownloadsPanel {
                                 .text_size(t.typography.xs())
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(t.colors.text_secondary)
-                                .child("Completed"),
+                                .child(cx.tr("drawers.downloads_completed")),
                         )
                         .child(self.focus_ring(
                             "focus_dl_clear_history",
                             DownloadsFocusTarget::ClearCompleted,
-                            Button::new("Clear History")
+                            Button::new(cx.tr("drawers.downloads_clear_history"))
                                 .id("global_dl_clear_history")
                                 .tone(ButtonTone::Ghost)
                                 .size(ButtonSize::Sm)
@@ -843,7 +867,7 @@ impl Render for DownloadsPanel {
                         .child(self.focus_ring(
                             ("focus_dl_remove_done", idx),
                             remove_target,
-                            Button::new("Remove")
+                            Button::new(cx.tr("common.remove"))
                                 .id(("global_dl_remove_done", idx))
                                 .tone(ButtonTone::Ghost)
                                 .size(ButtonSize::Sm)
@@ -872,7 +896,7 @@ impl Render for DownloadsPanel {
                     .border_color(t.colors.border_subtle)
                     .text_size(t.typography.xs())
                     .text_color(t.colors.text_muted)
-                    .child("Select a game from your library to install or update."),
+                    .child(cx.tr("drawers.downloads_empty")),
             );
         }
 
@@ -978,7 +1002,7 @@ impl DownloadsPanel {
                     .child(focus_box(
                         ("focus_dl_prio", idx),
                         DownloadsFocusTarget::StartNowQueued(job.id.clone()),
-                        Button::new("Start Now")
+                        Button::new(cx.tr("drawers.downloads_start_now"))
                             .id(("global_dl_prio", idx))
                             .tone(ButtonTone::Primary)
                             .size(ButtonSize::Sm)
@@ -993,7 +1017,7 @@ impl DownloadsPanel {
                     .child(focus_box(
                         ("focus_dl_pause_q", idx),
                         DownloadsFocusTarget::PauseQueued(job.id.clone()),
-                        Button::new("Pause")
+                        Button::new(cx.tr("common.pause"))
                             .id(("global_dl_pause_q", idx))
                             .tone(ButtonTone::Ghost)
                             .size(ButtonSize::Sm)
@@ -1005,7 +1029,7 @@ impl DownloadsPanel {
                     .child(focus_box(
                         ("focus_dl_cancel_q", idx),
                         DownloadsFocusTarget::CancelQueued(job.id.clone()),
-                        Button::new("Cancel")
+                        Button::new(cx.tr("common.cancel"))
                             .id(("global_dl_cancel_q", idx))
                             .tone(ButtonTone::Danger)
                             .size(ButtonSize::Sm)
