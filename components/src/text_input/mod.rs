@@ -70,6 +70,15 @@ impl TextInput {
         self
     }
 
+    /// Updates placeholder text when changed.
+    pub fn set_placeholder(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let next = text.into();
+        if self.placeholder != next {
+            self.placeholder = next;
+            cx.notify();
+        }
+    }
+
     /// Sets disabled flag.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
@@ -700,5 +709,43 @@ mod tests {
         assert_eq!(buf.byte_to_utf16_offset(4), 2);
         assert_eq!(buf.byte_to_utf16_offset(8), 4);
         assert_eq!(buf.byte_to_utf16_offset(9), 5);
+    }
+
+    #[test]
+    fn set_placeholder_updates_text_and_notifies_only_on_change() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        use gpui::{AppContext, QuitMode};
+        use super::TextInput;
+
+        gpui_platform::headless()
+            .with_quit_mode(QuitMode::Explicit)
+            .run(|cx| {
+                cx.spawn(async move |cx| {
+                    let notify_count = Rc::new(Cell::new(0usize));
+                    let notify_count_obs = Rc::clone(&notify_count);
+                    let input = cx.update(|cx| {
+                        let input = cx.new(|cx| TextInput::new(cx).placeholder("Search..."));
+                        cx.observe(&input, move |_, _| {
+                            notify_count_obs.set(notify_count_obs.get() + 1);
+                        })
+                        .detach();
+                        input.update(cx, |ti, cx| ti.set_placeholder("Search...", cx));
+                        input
+                    });
+
+                    cx.update(|cx| {
+                        assert_eq!(notify_count.get(), 0);
+                        input.update(cx, |ti, cx| ti.set_placeholder("Cari...", cx));
+                    });
+
+                    cx.update(|cx| {
+                        assert_eq!(input.read(cx).placeholder, "Cari...");
+                        assert_eq!(notify_count.get(), 1);
+                        cx.quit();
+                    });
+                })
+                .detach();
+            });
     }
 }

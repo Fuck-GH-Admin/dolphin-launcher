@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 dolphin-domain = { workspace = true }
+dolphin-i18n = { workspace = true }
 dolphin-backend-api = { workspace = true }
 dolphin-backend-linux = { workspace = true }
 dolphin-system-tray = { workspace = true }

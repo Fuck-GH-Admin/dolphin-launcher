@@ -11,6 +11,7 @@ path = "src/lib.rs"
 [dependencies]
 gpui = { workspace = true }
 dolphin-domain = { workspace = true }
+dolphin-i18n = { workspace = true }
 
 [dev-dependencies]
 gpui_platform = { workspace = true }

@@ -8,7 +8,9 @@ use dolphin_app::{collect_embedded_fonts, hydrate_initial_bootstrap_blocking};
 use dolphin_backend_api::LauncherBackend;
 use dolphin_backend_linux::LinuxBackend;
 use dolphin_components::tokens::init_design_system;
+use dolphin_components::{DesignTokens, register_active_locale};
 use dolphin_gamepad::{GamepadConfig, GamepadService, GamepadServiceHandle};
+use dolphin_i18n::AppLocale;
 use dolphin_system_tray::{is_ui_child_process, run_tray_supervisor};
 use dolphin_ui::assets::DolphinAssetSource;
 use dolphin_ui::entities::{
@@ -114,6 +116,19 @@ fn launch_application(cx: &mut App) {
     let session = cx.new(|_| SessionEntity(configured_session));
 
     hydrate_initial_bootstrap_blocking(&linux, &library, &queue, &session, cx);
+
+    {
+        let (ui_scale, font_size, locale) = {
+            let settings = &session.read(cx).global_settings;
+            (
+                settings.ui_scale.factor(),
+                settings.font_size.factor(),
+                settings.locale.clone(),
+            )
+        };
+        cx.set_global(DesignTokens::with_display_scale(ui_scale, font_size));
+        register_active_locale(cx, AppLocale::from_code(&locale));
+    }
 
     let backend: Arc<dyn LauncherBackend> = Arc::new(linux);
 

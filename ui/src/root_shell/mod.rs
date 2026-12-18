@@ -15,12 +15,14 @@ use gpui::{
 };
 use dolphin_backend_api::LauncherBackend;
 use dolphin_components::tokens::{DesignTokens, ThemeExt, csd};
+use dolphin_components::{ActiveLocale, register_active_locale};
 use dolphin_domain::{ActivePopup, MainView, RunningState};
 use dolphin_game_focus::GameFocusController;
 use dolphin_gamepad::{
     Direction, GamepadCommand, GamepadFocusGate, GamepadServiceEvent, InputMode,
 };
 use dolphin_gamepad_ui_ctrl::GamepadSurface;
+use dolphin_i18n::AppLocale;
 use dolphin_ui_sfx::{UiSfxEngine, UiSfxKind};
 use dolphin_video_player::VideoOverlayPhase;
 
@@ -193,14 +195,29 @@ impl RootShell {
         let setup_screen =
             cx.new(|cx| SetupScreen::new(Arc::clone(&backend), session.clone(), cx));
 
-        let (displayed_gamepad_mode, startup_video_enabled, setup_completed_init) = {
+        let (
+            displayed_gamepad_mode,
+            startup_video_enabled,
+            setup_completed_init,
+            initial_locale,
+            initial_ui_scale,
+            initial_font_size,
+        ) = {
             let sess = session.read(cx);
             (
                 sess.global_settings.gamepad_mode_ui,
                 sess.global_settings.startup_video_enabled,
                 sess.global_settings.setup_completed,
+                sess.global_settings.locale.clone(),
+                sess.global_settings.ui_scale,
+                sess.global_settings.font_size,
             )
         };
+        cx.set_global(DesignTokens::with_display_scale(
+            initial_ui_scale.factor(),
+            initial_font_size.factor(),
+        ));
+        register_active_locale(cx, AppLocale::from_code(&initial_locale));
 
         // Shared Global HUD (top scrim, top-right floating badges, Downloads/Settings/Notifications drawers)
         let global_hud = cx.new(|cx| {
@@ -311,6 +328,8 @@ impl RootShell {
 
         cx.observe_global::<DesignTokens>(|_, cx| cx.notify())
             .detach();
+        cx.observe_global::<ActiveLocale>(|_, cx| cx.notify())
+            .detach();
         cx.observe_global::<GamepadInputMode>(|_, cx| cx.notify())
             .detach();
 
@@ -397,6 +416,9 @@ impl RootShell {
             mut last_gamepad_mode_ui,
             mut last_ui_sfx,
             mut last_show_navigation_guide,
+            mut last_locale,
+            mut last_ui_scale,
+            mut last_font_size,
         ) = {
             let sess = session.read(cx);
             (
@@ -405,10 +427,22 @@ impl RootShell {
                 sess.global_settings.gamepad_mode_ui,
                 sess.global_settings.ui_sound_effects,
                 sess.global_settings.show_navigation_guide,
+                sess.global_settings.locale.clone(),
+                sess.global_settings.ui_scale,
+                sess.global_settings.font_size,
             )
         };
         cx.observe(&session, move |this, sess_entity, cx| {
-            let (setup_completed, running_state, gamepad_mode_ui, ui_sfx, show_navigation_guide) = {
+            let (
+                setup_completed,
+                running_state,
+                gamepad_mode_ui,
+                ui_sfx,
+                show_navigation_guide,
+                locale,
+                ui_scale,
+                font_size,
+            ) = {
                 let sess = sess_entity.read(cx);
                 (
                     sess.global_settings.setup_completed,
@@ -416,8 +450,28 @@ impl RootShell {
                     sess.global_settings.gamepad_mode_ui,
                     sess.global_settings.ui_sound_effects,
                     sess.global_settings.show_navigation_guide,
+                    sess.global_settings.locale.clone(),
+                    sess.global_settings.ui_scale,
+                    sess.global_settings.font_size,
                 )
             };
+            let display_scale_changed = ui_scale != last_ui_scale || font_size != last_font_size;
+            if display_scale_changed {
+                last_ui_scale = ui_scale;
+                last_font_size = font_size;
+                cx.set_global(DesignTokens::with_display_scale(
+                    ui_scale.factor(),
+                    font_size.factor(),
+                ));
+            }
+            let locale_changed = locale != last_locale;
+            if locale_changed {
+                last_locale = locale;
+                register_active_locale(cx, AppLocale::from_code(&last_locale));
+            }
+            if display_scale_changed || locale_changed {
+                cx.refresh_windows();
+            }
             if let Some(focus_active) = game_focus.sync_running_state(running_state) {
                 this.gamepad_gate.set_game_focus_active(focus_active);
             }
@@ -448,6 +502,8 @@ impl RootShell {
                 || running_state != last_running_state
                 || gamepad_toggled
                 || guide_toggled
+                || display_scale_changed
+                || locale_changed
             {
                 last_setup_completed = setup_completed;
                 last_running_state = running_state;
@@ -984,7 +1040,9 @@ impl RootShell {
         if self.global_hud.read(cx).is_drawer_open() {
             let hud_busy = {
                 let hud = self.global_hud.read(cx);
-                hud.is_editing_text(cx) || hud.has_inline_confirmation(cx)
+                hud.is_editing_text(cx)
+                    || hud.has_inline_confirmation(cx)
+                    || hud.is_capturing_back(cx)
             };
             if !hud_busy {
                 match cmd {
@@ -1532,6 +1590,8 @@ impl Render for RootShell {
                     let hud_editing = drawer_open && this.global_hud.read(cx).is_editing_text(cx);
                     let hud_confirming =
                         drawer_open && this.global_hud.read(cx).has_inline_confirmation(cx);
+                    let hud_capturing =
+                        drawer_open && this.global_hud.read(cx).is_capturing_back(cx);
                     let lib_editing = main_view == MainView::Library
                         && !drawer_open
                         && this.library_view.read(cx).is_capturing_back(window, cx);
@@ -1543,10 +1603,18 @@ impl Render for RootShell {
                         && !lib_editing
                     {
                         let cmd = match event.keystroke.key.as_str() {
-                            "tab" if !hud_confirming => Some(GamepadCommand::Submit),
-                            "d" if !hud_confirming => Some(GamepadCommand::CheckUpdate),
-                            "n" if !hud_confirming => Some(GamepadCommand::OpenSettings),
-                            "l" if !hud_confirming => Some(GamepadCommand::OpenContextMenu),
+                            "tab" if !hud_confirming && !hud_capturing => {
+                                Some(GamepadCommand::Submit)
+                            }
+                            "d" if !hud_confirming && !hud_capturing => {
+                                Some(GamepadCommand::CheckUpdate)
+                            }
+                            "n" if !hud_confirming && !hud_capturing => {
+                                Some(GamepadCommand::OpenSettings)
+                            }
+                            "l" if !hud_confirming && !hud_capturing => {
+                                Some(GamepadCommand::OpenContextMenu)
+                            }
                             "up" => Some(GamepadCommand::Navigate(Direction::Up)),
                             "down" => Some(GamepadCommand::Navigate(Direction::Down)),
                             "left" => Some(GamepadCommand::Navigate(Direction::Left)),

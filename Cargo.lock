@@ -1746,6 +1746,7 @@ name = "dolphin-components"
 version = "0.14.0"
 dependencies = [
  "dolphin-domain",
+ "dolphin-i18n",
  "gpui-ce",
  "gpui_ce_platform",
 ]
@@ -1897,6 +1898,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dolphin-i18n"
+version = "0.14.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "dolphin-launcher"
 version = "0.14.0"
 dependencies = [
@@ -1907,6 +1915,7 @@ dependencies = [
  "dolphin-components",
  "dolphin-domain",
  "dolphin-gamepad",
+ "dolphin-i18n",
  "dolphin-notifications",
  "dolphin-self-updater",
  "dolphin-system-tray",
@@ -2054,6 +2063,7 @@ dependencies = [
  "dolphin-gamepad",
  "dolphin-gamepad-ui-ctrl",
  "dolphin-home-stage",
+ "dolphin-i18n",
  "dolphin-launcher-settings",
  "dolphin-local-game",
  "dolphin-notifications",

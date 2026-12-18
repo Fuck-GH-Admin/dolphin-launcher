@@ -463,6 +463,108 @@ impl Default for ScaleTokens {
 }
 
 impl ScaleTokens {
+    /// Builds scaled layout dimensions from `ui_scale` and `effective_font_scale`.
+    pub fn scaled(ui_scale: f32, effective_font_scale: f32) -> Self {
+        let base = Self::default();
+        Self {
+            sidebar_width_px: base.sidebar_width_px * ui_scale,
+            space_xxs_px: base.space_xxs_px * ui_scale,
+            space_xs_px: base.space_xs_px * ui_scale,
+            space_sm_px: base.space_sm_px * ui_scale,
+            space_md_px: base.space_md_px * ui_scale,
+            space_lg_px: base.space_lg_px * ui_scale,
+            space_xl_px: base.space_xl_px * ui_scale,
+            space_xxl_px: base.space_xxl_px * ui_scale,
+            border_thin_px: (base.border_thin_px * ui_scale).max(1.0),
+            border_focus_px: (base.border_focus_px * ui_scale).max(1.5),
+            icon_sm_px: base.icon_sm_px * ui_scale,
+            icon_md_px: base.icon_md_px * ui_scale,
+            icon_lg_px: base.icon_lg_px * ui_scale,
+            control_height_sm_px: base.control_height_sm_px * ui_scale,
+            control_height_md_px: base.control_height_md_px * ui_scale,
+            control_height_lg_px: base.control_height_lg_px * ui_scale,
+            toggle_track_width_px: base.toggle_track_width_px * ui_scale,
+            toggle_track_height_px: base.toggle_track_height_px * ui_scale,
+            toggle_knob_size_px: base.toggle_knob_size_px * ui_scale,
+            radio_size_px: base.radio_size_px * ui_scale,
+            radio_dot_size_px: base.radio_dot_size_px * ui_scale,
+            modal_max_width_px: base.modal_max_width_px * ui_scale,
+            modal_wide_max_width_px: base.modal_wide_max_width_px * ui_scale,
+            modal_header_height_px: base.modal_header_height_px * ui_scale,
+            dialog_max_width_px: base.dialog_max_width_px * ui_scale,
+            tab_bar_height_px: base.tab_bar_height_px * ui_scale,
+            disk_bar_height_px: base.disk_bar_height_px * ui_scale,
+            dropdown_menu_max_height_px: base.dropdown_menu_max_height_px * ui_scale,
+            tooltip_offset_px: base.tooltip_offset_px * ui_scale,
+            tooltip_max_width_px: base.tooltip_max_width_px * ui_scale,
+            chart_stroke_px: (base.chart_stroke_px * ui_scale).max(1.0),
+            chart_dot_size_px: base.chart_dot_size_px * ui_scale,
+            ring_stroke_px: (base.ring_stroke_px * ui_scale).max(1.0),
+            ring_size_px: base.ring_size_px * ui_scale,
+            drawer_width_px: base.drawer_width_px * ui_scale,
+            context_menu_width_px: base.context_menu_width_px * ui_scale,
+            context_menu_height_px: base.context_menu_height_px * ui_scale,
+            sidebar_item_size_px: base.sidebar_item_size_px * ui_scale,
+            badge_size_px: base.badge_size_px * ui_scale,
+            pulsing_dot_size_px: base.pulsing_dot_size_px * ui_scale,
+            top_bar_ring_size_px: base.top_bar_ring_size_px * ui_scale,
+            modal_scroll_max_height_px: (base.modal_scroll_max_height_px * ui_scale).min(520.0),
+            downloads_chart_height_px: base.downloads_chart_height_px * ui_scale,
+            drawer_backdrop_blur_px: (base.drawer_backdrop_blur_px * ui_scale).clamp(8.0, 24.0),
+            detail_backdrop_blur_px: (base.detail_backdrop_blur_px * ui_scale).clamp(8.0, 24.0),
+            hud_info_max_width_px: base.hud_info_max_width_px * ui_scale,
+            hud_banner_max_width_px: base.hud_banner_max_width_px * ui_scale,
+            hud_action_btn_min_width_px: base.hud_action_btn_min_width_px * ui_scale,
+            hud_telemetry_min_width_px: base.hud_telemetry_min_width_px * ui_scale,
+            hud_progress_bar_height_px: base.hud_progress_bar_height_px * ui_scale,
+            hud_game_icon_size_px: base.hud_game_icon_size_px * ui_scale,
+            list_item_height_sm_px: base.list_item_height_sm_px * ui_scale,
+            list_item_height_md_px: base.list_item_height_md_px * ui_scale,
+            list_item_height_lg_px: base.list_item_height_lg_px * ui_scale,
+            window_min_width_px: base.window_min_width_px,
+            window_min_height_px: base.window_min_height_px,
+            gamepad_badge_height_px: base.gamepad_badge_height_px * ui_scale,
+            gamepad_badge_min_width_px: base.gamepad_badge_min_width_px * ui_scale,
+            gamepad_hint_bar_bottom_px: base.gamepad_hint_bar_bottom_px * ui_scale,
+            gamepad_scroll_step_px: base.gamepad_scroll_step_px * ui_scale,
+            gamepad_pointer_move_threshold_px: base.gamepad_pointer_move_threshold_px,
+            gamepad_card_width_px: base.gamepad_card_width_px * ui_scale,
+            gamepad_card_height_px: base.gamepad_card_height_px * ui_scale,
+            gamepad_card_focused_width_px: base.gamepad_card_focused_width_px * ui_scale,
+            gamepad_card_focused_height_px: base.gamepad_card_focused_height_px * ui_scale,
+            gamepad_card_gap_px: base.gamepad_card_gap_px * ui_scale,
+            gamepad_hero_icon_px: base.gamepad_hero_icon_px * ui_scale,
+            gamepad_detail_icon_px: base.gamepad_detail_icon_px * ui_scale,
+            gamepad_settings_drawer_width_px: (base.gamepad_settings_drawer_width_px * ui_scale)
+                .min(960.0),
+            gamepad_settings_rail_width_px: base.gamepad_settings_rail_width_px * ui_scale,
+            gamepad_notifications_drawer_width_px: base.gamepad_notifications_drawer_width_px
+                * ui_scale,
+            gamepad_notifications_drawer_max_height_px:
+                (base.gamepad_notifications_drawer_max_height_px * ui_scale).min(580.0),
+            gamepad_overview_audio_card_width_px: base.gamepad_overview_audio_card_width_px
+                * ui_scale,
+            gamepad_downloads_drawer_max_height_px: (base.gamepad_downloads_drawer_max_height_px
+                * ui_scale)
+                .min(580.0),
+            gamepad_topbar_height_px: base.gamepad_topbar_height_px * ui_scale,
+            gamepad_detail_sheet_min_height_px: base.gamepad_detail_sheet_min_height_px * ui_scale,
+            gamepad_hero_title_px: base.gamepad_hero_title_px * effective_font_scale,
+            gamepad_hero_caption_max_w_px: base.gamepad_hero_caption_max_w_px * ui_scale,
+            gamepad_card_icon_px: base.gamepad_card_icon_px * ui_scale,
+            gamepad_card_icon_focused_px: base.gamepad_card_icon_focused_px * ui_scale,
+            gamepad_add_icon_box_px: base.gamepad_add_icon_box_px * ui_scale,
+            gamepad_guide_bar_height_px: base.gamepad_guide_bar_height_px * ui_scale,
+            gamepad_top_scrim_height_px: base.gamepad_top_scrim_height_px * ui_scale,
+            gamepad_handle_width_px: base.gamepad_handle_width_px * ui_scale,
+            gamepad_downloads_full_max_height_px: (base.gamepad_downloads_full_max_height_px
+                * ui_scale)
+                .min(640.0),
+            home_brand_logo_width_px: base.home_brand_logo_width_px * ui_scale,
+            home_brand_logo_height_px: base.home_brand_logo_height_px * ui_scale,
+        }
+    }
+
     pub const fn sidebar_width(&self) -> Pixels {
         px(self.sidebar_width_px)
     }
@@ -833,6 +935,20 @@ impl Default for RadiusTokens {
 }
 
 impl RadiusTokens {
+    /// Builds corner radii scaled by `ui_scale` while preserving pill `full`.
+    pub fn scaled(ui_scale: f32) -> Self {
+        let base = Self::default();
+        Self {
+            xs: px(RootPalette::RADIUS_XS_PX * ui_scale),
+            sm: px(RootPalette::RADIUS_SM_PX * ui_scale),
+            md: px(RootPalette::RADIUS_MD_PX * ui_scale),
+            lg: px(RootPalette::RADIUS_LG_PX * ui_scale),
+            xl: px(RootPalette::RADIUS_XL_PX * ui_scale),
+            card_gamepad_px: RootPalette::RADIUS_CARD_GAMEPAD_PX * ui_scale,
+            full: base.full,
+        }
+    }
+
     pub const fn card_gamepad(&self) -> Pixels {
         px(self.card_gamepad_px)
     }
@@ -869,6 +985,22 @@ impl Default for TypographyTokens {
 }
 
 impl TypographyTokens {
+    /// Builds typography sizes scaled by `effective_font_scale`.
+    pub fn scaled(effective_font_scale: f32) -> Self {
+        let base = Self::default();
+        Self {
+            font_sans: base.font_sans,
+            font_mono: base.font_mono,
+            xs_px: base.xs_px * effective_font_scale,
+            sm_px: base.sm_px * effective_font_scale,
+            body_px: base.body_px * effective_font_scale,
+            lg_px: base.lg_px * effective_font_scale,
+            title_px: base.title_px * effective_font_scale,
+            heading_px: base.heading_px * effective_font_scale,
+            hero_px: base.hero_px * effective_font_scale,
+        }
+    }
+
     pub const fn xs(&self) -> Pixels {
         px(self.xs_px)
     }
@@ -1016,6 +1148,36 @@ pub struct DesignTokens {
 }
 
 impl Global for DesignTokens {}
+
+impl DesignTokens {
+    /// Builds a display-scaled `DesignTokens` bundle from `ui_scale` and `font_scale`.
+    ///
+    /// Short-circuits to `Self::default()` at exact `(1.0, 1.0)` to avoid floating-point drift.
+    pub fn with_display_scale(ui_scale: f32, font_scale: f32) -> Self {
+        if (ui_scale - 1.0).abs() < f32::EPSILON && (font_scale - 1.0).abs() < f32::EPSILON {
+            return Self::default();
+        }
+        let ui_scale = if ui_scale.is_finite() && ui_scale > 0.0 {
+            ui_scale
+        } else {
+            1.0
+        };
+        let font_scale = if font_scale.is_finite() && font_scale > 0.0 {
+            font_scale
+        } else {
+            1.0
+        };
+        let effective_font_scale = (ui_scale * font_scale).clamp(0.75, 1.60);
+        Self {
+            colors: ColorTokens::default(),
+            scale: ScaleTokens::scaled(ui_scale, effective_font_scale),
+            radius: RadiusTokens::scaled(ui_scale),
+            typography: TypographyTokens::scaled(effective_font_scale),
+            motion: MotionTokens::default(),
+            opacity: OpacityTokens::default(),
+        }
+    }
+}
 
 /// Observable theme entity that keeps the active `DesignTokens` global synchronized.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -1289,5 +1451,78 @@ mod tests {
         assert_eq!(t.scale.detail_backdrop_blur(), px(16.0));
         assert_eq!(t.motion.bg_ambient_cycle(), Duration::from_secs(24));
         assert!(!focus_glow_shadow(&t).is_empty());
+    }
+
+    #[test]
+    fn with_display_scale_identity_matches_default_exactly() {
+        assert_eq!(
+            DesignTokens::with_display_scale(1.0, 1.0),
+            DesignTokens::default()
+        );
+    }
+
+    #[test]
+    fn with_display_scale_scales_monotonically_and_preserves_structural_floors() {
+        let small = DesignTokens::with_display_scale(0.85, 0.90);
+        let base = DesignTokens::with_display_scale(1.0, 1.0);
+        let large = DesignTokens::with_display_scale(1.10, 1.12);
+        let xlarge = DesignTokens::with_display_scale(1.25, 1.25);
+
+        // Monotonic scaling for general layout & typography dimensions
+        assert!(small.scale.space_md_px < base.scale.space_md_px);
+        assert!(base.scale.space_md_px < large.scale.space_md_px);
+        assert!(large.scale.space_md_px < xlarge.scale.space_md_px);
+
+        assert!(small.scale.control_height_md_px < base.scale.control_height_md_px);
+        assert!(base.scale.control_height_md_px < large.scale.control_height_md_px);
+        assert!(large.scale.control_height_md_px < xlarge.scale.control_height_md_px);
+
+        assert!(small.typography.body_px < base.typography.body_px);
+        assert!(base.typography.body_px < large.typography.body_px);
+        assert!(large.typography.body_px < xlarge.typography.body_px);
+
+        // gamepad_hero_title_px scales by effective_font_scale
+        assert!(small.scale.gamepad_hero_title_px < base.scale.gamepad_hero_title_px);
+        assert!(base.scale.gamepad_hero_title_px < large.scale.gamepad_hero_title_px);
+        assert!(large.scale.gamepad_hero_title_px < xlarge.scale.gamepad_hero_title_px);
+        let font_only = DesignTokens::with_display_scale(1.0, 1.25);
+        assert!((font_only.scale.gamepad_hero_title_px - base.scale.gamepad_hero_title_px * 1.25).abs() < 1e-4);
+
+        // Structural floors & fixed window invariants
+        let tiny = DesignTokens::with_display_scale(0.50, 0.50);
+        assert!(tiny.scale.border_thin_px >= 1.0);
+        assert!(tiny.scale.border_focus_px >= 1.5);
+        assert!(tiny.scale.chart_stroke_px >= 1.0);
+        assert!(tiny.scale.ring_stroke_px >= 1.0);
+        assert_eq!(tiny.scale.window_min_width_px, 1280.0);
+        assert_eq!(tiny.scale.window_min_height_px, 720.0);
+        assert_eq!(xlarge.scale.window_min_width_px, 1280.0);
+        assert_eq!(xlarge.scale.window_min_height_px, 720.0);
+        assert_eq!(tiny.scale.gamepad_pointer_move_threshold_px, 8.0);
+        assert_eq!(xlarge.scale.gamepad_pointer_move_threshold_px, 8.0);
+
+        // Blur clamps (8.0..=24.0)
+        assert!(tiny.scale.drawer_backdrop_blur_px >= 8.0);
+        assert!(tiny.scale.detail_backdrop_blur_px >= 8.0);
+        let huge = DesignTokens::with_display_scale(2.0, 1.0);
+        assert!(huge.scale.drawer_backdrop_blur_px <= 24.0);
+        assert!(huge.scale.detail_backdrop_blur_px <= 24.0);
+
+        // Viewport clamp on 720p for 125% downloads sheet
+        assert!(
+            xlarge.scale.gamepad_downloads_full_max_height_px
+                + xlarge.scale.gamepad_guide_bar_height_px
+                <= 720.0
+        );
+
+        // Radius scaling & full pill preservation
+        assert!(small.radius.md < base.radius.md);
+        assert!(base.radius.md < xlarge.radius.md);
+        assert_eq!(small.radius.full, px(9999.0));
+        assert_eq!(xlarge.radius.full, px(9999.0));
+
+        // effective_font_scale clamped to [0.75, 1.60]
+        assert!((tiny.typography.body_px - base.typography.body_px * 0.75).abs() < 1e-4);
+        assert!((huge.typography.body_px - base.typography.body_px * 1.60).abs() < 1e-4);
     }
 }

@@ -10,6 +10,7 @@ path = "src/lib.rs"
 
 [dependencies]
 dolphin-domain = { workspace = true }
+dolphin-i18n = { workspace = true }
 dolphin-backend-api = { workspace = true }
 dolphin-components = { workspace = true }
 dolphin-notifications = { workspace = true }

@@ -11,6 +11,7 @@ use gpui::{
 
 use crate::button::{Button, ButtonTone};
 use crate::tokens::{ThemeExt, focus_glow_shadow};
+use crate::LocaleExt;
 
 use super::TextInput;
 
@@ -101,7 +102,7 @@ impl PathInput {
             files: !self.pick_directories,
             directories: self.pick_directories,
             multiple: false,
-            prompt: Some("Select Path".into()),
+            prompt: Some(cx.tr("common.select_path").into()),
         });
 
         let input_entity = self.input.clone();
@@ -268,7 +269,7 @@ impl Render for PathInput {
                         }
                     }))
                     .child(
-                        Button::new("Browse")
+                        Button::new(cx.tr("common.browse"))
                             .tone(ButtonTone::Secondary)
                             .size(crate::button::ButtonSize::Md)
                             .on_click(cx.listener(|this, _, _, cx| {

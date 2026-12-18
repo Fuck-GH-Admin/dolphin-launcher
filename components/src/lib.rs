@@ -31,3 +31,76 @@ pub use tokens::{
     ThemeExt, TypographyTokens, init_design_system,
 };
 pub use tooltip::{TooltipPlacement, TooltipWrapper};
+
+pub use dolphin_i18n::AppLocale;
+
+/// GPUI global storing the active UI locale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ActiveLocale(pub AppLocale);
+
+impl gpui::Global for ActiveLocale {}
+
+/// Sets the active UI locale in GPUI global state.
+pub fn register_active_locale(cx: &mut gpui::App, locale: AppLocale) {
+    cx.set_global(ActiveLocale(locale));
+}
+
+/// Uniform hook trait for resolving active locale and localized strings via `cx`.
+pub trait LocaleExt {
+    fn locale(&self) -> AppLocale;
+    fn tr(&self, key: &str) -> &'static str;
+    fn tr_or_key(&self, key: &str) -> std::borrow::Cow<'static, str>;
+    fn tf(&self, key: &str, args: &[(&str, &str)]) -> String;
+}
+
+impl LocaleExt for gpui::App {
+    fn locale(&self) -> AppLocale {
+        self.try_global::<ActiveLocale>()
+            .map(|l| l.0)
+            .unwrap_or(AppLocale::EnUs)
+    }
+
+    fn tr(&self, key: &str) -> &'static str {
+        dolphin_i18n::tr(self.locale(), key)
+    }
+
+    fn tr_or_key(&self, key: &str) -> std::borrow::Cow<'static, str> {
+        dolphin_i18n::tr_or_key(self.locale(), key)
+    }
+
+    fn tf(&self, key: &str, args: &[(&str, &str)]) -> String {
+        dolphin_i18n::tf(self.locale(), key, args)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::QuitMode;
+
+    use super::{AppLocale, LocaleExt, register_active_locale};
+
+    #[test]
+    fn locale_ext_falls_back_to_english_when_global_unset() {
+        gpui_platform::headless()
+            .with_quit_mode(QuitMode::Explicit)
+            .run(|cx| {
+                cx.spawn(async move |cx| {
+                    cx.update(|cx| {
+                        assert_eq!(cx.locale(), AppLocale::EnUs);
+                        assert_eq!(cx.tr("common.cancel"), "Cancel");
+                        assert_eq!(cx.tr_or_key("nonexistent.key"), "nonexistent.key");
+
+                        register_active_locale(cx, AppLocale::IdId);
+                        assert_eq!(cx.locale(), AppLocale::IdId);
+                        assert_eq!(cx.tr("common.cancel"), "Batal");
+                        assert_eq!(
+                            cx.tf("home.update_ready_badge", &[("version", "1.2.3")]),
+                            "Pembaruan v1.2.3 siap"
+                        );
+                        cx.quit();
+                    });
+                })
+                .detach();
+            });
+    }
+}

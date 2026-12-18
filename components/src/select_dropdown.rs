@@ -10,6 +10,7 @@ use gpui::{
 };
 
 use crate::tokens::{DesignTokens, ThemeExt};
+use crate::LocaleExt;
 
 /// Selection callback handler type for `SelectDropdown`.
 pub type DropdownSelectHandler<T> = Rc<dyn Fn(&T, &mut Window, &mut Context<SelectDropdown<T>>)>;
@@ -19,11 +20,13 @@ pub struct SelectDropdown<T: Clone + 'static> {
     pub focus_handle: FocusHandle,
     pub items: Vec<T>,
     pub label_fn: Rc<dyn Fn(&T) -> SharedString>,
+    localized_label_fn: Option<Rc<dyn Fn(&T, &App) -> SharedString>>,
     pub selected_index: Option<usize>,
     pub highlighted_index: usize,
     pub open: bool,
     pub filter_query: String,
     pub placeholder: SharedString,
+    has_custom_placeholder: bool,
     pub on_select: Option<DropdownSelectHandler<T>>,
     scroll_handle: UniformListScrollHandle,
     trigger_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -43,11 +46,13 @@ impl<T: Clone + 'static> SelectDropdown<T> {
             focus_handle: cx.focus_handle(),
             items,
             label_fn: Rc::new(label_fn),
+            localized_label_fn: None,
             selected_index: None,
             highlighted_index: 0,
             open: false,
             filter_query: String::new(),
-            placeholder: SharedString::from("Select an option..."),
+            placeholder: SharedString::from(cx.tr("components.select_placeholder")),
+            has_custom_placeholder: false,
             on_select: None,
             scroll_handle: UniformListScrollHandle::new(),
             trigger_bounds: Rc::new(Cell::new(None)),
@@ -55,10 +60,30 @@ impl<T: Clone + 'static> SelectDropdown<T> {
         }
     }
 
+    /// Sets a locale-aware label formatter that receives `&App` during render and filtering.
+    pub fn with_localized_label_fn(
+        mut self,
+        label_fn: impl Fn(&T, &App) -> SharedString + 'static,
+    ) -> Self {
+        self.localized_label_fn = Some(Rc::new(label_fn));
+        self
+    }
+
     /// Sets placeholder string.
     pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
         self.placeholder = placeholder.into();
+        self.has_custom_placeholder = true;
         self
+    }
+
+    /// Updates custom placeholder text when changed.
+    pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let next = placeholder.into();
+        if !self.has_custom_placeholder || self.placeholder != next {
+            self.placeholder = next;
+            self.has_custom_placeholder = true;
+            cx.notify();
+        }
     }
 
     /// Attaches selection callback.
@@ -128,7 +153,7 @@ impl<T: Clone + 'static> SelectDropdown<T> {
         if !self.open {
             return false;
         }
-        let count = self.filtered_indices().len();
+        let count = self.filtered_indices(cx).len();
         if count == 0 {
             return false;
         }
@@ -147,7 +172,7 @@ impl<T: Clone + 'static> SelectDropdown<T> {
         if !self.open {
             return None;
         }
-        let indices = self.filtered_indices();
+        let indices = self.filtered_indices(cx);
         if let Some(&original_idx) = indices.get(self.highlighted_index) {
             let item = self.items[original_idx].clone();
             self.select_filtered(self.highlighted_index, window, cx);
@@ -165,7 +190,15 @@ impl<T: Clone + 'static> SelectDropdown<T> {
         cx.notify();
     }
 
-    fn filtered_indices(&self) -> Vec<usize> {
+    fn format_item(&self, item: &T, cx: &App) -> SharedString {
+        if let Some(ref localized_fn) = self.localized_label_fn {
+            localized_fn(item, cx)
+        } else {
+            (self.label_fn)(item)
+        }
+    }
+
+    fn filtered_indices(&self, cx: &App) -> Vec<usize> {
         if self.filter_query.is_empty() {
             (0..self.items.len()).collect()
         } else {
@@ -173,14 +206,14 @@ impl<T: Clone + 'static> SelectDropdown<T> {
             self.items
                 .iter()
                 .enumerate()
-                .filter(|(_, item)| (self.label_fn)(item).to_lowercase().contains(&q))
+                .filter(|(_, item)| self.format_item(item, cx).to_lowercase().contains(&q))
                 .map(|(idx, _)| idx)
                 .collect()
         }
     }
 
     fn select_filtered(&mut self, filtered_idx: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let indices = self.filtered_indices();
+        let indices = self.filtered_indices(cx);
         if let Some(&original_idx) = indices.get(filtered_idx) {
             self.selected_index = Some(original_idx);
             self.open = false;
@@ -206,9 +239,11 @@ impl<T: Clone + 'static> Render for SelectDropdown<T> {
         let is_focused = self.focus_handle.is_focused(window);
 
         let current_label = if let Some(selected) = self.selected_item() {
-            (self.label_fn)(selected)
-        } else {
+            self.format_item(selected, cx)
+        } else if self.has_custom_placeholder {
             self.placeholder.clone()
+        } else {
+            SharedString::from(cx.tr("components.select_placeholder"))
         };
 
         let has_selection = self.selected_index.is_some();
@@ -260,7 +295,7 @@ impl<T: Clone + 'static> Render for SelectDropdown<T> {
                     return;
                 }
 
-                let filtered = this.filtered_indices();
+                let filtered = this.filtered_indices(cx);
                 let count = filtered.len();
 
                 match event.keystroke.key.as_str() {
@@ -321,7 +356,7 @@ impl<T: Clone + 'static> Render for SelectDropdown<T> {
             );
 
         if self.open {
-            let filtered_indices = self.filtered_indices();
+            let filtered_indices = self.filtered_indices(cx);
             let count = filtered_indices.len();
             let row_h = t.scale.control_height_sm_px;
             let max_h = t.scale.dropdown_menu_max_height_px;
@@ -334,10 +369,11 @@ impl<T: Clone + 'static> Render for SelectDropdown<T> {
                     .items_center()
                     .text_size(t.typography.xs())
                     .text_color(t.colors.text_muted)
-                    .child("No options available")
+                    .child(cx.tr("components.select_no_options"))
                     .into_any_element()
             } else {
                 let label_fn = self.label_fn.clone();
+                let localized_label_fn = self.localized_label_fn.clone();
                 let items = self.items.clone();
                 let highlighted = self.highlighted_index;
                 let selected = self.selected_index;
@@ -353,7 +389,11 @@ impl<T: Clone + 'static> Render for SelectDropdown<T> {
                             .map(|i| {
                                 let original_idx = filtered_indices[i];
                                 let item = &items[original_idx];
-                                let label = label_fn(item);
+                                let label = if let Some(ref localized_fn) = localized_label_fn {
+                                    localized_fn(item, cx)
+                                } else {
+                                    label_fn(item)
+                                };
                                 let is_highlighted = i == highlighted;
                                 let is_selected = selected == Some(original_idx);
 
@@ -414,7 +454,7 @@ impl<T: Clone + 'static> Render for SelectDropdown<T> {
                         .border_color(t.colors.border_divider)
                         .text_size(t.typography.xs())
                         .text_color(t.colors.text_muted)
-                        .child(format!("Filter: \"{}\"", self.filter_query)),
+                        .child(cx.tf("components.select_filter_prefix", &[("query", &self.filter_query)])),
                 )
             } else {
                 None
@@ -597,6 +637,46 @@ mod tests {
                             })
                             .expect("dropdown window update succeeds");
 
+                        cx.quit();
+                    });
+                })
+                .detach();
+            });
+    }
+
+    #[test]
+    fn select_dropdown_localizes_default_placeholder_and_formatted_labels() {
+        use crate::register_active_locale;
+        use dolphin_i18n::AppLocale;
+
+        gpui_platform::headless()
+            .with_quit_mode(QuitMode::Explicit)
+            .run(|cx| {
+                cx.set_global(DesignTokens::default());
+                cx.spawn(async move |cx| {
+                    cx.update(|cx| {
+                        let dropdown = cx.new(|cx| {
+                            SelectDropdown::new(vec!["auto", "dx11"], |s| SharedString::from(*s), cx)
+                                .with_localized_label_fn(|item, cx| {
+                                    if *item == "auto" {
+                                        SharedString::from(cx.tr("game_settings.launch_graphics_api_auto"))
+                                    } else {
+                                        SharedString::from("DirectX 11")
+                                    }
+                                })
+                        });
+
+                        assert_eq!(dropdown.read(cx).placeholder, "Select an option...");
+                        assert_eq!(
+                            dropdown.read(cx).format_item(&"auto", cx),
+                            "Auto (Default)"
+                        );
+
+                        register_active_locale(cx, AppLocale::IdId);
+                        assert_eq!(
+                            dropdown.read(cx).format_item(&"auto", cx),
+                            dolphin_i18n::tr(AppLocale::IdId, "game_settings.launch_graphics_api_auto")
+                        );
                         cx.quit();
                     });
                 })
