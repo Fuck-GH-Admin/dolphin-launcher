@@ -29,11 +29,12 @@ use dolphin_video_player::VideoOverlayPhase;
 use crate::UiSfxGlobal;
 use crate::entities::{LibraryEntity, NavigationEntity, QueueUiEntity, SessionEntity};
 use crate::gamepad::{
-    GamepadInputMode, current_input_mode, set_input_mode, should_switch_to_pointer,
+    GamepadInputMode, current_input_mode, set_directional_focus_visible, set_input_mode,
+    should_switch_to_pointer,
 };
 use crate::gamepad_mode::GamepadShell;
 use crate::gamepad_mode::guide_bar::{
-    render_classic_home_guide_bar, render_controller_guide_bar,
+    render_classic_home_guide_bar, render_controller_guide_bar, render_setup_guide_bar,
 };
 use crate::global_hud::top_bar::render_top_scrim;
 use crate::global_hud::{GlobalDrawer, GlobalHud};
@@ -108,6 +109,7 @@ pub struct RootShell {
     add_local_game_modal: Entity<AddLocalGameModal>,
     dialog_overlay: Entity<DialogOverlay>,
     setup_screen: Entity<SetupScreen>,
+    setup_gamescope_focus_initialized: bool,
     gamepad_shell: Entity<GamepadShell>,
     _sfx: Arc<UiSfxEngine>,
     gamepad_gate: Arc<GamepadFocusGate>,
@@ -630,6 +632,7 @@ impl RootShell {
             add_local_game_modal,
             dialog_overlay,
             setup_screen,
+            setup_gamescope_focus_initialized: false,
             gamepad_shell,
             _sfx: sfx,
             gamepad_gate,
@@ -799,6 +802,11 @@ impl RootShell {
         &self.global_hud
     }
 
+    /// Accessor for the first-run setup screen entity.
+    pub fn setup_screen(&self) -> &Entity<SetupScreen> {
+        &self.setup_screen
+    }
+
     /// Accessor for the gamepad focus gate.
     pub fn gamepad_focus_gate(&self) -> &Arc<GamepadFocusGate> {
         &self.gamepad_gate
@@ -813,6 +821,7 @@ impl RootShell {
         cx: &mut Context<Self>,
     ) {
         gate.set_game_focus_active(self._session.read(cx).running_state != RunningState::Idle);
+        gate.set_allow_before_first_activation(dolphin_gamepad::is_gamescope_session());
         gate.set_window_active(window.is_window_active());
         self.gamepad_gate = Arc::clone(&gate);
 
@@ -831,7 +840,7 @@ impl RootShell {
             while let Ok(event) = rx.recv().await {
                 if let GamepadServiceEvent::Command(cmd) = event {
                     let _ = this.update_in(cx, |shell, window, cx| {
-                        if shell.gamepad_gate.is_input_allowed() && window.is_window_active() {
+                        if shell.gamepad_gate.is_input_allowed() {
                             shell.dispatch_gamepad_command(cmd, window, cx);
                         }
                     });
@@ -1315,6 +1324,23 @@ impl Render for RootShell {
         });
 
         if !self._session.read(cx).global_settings.setup_completed {
+            if !self.setup_gamescope_focus_initialized {
+                self.setup_gamescope_focus_initialized = true;
+                if dolphin_gamepad::is_gamescope_session() {
+                    set_directional_focus_visible(true, cx);
+                }
+            }
+            if !self
+                .setup_screen
+                .read(cx)
+                .focus_handle(cx)
+                .contains_focused(window, cx)
+                && !self.focus_handle.contains_focused(window, cx)
+                && !self.setup_screen.read(cx).is_editing_text(window, cx)
+            {
+                self.setup_screen.read(cx).focus_handle(cx).focus(window, cx);
+            }
+
             let close_cb = self.on_close_window.clone();
             let setup_controls = render_window_controls(
                 chrome_geom,
@@ -1329,8 +1355,15 @@ impl Render for RootShell {
                 },
                 &t,
             );
+            let show_guide = self._session.read(cx).global_settings.show_navigation_guide;
+            let guide_bottom = if show_guide {
+                t.scale.gamepad_guide_bar_height()
+            } else {
+                gpui::Pixels::ZERO
+            };
             let mut setup_root = div()
                 .id("dolphin_root_shell_setup")
+                .track_focus(&self.focus_handle)
                 .size_full()
                 .relative()
                 .overflow_hidden()
@@ -1359,8 +1392,43 @@ impl Render for RootShell {
                         }
                     }
                 }))
+                .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    let key = event.keystroke.key.as_str();
+                    let editing = this.setup_screen.read(cx).is_editing_text(window, cx);
+                    let is_nav_key = matches!(
+                        key,
+                        "up" | "down" | "left" | "right" | "tab" | "enter" | "space" | "escape"
+                    );
+                    if is_nav_key && (!editing || matches!(key, "tab" | "enter" | "escape")) {
+                        let mode_changed = set_input_mode(InputMode::Pointer, None, cx);
+                        let vis_changed = set_directional_focus_visible(true, cx);
+                        if mode_changed || vis_changed {
+                            cx.notify();
+                        }
+                    } else if current_input_mode(cx) == InputMode::Gamepad
+                        && set_input_mode(InputMode::Pointer, None, cx)
+                    {
+                        cx.notify();
+                    }
+                    let handled = this
+                        .setup_screen
+                        .update(cx, |s, cx| s.handle_key_down(event, window, cx));
+                    if handled {
+                        cx.notify();
+                        cx.stop_propagation();
+                    }
+                }))
                 .child(self.background_stage.clone())
-                .child(self.setup_screen.clone());
+                .child(
+                    div()
+                        .id("setup_screen_layer")
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .bottom(guide_bottom)
+                        .child(self.setup_screen.clone()),
+                );
 
             if let Some(drag_strip) = self.build_top_drag_strip(chrome_geom, &t, cx) {
                 setup_root = setup_root.child(drag_strip);
@@ -1374,6 +1442,32 @@ impl Render for RootShell {
                         .pr(t.scale.space_xl())
                         .pt(t.scale.space_md())
                         .child(controls_el),
+                );
+            }
+            if show_guide {
+                let setup_for_continue = self.setup_screen.clone();
+                let setup_for_next = self.setup_screen.clone();
+                let editing_text = self.setup_screen.read(cx).is_editing_text(window, cx);
+                let bar = render_setup_guide_bar(
+                    current_input_mode(cx),
+                    editing_text,
+                    (r_bl, r_br),
+                    move |_window, cx| {
+                        setup_for_continue.update(cx, |s, cx| s.submit_from_shortcut(cx));
+                    },
+                    move |window, cx| {
+                        setup_for_next.update(cx, |s, cx| s.focus_next_target(1, window, cx));
+                    },
+                    &t,
+                );
+                setup_root = setup_root.child(
+                    div()
+                        .id("setup-controller-guide-bar")
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .child(bar),
                 );
             }
 
@@ -1406,6 +1500,11 @@ impl Render for RootShell {
             .stale_input_focus_handles(cx)
             .into_iter()
             .any(|h| h.is_focused(window));
+        let stale_setup_focus = self
+            .setup_screen
+            .read(cx)
+            .focus_handle(cx)
+            .contains_focused(window, cx);
         let transfer_to_gamepad = self.displayed_gamepad_mode
             && current_overlay == ActiveOverlay::None
             && self.focus_handle.is_focused(window);
@@ -1416,6 +1515,7 @@ impl Render for RootShell {
         if mode_switched
             || current_overlay != self.last_active_overlay
             || stale_input_focus
+            || stale_setup_focus
             || transfer_to_gamepad
             || transfer_to_classic
             || window.focused(cx).is_none()

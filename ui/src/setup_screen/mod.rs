@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui::{
     App, AppContext, ColorExt, Context, Entity, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ObjectFit, ParentElement, Render, ScrollHandle, SharedString,
+    IntoElement, KeyDownEvent, ObjectFit, ParentElement, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, StyledImage, Window, div, img, prelude::FluentBuilder, svg,
 };
 use dolphin_backend_api::LauncherBackend;
@@ -12,11 +12,14 @@ use dolphin_components::{
     ActiveLocale, Button, ButtonSize, ButtonTone, DesignTokens, LocaleExt, PathInput, ThemeExt,
     TooltipWrapper,
 };
-use dolphin_gamepad::{Direction, GamepadCommand, InputMode};
+use dolphin_gamepad::{Direction, GamepadCommand};
 use dolphin_setup_wizard::{SetupSubmitInput, validate_and_build_setup_patch};
 
 use crate::entities::SessionEntity;
-use crate::gamepad::{TwoStageEditState, current_input_mode, cycle_index, scroll_handle_by_gamepad};
+use crate::gamepad::{
+    TwoStageEditState, cycle_index, focus_glow_shadow, scroll_handle_by_gamepad,
+    set_directional_focus_visible, should_show_focus_ring,
+};
 
 fn make_setup_info_badge(
     tooltip_text: impl Into<SharedString>,
@@ -55,6 +58,8 @@ enum SetupFocusTarget {
     CompleteSetup,
 }
 
+pub(crate) const INITIAL_SETUP_FOCUS_IDX: usize = 4;
+
 fn setup_focus_targets() -> Vec<SetupFocusTarget> {
     vec![
         SetupFocusTarget::InstallDirText,
@@ -63,6 +68,37 @@ fn setup_focus_targets() -> Vec<SetupFocusTarget> {
         SetupFocusTarget::PrefixDirBrowse,
         SetupFocusTarget::CompleteSetup,
     ]
+}
+
+/// Computes the next 2D focus target index on `SetupScreen` for directional navigation.
+///
+/// Grid layout:
+/// - Row 0: `(InstallDirText=0, InstallDirBrowse=1)`
+/// - Row 1: `(PrefixDirText=2, PrefixDirBrowse=3)`
+/// - Row 2: `CompleteSetup=4`
+pub(crate) fn next_setup_focus_target(current: Option<usize>, dir: Direction) -> usize {
+    let Some(idx) = current else {
+        return INITIAL_SETUP_FOCUS_IDX;
+    };
+    match (idx, dir) {
+        (0, Direction::Up) | (1, Direction::Up) => 4,
+        (0, Direction::Down) => 2,
+        (1, Direction::Down) => 3,
+        (0, Direction::Left | Direction::Right) => 1,
+        (1, Direction::Left | Direction::Right) => 0,
+
+        (2, Direction::Up) => 0,
+        (3, Direction::Up) => 1,
+        (2, Direction::Down) | (3, Direction::Down) => 4,
+        (2, Direction::Left | Direction::Right) => 3,
+        (3, Direction::Left | Direction::Right) => 2,
+
+        (4, Direction::Up) => 2,
+        (4, Direction::Down) => 0,
+        (4, Direction::Left | Direction::Right) => 4,
+
+        _ => INITIAL_SETUP_FOCUS_IDX,
+    }
 }
 
 /// First-run onboarding view configuring default install and prefix storage paths.
@@ -121,7 +157,7 @@ impl SetupScreen {
             backend,
             focus_handle: cx.focus_handle(),
             scroll_handle: ScrollHandle::new(),
-            focused_target_idx: None,
+            focused_target_idx: Some(INITIAL_SETUP_FOCUS_IDX),
             edit_state: TwoStageEditState::default(),
             default_install_dir_input,
             default_prefix_dir_input,
@@ -132,9 +168,101 @@ impl SetupScreen {
         }
     }
 
-    /// Returns `true` when a text input in the setup screen is in two-stage edit mode.
-    pub fn is_editing_text(&self) -> bool {
+    /// Returns the currently focused target index in `setup_focus_targets()`.
+    pub fn focused_target_idx(&self) -> Option<usize> {
+        self.focused_target_idx
+    }
+
+    /// Returns the `PathInput` entity for the default install directory.
+    pub fn default_install_dir_input(&self) -> &Entity<PathInput> {
+        &self.default_install_dir_input
+    }
+
+    /// Returns `true` when a text input in the setup screen is in two-stage edit mode or directly focused.
+    pub fn is_editing_text(&self, window: &Window, cx: &App) -> bool {
         self.edit_state.is_editing()
+            || self
+                .default_install_dir_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+            || self
+                .default_prefix_dir_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+    }
+
+    /// Exits text edit mode if active and restores focus to `SetupScreen`.
+    pub fn exit_text_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.is_editing_text(window, cx) {
+            self.edit_state.reset();
+            self.focus_handle.focus(window, cx);
+            cx.notify();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Moves focus linearly across setup targets (used by `Tab`/`Shift+Tab` and the Guide Bar).
+    pub fn focus_next_target(
+        &mut self,
+        delta: isize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.exit_text_edit(window, cx);
+        let len = setup_focus_targets().len();
+        self.focused_target_idx = cycle_index(self.focused_target_idx, len, delta);
+        set_directional_focus_visible(true, cx);
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Submits the setup wizard from a keyboard/controller shortcut or Guide Bar button.
+    pub fn submit_from_shortcut(&mut self, cx: &mut Context<Self>) {
+        self.submit_setup(cx);
+    }
+
+    /// Handles keyboard input for the first-run setup screen while preserving typing inside `PathInput`.
+    pub fn handle_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let key = event.keystroke.key.as_str();
+        if event.keystroke.modifiers.control && key == "enter" {
+            self.submit_setup(cx);
+            return true;
+        }
+        if key == "tab" {
+            let delta = if event.keystroke.modifiers.shift { -1 } else { 1 };
+            self.focus_next_target(delta, window, cx);
+            return true;
+        }
+        if self.is_editing_text(window, cx) {
+            return match key {
+                "escape" | "enter" => self.exit_text_edit(window, cx),
+                _ => false,
+            };
+        }
+        match key {
+            "up" => self.handle_gamepad_command(GamepadCommand::Navigate(Direction::Up), window, cx),
+            "down" => {
+                self.handle_gamepad_command(GamepadCommand::Navigate(Direction::Down), window, cx)
+            }
+            "left" => {
+                self.handle_gamepad_command(GamepadCommand::Navigate(Direction::Left), window, cx)
+            }
+            "right" => {
+                self.handle_gamepad_command(GamepadCommand::Navigate(Direction::Right), window, cx)
+            }
+            "enter" | "space" => self.handle_gamepad_command(GamepadCommand::Confirm, window, cx),
+            "escape" => self.handle_gamepad_command(GamepadCommand::Back, window, cx),
+            _ => false,
+        }
     }
 
     /// Handles gamepad commands for the first-run setup screen.
@@ -151,39 +279,27 @@ impl SetupScreen {
                 cx.notify();
                 true
             }
-            GamepadCommand::Back => {
-                if self.edit_state.exit() {
-                    self.focus_handle.focus(window, cx);
-                    cx.notify();
-                    true
-                } else {
-                    false
-                }
-            }
+            GamepadCommand::Back => self.exit_text_edit(window, cx),
             GamepadCommand::Submit => {
                 self.submit_setup(cx);
                 true
             }
             GamepadCommand::Navigate(dir) => {
-                if self.edit_state.is_editing() {
+                if self.is_editing_text(window, cx) {
                     return false;
                 }
-                let targets = setup_focus_targets();
-                let delta = match dir {
-                    Direction::Up | Direction::Left => -1,
-                    Direction::Down | Direction::Right => 1,
-                };
-                self.focused_target_idx = cycle_index(self.focused_target_idx, targets.len(), delta);
+                self.focused_target_idx =
+                    Some(next_setup_focus_target(self.focused_target_idx, dir));
                 cx.notify();
                 true
             }
             GamepadCommand::Confirm => {
-                if self.edit_state.is_editing() {
+                if self.is_editing_text(window, cx) {
                     return false;
                 }
                 let targets = setup_focus_targets();
                 let Some(idx) = self.focused_target_idx else {
-                    self.focused_target_idx = Some(0);
+                    self.focused_target_idx = Some(INITIAL_SETUP_FOCUS_IDX);
                     cx.notify();
                     return true;
                 };
@@ -272,9 +388,9 @@ impl Render for SetupScreen {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *cx.tokens();
 
-        let gamepad_active = current_input_mode(cx) == InputMode::Gamepad;
+        let show_focus_ring = should_show_focus_ring(cx);
         let targets = setup_focus_targets();
-        let active_target = if gamepad_active {
+        let active_target = if show_focus_ring {
             self.focused_target_idx
                 .and_then(|idx| targets.get(idx).copied())
         } else {
@@ -412,13 +528,17 @@ impl Render for SetupScreen {
                             .text_color(t.colors.text_muted)
                             .child(cx.tr("setup.footer_hint")),
                     )
-                    .child(
+                    .child({
+                        let continue_focused = active_target == Some(SetupFocusTarget::CompleteSetup);
                         div()
                             .rounded(t.radius.md)
-                            .when(
-                                active_target == Some(SetupFocusTarget::CompleteSetup),
-                                |s| s.border_2().border_color(t.colors.border_focus),
-                            )
+                            .border_2()
+                            .border_color(if continue_focused {
+                                t.colors.border_focus
+                            } else {
+                                t.colors.transparent
+                            })
+                            .when(continue_focused, |s| s.shadow(focus_glow_shadow(&t)))
                             .child(
                                 Button::primary(if self.submitting {
                                     cx.tr("setup.starting_ellipsis")
@@ -431,8 +551,8 @@ impl Render for SetupScreen {
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.submit_setup(cx);
                                 })),
-                            ),
-                    ),
+                            )
+                    }),
             );
 
         div()
@@ -488,5 +608,49 @@ mod tests {
         assert!(edit.exit());
         assert!(!edit.is_editing());
         assert!(!edit.exit());
+    }
+
+    #[test]
+    fn setup_screen_defaults_focus_to_continue_and_navigates_2d_and_tab() {
+        let targets = setup_focus_targets();
+        assert_eq!(INITIAL_SETUP_FOCUS_IDX, 4);
+        assert_eq!(
+            targets.get(INITIAL_SETUP_FOCUS_IDX).copied(),
+            Some(SetupFocusTarget::CompleteSetup)
+        );
+
+        // Up/Down from CompleteSetup (4) wraps cleanly between row 2 and rows 1/0
+        assert_eq!(next_setup_focus_target(Some(4), Direction::Up), 2);
+        assert_eq!(next_setup_focus_target(Some(4), Direction::Down), 0);
+        // Left/Right on CompleteSetup stays on CompleteSetup
+        assert_eq!(next_setup_focus_target(Some(4), Direction::Left), 4);
+        assert_eq!(next_setup_focus_target(Some(4), Direction::Right), 4);
+
+        // 2D movement between row 0 (0,1) and row 1 (2,3) preserves column
+        assert_eq!(next_setup_focus_target(Some(0), Direction::Right), 1);
+        assert_eq!(next_setup_focus_target(Some(1), Direction::Left), 0);
+        assert_eq!(next_setup_focus_target(Some(1), Direction::Down), 3);
+        assert_eq!(next_setup_focus_target(Some(3), Direction::Left), 2);
+        assert_eq!(next_setup_focus_target(Some(2), Direction::Right), 3);
+        assert_eq!(next_setup_focus_target(Some(2), Direction::Up), 0);
+        assert_eq!(next_setup_focus_target(Some(3), Direction::Up), 1);
+        assert_eq!(next_setup_focus_target(Some(0), Direction::Down), 2);
+
+        // Wrapping between row 0 and row 2 / row 1 and row 2
+        assert_eq!(next_setup_focus_target(Some(0), Direction::Up), 4);
+        assert_eq!(next_setup_focus_target(Some(1), Direction::Up), 4);
+        assert_eq!(next_setup_focus_target(Some(2), Direction::Down), 4);
+        assert_eq!(next_setup_focus_target(Some(3), Direction::Down), 4);
+
+        // Linear Tab / Shift+Tab cycle
+        assert_eq!(cycle_index(Some(INITIAL_SETUP_FOCUS_IDX), targets.len(), 1), Some(0));
+        assert_eq!(cycle_index(Some(INITIAL_SETUP_FOCUS_IDX), targets.len(), -1), Some(3));
+
+        // TwoStageEditState reset on exit
+        let mut edit = TwoStageEditState::default();
+        edit.enter();
+        assert!(edit.is_editing());
+        edit.reset();
+        assert!(!edit.is_editing());
     }
 }
