@@ -2123,6 +2123,7 @@ impl Render for GamepadShell {
                                 });
                             },
                             &t,
+                            cx,
                         ));
                     }
                 }
@@ -2223,6 +2224,7 @@ impl Render for GamepadShell {
                             move |_, _| {},
                             move |_, _, _| {},
                             &t,
+                            cx,
                         ));
                     }
                 }

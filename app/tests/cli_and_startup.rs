@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use dolphin_app::hydrate_store_states;
@@ -90,6 +90,411 @@ fn static_token_audit_has_no_literal_colors_or_standalone_px_outside_tokens() {
             }
         }
     }
+}
+
+fn parse_json_string(bytes: &[u8], pos: &mut usize) -> String {
+    assert_eq!(bytes.get(*pos).copied(), Some(b'"'), "expected JSON string");
+    *pos += 1;
+    let mut out = Vec::new();
+    while *pos < bytes.len() {
+        let b = bytes[*pos];
+        *pos += 1;
+        if b == b'"' {
+            return String::from_utf8(out).expect("valid UTF-8 in JSON string");
+        }
+        if b == b'\\' {
+            assert!(*pos < bytes.len(), "unterminated escape in JSON string");
+            let esc = bytes[*pos];
+            *pos += 1;
+            match esc {
+                b'"' => out.push(b'"'),
+                b'\\' => out.push(b'\\'),
+                b'/' => out.push(b'/'),
+                b'n' => out.push(b'\n'),
+                b'r' => out.push(b'\r'),
+                b't' => out.push(b'\t'),
+                b'b' => out.push(0x08),
+                b'f' => out.push(0x0c),
+                b'u' => {
+                    let hex = std::str::from_utf8(&bytes[*pos..*pos + 4])
+                        .expect("valid unicode escape");
+                    let code = u32::from_str_radix(hex, 16).expect("valid hex escape");
+                    let ch = char::from_u32(code).expect("valid unicode scalar");
+                    let mut buf = [0u8; 4];
+                    out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+                    *pos += 4;
+                }
+                other => out.push(other),
+            }
+        } else {
+            out.push(b);
+        }
+    }
+    panic!("unterminated JSON string");
+}
+
+fn skip_json_ws(bytes: &[u8], pos: &mut usize) {
+    while *pos < bytes.len() && bytes[*pos].is_ascii_whitespace() {
+        *pos += 1;
+    }
+}
+
+fn extract_flat_json_keys(raw: &str) -> HashSet<String> {
+    let bytes = raw.as_bytes();
+    let mut pos = 0;
+    skip_json_ws(bytes, &mut pos);
+    assert_eq!(bytes.get(pos).copied(), Some(b'{'), "expected JSON object");
+    pos += 1;
+
+    let mut keys = HashSet::new();
+    loop {
+        skip_json_ws(bytes, &mut pos);
+        if bytes.get(pos).copied() == Some(b'}') {
+            break;
+        }
+        let key = parse_json_string(bytes, &mut pos);
+        skip_json_ws(bytes, &mut pos);
+        assert_eq!(bytes.get(pos).copied(), Some(b':'), "expected ':' after key");
+        pos += 1;
+        skip_json_ws(bytes, &mut pos);
+        let _val = parse_json_string(bytes, &mut pos);
+        keys.insert(key);
+        skip_json_ws(bytes, &mut pos);
+        if bytes.get(pos).copied() == Some(b',') {
+            pos += 1;
+        }
+    }
+    keys
+}
+
+fn skip_rust_ws_and_comments(bytes: &[u8], pos: &mut usize) {
+    loop {
+        while *pos < bytes.len() && bytes[*pos].is_ascii_whitespace() {
+            *pos += 1;
+        }
+        if bytes[*pos..].starts_with(b"//") {
+            *pos += 2;
+            while *pos < bytes.len() && bytes[*pos] != b'\n' {
+                *pos += 1;
+            }
+            continue;
+        }
+        if bytes[*pos..].starts_with(b"/*") {
+            *pos += 2;
+            let mut depth = 1usize;
+            while *pos < bytes.len() && depth > 0 {
+                if bytes[*pos..].starts_with(b"/*") {
+                    depth += 1;
+                    *pos += 2;
+                } else if bytes[*pos..].starts_with(b"*/") {
+                    depth -= 1;
+                    *pos += 2;
+                } else {
+                    *pos += 1;
+                }
+            }
+            continue;
+        }
+        break;
+    }
+}
+
+fn skip_rust_string_or_char(bytes: &[u8], pos: &mut usize) -> bool {
+    if bytes[*pos] == b'"' {
+        *pos += 1;
+        while *pos < bytes.len() {
+            if bytes[*pos] == b'\\' {
+                *pos += 2;
+            } else if bytes[*pos] == b'"' {
+                *pos += 1;
+                break;
+            } else {
+                *pos += 1;
+            }
+        }
+        return true;
+    }
+    // Raw string r"..." or r#"..."#
+    if bytes[*pos] == b'r' {
+        let mut p = *pos + 1;
+        let mut hashes = 0usize;
+        while p < bytes.len() && bytes[p] == b'#' {
+            hashes += 1;
+            p += 1;
+        }
+        if p < bytes.len() && bytes[p] == b'"' {
+            p += 1;
+            while p < bytes.len() {
+                if bytes[p] == b'"'
+                    && bytes[p + 1..].len() >= hashes
+                    && bytes[p + 1..p + 1 + hashes].iter().all(|&b| b == b'#')
+                {
+                    p += 1 + hashes;
+                    break;
+                }
+                p += 1;
+            }
+            *pos = p;
+            return true;
+        }
+    }
+    // Character literal `'a'` or `'\n'` (avoid skipping lifetime `'a`)
+    if bytes[*pos] == b'\'' && *pos + 2 < bytes.len() {
+        if bytes[*pos + 1] == b'\\' {
+            let mut p = *pos + 2;
+            while p < bytes.len() && p < *pos + 8 && bytes[p] != b'\'' {
+                p += 1;
+            }
+            if p < bytes.len() && bytes[p] == b'\'' {
+                *pos = p + 1;
+                return true;
+            }
+        } else if bytes[*pos + 2] == b'\'' {
+            *pos += 3;
+            return true;
+        }
+    }
+    false
+}
+
+fn parse_rust_string_literal(bytes: &[u8], pos: &mut usize) -> Option<String> {
+    if bytes.get(*pos).copied() != Some(b'"') {
+        return None;
+    }
+    let mut p = *pos + 1;
+    let mut out = Vec::new();
+    while p < bytes.len() {
+        let b = bytes[p];
+        p += 1;
+        if b == b'"' {
+            *pos = p;
+            return String::from_utf8(out).ok();
+        }
+        if b == b'\\' {
+            if p >= bytes.len() {
+                return None;
+            }
+            let esc = bytes[p];
+            p += 1;
+            match esc {
+                b'"' => out.push(b'"'),
+                b'\\' => out.push(b'\\'),
+                b'n' => out.push(b'\n'),
+                b'r' => out.push(b'\r'),
+                b't' => out.push(b'\t'),
+                other => out.push(other),
+            }
+        } else {
+            out.push(b);
+        }
+    }
+    None
+}
+
+fn skip_cfg_test_item(bytes: &[u8], pos: &mut usize) {
+    let mut depth = 0usize;
+    while *pos < bytes.len() {
+        skip_rust_ws_and_comments(bytes, pos);
+        if *pos >= bytes.len() {
+            break;
+        }
+        if skip_rust_string_or_char(bytes, pos) {
+            continue;
+        }
+        match bytes[*pos] {
+            b'{' => {
+                depth += 1;
+                *pos += 1;
+            }
+            b'}' => {
+                *pos += 1;
+                if depth > 0 {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+            }
+            b';' if depth == 0 => {
+                *pos += 1;
+                break;
+            }
+            _ => *pos += 1,
+        }
+    }
+}
+
+fn extract_i18n_keys_from_source(src: &str) -> Vec<(usize, String)> {
+    let bytes = src.as_bytes();
+    let mut pos = 0usize;
+    let mut results = Vec::new();
+
+    while pos < bytes.len() {
+        skip_rust_ws_and_comments(bytes, &mut pos);
+        if pos >= bytes.len() {
+            break;
+        }
+        if bytes[pos..].starts_with(b"#[cfg(test)]") {
+            pos += b"#[cfg(test)]".len();
+            skip_cfg_test_item(bytes, &mut pos);
+            continue;
+        }
+        if skip_rust_string_or_char(bytes, &mut pos) {
+            continue;
+        }
+
+        let mut matched: Option<(bool, usize)> = None;
+        for (pat, is_method) in [
+            (b".tr_or_key(".as_slice(), true),
+            (b".tr(".as_slice(), true),
+            (b".tf(".as_slice(), true),
+            (b"tr_or_key(".as_slice(), false),
+            (b"tr(".as_slice(), false),
+            (b"tf(".as_slice(), false),
+        ] {
+            if bytes[pos..].starts_with(pat) {
+                if !is_method && pos > 0 {
+                    let prev = bytes[pos - 1];
+                    if prev.is_ascii_alphanumeric() || prev == b'_' || prev == b'.' {
+                        continue;
+                    }
+                }
+                matched = Some((is_method, pos + pat.len()));
+                break;
+            }
+        }
+
+        if let Some((is_method, mut arg_pos)) = matched {
+            let line_no = bytes[..pos].iter().filter(|&&b| b == b'\n').count() + 1;
+            skip_rust_ws_and_comments(bytes, &mut arg_pos);
+            if let Some(key) = parse_rust_string_literal(bytes, &mut arg_pos) {
+                results.push((line_no, key));
+                pos = arg_pos;
+                continue;
+            }
+            if !is_method {
+                // Free function call: `tr(locale, "key")` or `tf(cx.locale(), "key", ...)`
+                let mut depth = 0usize;
+                let mut scan = arg_pos;
+                while scan < bytes.len() {
+                    skip_rust_ws_and_comments(bytes, &mut scan);
+                    if scan >= bytes.len() {
+                        break;
+                    }
+                    if skip_rust_string_or_char(bytes, &mut scan) {
+                        continue;
+                    }
+                    match bytes[scan] {
+                        b'(' | b'[' | b'{' => {
+                            depth += 1;
+                            scan += 1;
+                        }
+                        b')' | b']' | b'}' => {
+                            if depth == 0 {
+                                break;
+                            }
+                            depth -= 1;
+                            scan += 1;
+                        }
+                        b',' if depth == 0 => {
+                            scan += 1;
+                            skip_rust_ws_and_comments(bytes, &mut scan);
+                            if let Some(key) = parse_rust_string_literal(bytes, &mut scan) {
+                                results.push((line_no, key));
+                            }
+                            break;
+                        }
+                        _ => scan += 1,
+                    }
+                }
+            }
+        }
+
+        pos += 1;
+    }
+
+    results
+}
+
+#[test]
+fn static_i18n_key_audit_all_ui_and_component_keys_exist_in_catalogs() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let en_raw = std::fs::read_to_string(root.join("crates/i18n/locales/en.json"))
+        .expect("read en.json");
+    let id_raw = std::fs::read_to_string(root.join("crates/i18n/locales/id.json"))
+        .expect("read id.json");
+
+    let en_keys = extract_flat_json_keys(&en_raw);
+    let id_keys = extract_flat_json_keys(&id_raw);
+    assert!(!en_keys.is_empty(), "en.json must not be empty");
+    assert_eq!(en_keys, id_keys, "en.json and id.json must have identical keys");
+
+    let mut extracted_count = 0usize;
+    let mut missing = Vec::new();
+    for crate_dir in ["components/src", "ui/src"] {
+        let dir = root.join(crate_dir);
+        assert!(dir.exists(), "expected crate source dir {}", dir.display());
+        for entry in walk_rs_files(&dir) {
+            let src = std::fs::read_to_string(&entry).unwrap();
+            for (line_no, key) in extract_i18n_keys_from_source(&src) {
+                extracted_count += 1;
+                if !en_keys.contains(&key) || !id_keys.contains(&key) {
+                    missing.push(format!(
+                        "{}:{} -> {:?} (in_en={}, in_id={})",
+                        entry.display(),
+                        line_no,
+                        key,
+                        en_keys.contains(&key),
+                        id_keys.contains(&key)
+                    ));
+                }
+            }
+        }
+    }
+
+    assert!(
+        extracted_count > 100,
+        "sanity check: expected >100 extracted i18n keys, found {extracted_count}"
+    );
+    assert!(
+        missing.is_empty(),
+        "Missing i18n keys in locale catalogs:\n{}",
+        missing.join("\n")
+    );
+}
+
+#[test]
+fn static_typography_audit_no_tailwind_text_size_helpers() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let forbidden = [".text_xs()", ".text_sm()", ".text_base()", ".text_lg()"];
+    let mut violations = Vec::new();
+
+    for crate_dir in ["components/src", "ui/src"] {
+        let dir = root.join(crate_dir);
+        assert!(dir.exists(), "expected crate source dir {}", dir.display());
+        for entry in walk_rs_files(&dir) {
+            let src = std::fs::read_to_string(&entry).unwrap();
+            for (idx, line) in src.lines().enumerate() {
+                for pat in forbidden {
+                    if line.contains(pat) {
+                        violations.push(format!(
+                            "{}:{}: {} ({})",
+                            entry.display(),
+                            idx + 1,
+                            line.trim(),
+                            pat
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "Tailwind text size helpers detected (use t.typography.* instead):\n{}",
+        violations.join("\n")
+    );
 }
 
 #[test]

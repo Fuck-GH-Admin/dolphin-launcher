@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dolphin_backend_api::LauncherBackend;
-use dolphin_components::{ActiveLocale, DesignTokens, ThemeExt};
+use dolphin_components::{ActiveLocale, DesignTokens, LocaleExt, ThemeExt};
 use dolphin_domain::RunningState;
 use dolphin_gamepad::GamepadCommand;
 use dolphin_ui_sfx::UiSfxKind;
@@ -651,6 +651,7 @@ pub fn render_hud_preview_lightbox(
     bottom_inset: Pixels,
     on_close: impl Fn(&mut Window, &mut App) + Clone + 'static,
     t: &DesignTokens,
+    cx: &App,
 ) -> gpui::AnyElement {
     let on_close_backdrop = on_close.clone();
     let on_close_btn = on_close;
@@ -706,7 +707,10 @@ pub fn render_hud_preview_lightbox(
                                 .text_size(t.typography.sm())
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(t.colors.text_primary)
-                                .child("Dolphin HUD — Overlay Overview"),
+                                .child(format!(
+                                    "Dolphin HUD — {}",
+                                    cx.tr("settings.hud_overlay_overview")
+                                )),
                         )
                         .child(
                             div()

@@ -38,7 +38,8 @@ use crate::assets::CachedImageHandle;
 use crate::popups::game_settings::GameSettingsModal;
 use crate::shared_actions::{
     CheckUpdateButtonVariant, HideToTrayButtonVariant, PrimaryActionButtonVariant,
-    render_check_update_button, render_hide_to_tray_button, render_primary_action_button,
+    localize_primary_label, render_check_update_button_with_locale,
+    render_hide_to_tray_button_with_locale, render_primary_action_button,
 };
 
 use super::home_carousel::CardRect;
@@ -119,6 +120,7 @@ pub fn render_detail_view(
     on_hide_to_tray: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     on_select_tab: impl Fn(GamepadDetailTab, &mut gpui::Window, &mut gpui::App) + Clone + 'static,
     t: &DesignTokens,
+    cx: &gpui::App,
 ) -> AnyElement {
     let is_collapsing = props.phase == CardMorphPhase::Collapsing;
     let is_animating = matches!(
@@ -497,7 +499,10 @@ pub fn render_detail_view(
                                 ) {
                                     render_primary_action_button(
                                         Some(ElementId::Name("gamepad-detail-primary-cta".into())),
-                                        props.cta_presentation.label.clone(),
+                                        localize_primary_label(
+                                            &props.cta_presentation.label,
+                                            cx.locale(),
+                                        ),
                                         props.cta_presentation.tone,
                                         Some(props.cta_presentation.icon_path),
                                         props.cta_presentation.disabled,
@@ -527,7 +532,7 @@ pub fn render_detail_view(
                                     let check_focused = props.show_focus_ring
                                         && props.focused_zone
                                             == Some(DetailFocusZone::ActionCheckUpdate);
-                                    this.child(render_check_update_button(
+                                    this.child(render_check_update_button_with_locale(
                                         "gamepad-detail-check-update-btn",
                                         props.is_checking_update,
                                         props.check_update_disabled,
@@ -536,17 +541,19 @@ pub fn render_detail_view(
                                             interactive: !is_animating,
                                         },
                                         on_check_update,
+                                        cx.locale(),
                                         t,
                                     ))
                                 })
                                 .when(props.is_installed && props.show_hide_to_tray, |this| {
-                                    this.child(render_hide_to_tray_button(
+                                    this.child(render_hide_to_tray_button_with_locale(
                                         "gamepad-detail-hide-to-tray-btn",
                                         HideToTrayButtonVariant::Gamepad {
                                             focused: secondary_focused,
                                             interactive: !is_animating,
                                         },
                                         on_hide_to_tray,
+                                        cx.locale(),
                                         t,
                                     ))
                                 })

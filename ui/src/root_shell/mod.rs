@@ -189,12 +189,6 @@ impl RootShell {
         });
         cx.set_global(UiSfxGlobal(Arc::clone(&sfx)));
 
-        // Layer 0: Background Stage (static image)
-        let background_stage = cx.new(BackgroundStage::new);
-
-        let setup_screen =
-            cx.new(|cx| SetupScreen::new(Arc::clone(&backend), session.clone(), cx));
-
         let (
             displayed_gamepad_mode,
             startup_video_enabled,
@@ -218,6 +212,12 @@ impl RootShell {
             initial_font_size.factor(),
         ));
         register_active_locale(cx, AppLocale::from_code(&initial_locale));
+
+        // Layer 0: Background Stage (static image)
+        let background_stage = cx.new(BackgroundStage::new);
+
+        let setup_screen =
+            cx.new(|cx| SetupScreen::new(Arc::clone(&backend), session.clone(), cx));
 
         // Shared Global HUD (top scrim, top-right floating badges, Downloads/Settings/Notifications drawers)
         let global_hud = cx.new(|cx| {
@@ -1700,6 +1700,7 @@ impl Render for RootShell {
                         });
                     },
                     &t,
+                    cx,
                 ));
             }
 
@@ -1832,6 +1833,7 @@ impl Render for RootShell {
                     });
                 },
                 &t,
+                cx,
             ));
         }
 
