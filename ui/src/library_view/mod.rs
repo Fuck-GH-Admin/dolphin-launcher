@@ -5,26 +5,43 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext, Context, ElementId, Entity, Focusable, InteractiveElement, IntoElement,
-    ObjectFit, ParentElement, Render, ScrollHandle, StatefulInteractiveElement, Styled,
-    StyledImage, Window, div, img, linear_color_stop, linear_gradient, point,
+    AnyElement, App, AppContext, ColorExt, Context, ElementId, Entity, Focusable,
+    InteractiveElement, IntoElement, ObjectFit, ParentElement, Render, ScrollHandle,
+    StatefulInteractiveElement, Styled, StyledImage, Window, div, img, linear_color_stop,
+    linear_gradient, point, svg,
 };
 use dolphin_backend_api::LauncherBackend;
 use dolphin_components::ThemeExt;
 use dolphin_components::button::{Button, ButtonSize};
 use dolphin_components::text_input::TextInput;
 use dolphin_components::tokens::DesignTokens;
-use dolphin_domain::{ActivePopup, InstallId};
+use dolphin_domain::{ActivePopup, GlobalSettingsPatch, InstallId, LibraryLayoutMode};
 use dolphin_gamepad::{Direction, GamepadCommand};
 use dolphin_local_game::library_filter::{LibraryFilter, LibraryGridItem, filter_library_items};
 use dolphin_ui_sfx::UiSfxKind;
 
-use crate::entities::{LibraryEntity, NavigationEntity};
+use crate::entities::{LibraryEntity, NavigationEntity, SessionEntity};
 use crate::gamepad::{
     FocusBoundsMap, TwoStageEditState, focus_glow_shadow, new_focus_bounds_map,
     record_focus_bounds, scroll_handle_by_gamepad, scroll_rect_into_view, should_show_focus_ring,
 };
-use crate::render_game_icon_badge_with_grayscale;
+use crate::{inner_corner_radius, render_game_icon_badge_with_grayscale};
+
+/// Shared open/close animation duration (ms) for Library overlay across Desktop and Gamepad modes.
+pub const LIBRARY_OVERLAY_ANIM_MS: f32 = 180.0;
+/// Shared vertical slide offset (px) for Library overlay across Desktop and Gamepad modes.
+pub const LIBRARY_OVERLAY_SLIDE_PX: f32 = 24.0;
+
+/// Computes `(opacity, translate_y_px)` for the shared Library open/close slide-fade transition.
+pub fn compute_library_overlay_anim(elapsed_ms: f32, opening: bool) -> (f32, f32) {
+    let t = (elapsed_ms / LIBRARY_OVERLAY_ANIM_MS).clamp(0.0, 1.0);
+    let eased = 1.0 - (1.0 - t).powi(3);
+    if opening {
+        (eased, LIBRARY_OVERLAY_SLIDE_PX * (1.0 - eased))
+    } else {
+        (1.0 - eased, LIBRARY_OVERLAY_SLIDE_PX * eased)
+    }
+}
 
 const FILTER_OPTIONS: [(LibraryFilter, &str); 4] = [
     (LibraryFilter::All, "All"),
@@ -33,12 +50,19 @@ const FILTER_OPTIONS: [(LibraryFilter, &str); 4] = [
     (LibraryFilter::Catalog, "Catalog"),
 ];
 
+const LAYOUT_OPTIONS: [(LibraryLayoutMode, &str, &str); 3] = [
+    (LibraryLayoutMode::Grid, "Grid", "icons/layout-grid.svg"),
+    (LibraryLayoutMode::Table, "Table", "icons/table.svg"),
+    (LibraryLayoutMode::List, "List", "icons/list.svg"),
+];
+
 /// Focusable control target within [`LibraryView`] during gamepad navigation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LibraryFocusTarget {
     AddLocalGame,
     SearchInput,
     Filter(LibraryFilter),
+    Layout(LibraryLayoutMode),
     ClearSearch,
     Card(usize),
 }
@@ -53,6 +77,14 @@ impl std::hash::Hash for LibraryFocusTarget {
                     LibraryFilter::Installed => 1,
                     LibraryFilter::Local => 2,
                     LibraryFilter::Catalog => 3,
+                };
+                tag.hash(state);
+            }
+            Self::Layout(mode) => {
+                let tag: u8 = match mode {
+                    LibraryLayoutMode::Grid => 0,
+                    LibraryLayoutMode::Table => 1,
+                    LibraryLayoutMode::List => 2,
                 };
                 tag.hash(state);
             }
@@ -110,6 +142,9 @@ fn build_library_focus_rows(
             LibraryFocusTarget::Filter(LibraryFilter::Installed),
             LibraryFocusTarget::Filter(LibraryFilter::Local),
             LibraryFocusTarget::Filter(LibraryFilter::Catalog),
+            LibraryFocusTarget::Layout(LibraryLayoutMode::Grid),
+            LibraryFocusTarget::Layout(LibraryLayoutMode::Table),
+            LibraryFocusTarget::Layout(LibraryLayoutMode::List),
         ],
     ];
 
@@ -227,6 +262,7 @@ pub struct LibraryView {
     backend: Arc<dyn LauncherBackend>,
     library: Entity<LibraryEntity>,
     navigation: Entity<NavigationEntity>,
+    session: Entity<SessionEntity>,
     search_input: Entity<TextInput>,
     active_filter: LibraryFilter,
     gamepad_overlay_mode: bool,
@@ -240,14 +276,15 @@ pub struct LibraryView {
 }
 
 impl LibraryView {
-    /// Creates a new `LibraryView` observing library and theme updates for Desktop Mode.
+    /// Creates a new `LibraryView` observing library, session, and theme updates for Desktop Mode.
     pub fn new(
         backend: Arc<dyn LauncherBackend>,
         library: Entity<LibraryEntity>,
         navigation: Entity<NavigationEntity>,
+        session: Entity<SessionEntity>,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::new_internal(backend, library, navigation, false, None, cx)
+        Self::new_internal(backend, library, navigation, session, false, None, cx)
     }
 
     /// Creates a new `LibraryView` configured for Gamepad Mode overlay with 2D navigation
@@ -256,6 +293,7 @@ impl LibraryView {
         backend: Arc<dyn LauncherBackend>,
         library: Entity<LibraryEntity>,
         navigation: Entity<NavigationEntity>,
+        session: Entity<SessionEntity>,
         on_game_selected: LibraryGameSelectCallback,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -263,6 +301,7 @@ impl LibraryView {
             backend,
             library,
             navigation,
+            session,
             true,
             Some(on_game_selected),
             cx,
@@ -273,6 +312,7 @@ impl LibraryView {
         backend: Arc<dyn LauncherBackend>,
         library: Entity<LibraryEntity>,
         navigation: Entity<NavigationEntity>,
+        session: Entity<SessionEntity>,
         gamepad_overlay_mode: bool,
         on_game_selected: Option<LibraryGameSelectCallback>,
         cx: &mut Context<Self>,
@@ -295,6 +335,11 @@ impl LibraryView {
         })
         .detach();
 
+        cx.observe(&session, |_, _, cx| {
+            cx.notify();
+        })
+        .detach();
+
         cx.observe_global::<DesignTokens>(|_, cx| {
             cx.notify();
         })
@@ -304,6 +349,7 @@ impl LibraryView {
             backend,
             library,
             navigation,
+            session,
             search_input,
             active_filter: LibraryFilter::All,
             gamepad_overlay_mode,
@@ -370,7 +416,8 @@ impl LibraryView {
         match target {
             LibraryFocusTarget::AddLocalGame
             | LibraryFocusTarget::SearchInput
-            | LibraryFocusTarget::Filter(_) => {
+            | LibraryFocusTarget::Filter(_)
+            | LibraryFocusTarget::Layout(_) => {
                 self.scroll_handle
             .set_offset(point(gpui::Pixels::ZERO, gpui::Pixels::ZERO));
                 self.pending_scroll_to_focus = false;
@@ -458,7 +505,12 @@ impl LibraryView {
             GamepadCommand::Navigate(dir) => {
                 let items = self.filtered_items(cx);
                 let has_query = !self.search_input.read(cx).text().trim().is_empty();
-                let rows = build_library_focus_rows(items.len(), self.last_grid_cols, has_query);
+                let effective_cols = if self.active_layout(cx) == LibraryLayoutMode::Grid {
+                    self.last_grid_cols
+                } else {
+                    1
+                };
+                let rows = build_library_focus_rows(items.len(), effective_cols, has_query);
                 let next = step_library_focus_2d(&rows, self.focused_target, dir);
                 if next != self.focused_target {
                     self.focused_target = next;
@@ -491,6 +543,11 @@ impl LibraryView {
                     self.active_filter = filter;
                     self.clamp_focus_to_current_items(cx);
                     cx.notify();
+                    LibraryGamepadOutcome::handled()
+                }
+                Some(LibraryFocusTarget::Layout(mode)) => {
+                    crate::play_ui_sfx(cx, UiSfxKind::Move);
+                    self.set_layout_mode(mode, cx);
                     LibraryGamepadOutcome::handled()
                 }
                 Some(LibraryFocusTarget::ClearSearch) => {
@@ -533,45 +590,85 @@ impl LibraryView {
         }
     }
 
-    fn render_card(
-        &self,
-        index: usize,
-        item: LibraryGridItem,
-        card_height_px: f32,
-        focused: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let t = *cx.tokens();
-        let card_height = gpui::Pixels::from(card_height_px);
+    fn active_layout(&self, cx: &App) -> LibraryLayoutMode {
+        self.session.read(cx).global_settings.library_layout
+    }
 
-        let bg_layer = match item
-            .background_image_path
+    fn set_layout_mode(&mut self, mode: LibraryLayoutMode, cx: &mut Context<Self>) {
+        if self.active_layout(cx) == mode {
+            return;
+        }
+        self.session.update(cx, |sess, cx| {
+            sess.global_settings.library_layout = mode;
+            cx.notify();
+        });
+        let backend = Arc::clone(&self.backend);
+        let patch = GlobalSettingsPatch {
+            library_layout: Some(mode),
+            ..Default::default()
+        };
+        cx.background_executor()
+            .spawn(async move {
+                let _ = backend.update_global_settings(patch).await;
+            })
+            .detach();
+        if self.focused_target.is_some() {
+            self.clamp_focus_to_current_items(cx);
+        }
+        cx.notify();
+    }
+
+    fn resolve_item_extra(&self, item: &LibraryGridItem, cx: &App) -> (String, String, String) {
+        let lib = self.library.read(cx);
+        let details = item
+            .install_id
             .as_deref()
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
-        {
-            Some(path) => {
-                let image = if Path::new(path).is_absolute() {
-                    img(PathBuf::from(path))
-                } else {
-                    img(path.to_string())
-                };
-                image
-                    .size_full()
-                    .object_fit(ObjectFit::Cover)
-                    .grayscale(!item.is_installed)
-                    .into_any_element()
-            }
-            None => div()
-                .size_full()
-                .bg(linear_gradient(
-                    135.0,
-                    linear_color_stop(t.colors.bg_surface_elevated, 0.0),
-                    linear_color_stop(t.colors.bg_canvas, 1.0),
-                ))
-                .into_any_element(),
+            .and_then(|iid| lib.details.get(iid));
+        let catalog = lib.catalog.iter().find(|g| g.id == item.game_id);
+
+        let publisher = if item.is_local_game && catalog.is_none() {
+            "Local Game".to_string()
+        } else {
+            catalog
+                .and_then(|g| g.overview.publisher.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("\u{2014}")
+                .to_string()
         };
 
+        let description = if item.is_local_game && catalog.is_none() {
+            "Added as a Local Game in Dolphin Launcher.".to_string()
+        } else {
+            catalog
+                .map(|g| g.description.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "Linux compatibility installation managed by Dolphin Launcher.".to_string())
+        };
+
+        let size_bytes = if item.is_installed {
+            details.map(|d| d.installed_size_bytes).unwrap_or(0)
+        } else {
+            catalog
+                .map(|g| {
+                    if g.download_size_bytes > 0 {
+                        g.download_size_bytes
+                    } else {
+                        g.installed_size_bytes
+                    }
+                })
+                .unwrap_or(0)
+        };
+        let size_label = if size_bytes > 0 {
+            dolphin_app_state::format_gb(size_bytes)
+        } else {
+            "\u{2014}".to_string()
+        };
+
+        (publisher, description, size_label)
+    }
+
+    fn render_status_badge(item: &LibraryGridItem, t: &DesignTokens) -> AnyElement {
         let (status_label, status_bg, status_fg) = if item.is_local_game {
             ("Local", t.colors.accent_primary, t.colors.text_on_accent)
         } else if item.is_installed {
@@ -588,7 +685,7 @@ impl LibraryView {
             ("Catalog", t.colors.bg_surface_elevated, t.colors.text_on_accent)
         };
 
-        let status_badge = div()
+        div()
             .px(t.scale.space_xs())
             .py(t.scale.pixels(2.0))
             .rounded(t.radius.sm)
@@ -598,7 +695,58 @@ impl LibraryView {
             .text_size(t.typography.xs())
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(status_fg)
-            .child(status_label.to_string());
+            .child(status_label.to_string())
+            .into_any_element()
+    }
+
+    fn render_card(
+        &self,
+        index: usize,
+        item: LibraryGridItem,
+        card_height_px: f32,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let t = *cx.tokens();
+        let card_height = gpui::Pixels::from(card_height_px);
+        let border_w = if focused {
+            t.scale.pixels(2.0)
+        } else {
+            t.scale.border_thin()
+        };
+        let inner_radius = inner_corner_radius(t.radius.lg, border_w);
+
+        let bg_layer = match item
+            .background_image_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+        {
+            Some(path) => {
+                let image = if Path::new(path).is_absolute() {
+                    img(PathBuf::from(path))
+                } else {
+                    img(path.to_string())
+                };
+                image
+                    .size_full()
+                    .rounded(inner_radius)
+                    .object_fit(ObjectFit::Cover)
+                    .grayscale(!item.is_installed)
+                    .into_any_element()
+            }
+            None => div()
+                .size_full()
+                .rounded(inner_radius)
+                .bg(linear_gradient(
+                    135.0,
+                    linear_color_stop(t.colors.bg_surface_elevated, 0.0),
+                    linear_color_stop(t.colors.bg_canvas, 1.0),
+                ))
+                .into_any_element(),
+        };
+
+        let status_badge = Self::render_status_badge(&item, &t);
 
         let icon_badge = render_game_icon_badge_with_grayscale(
             item.icon_path.as_deref(),
@@ -644,81 +792,367 @@ impl LibraryView {
             record_focus_bounds(&bounds_map, LibraryFocusTarget::Card(index), info.bounds);
         })
         .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .size_full()
-                    .child(bg_layer),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .size_full()
-                    .bg(linear_gradient(
-                        180.0,
-                        linear_color_stop(t.colors.transparent, 0.2),
-                        linear_color_stop(t.colors.bg_canvas, 0.95),
-                    )),
-            )
-            .child(
-                div()
-                    .relative()
-                    .size_full()
-                    .p(t.scale.space_md())
-                    .flex()
-                    .flex_col()
-                    .justify_between()
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .justify_end()
-                            .child(status_badge),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(t.scale.space_sm())
-                            .child(icon_badge)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .text_size(t.typography.body())
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(t.colors.text_primary)
-                                    .child(item.title),
-                            ),
-                    ),
-            )
-            .on_click(move |_, window, cx| {
-                if overlay_mode {
-                    if let Some(cb) = &on_game_selected {
-                        cb(install_id.clone(), game_id.clone(), window, cx);
-                    }
-                    return;
+            div()
+                .absolute()
+                .inset_0()
+                .size_full()
+                .rounded(inner_radius)
+                .child(bg_layer),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .size_full()
+                .rounded(inner_radius)
+                .bg(linear_gradient(
+                    180.0,
+                    linear_color_stop(t.colors.transparent, 0.2),
+                    linear_color_stop(t.colors.bg_canvas, 0.95),
+                )),
+        )
+        .child(
+            div()
+                .relative()
+                .size_full()
+                .p(t.scale.space_md())
+                .flex()
+                .flex_col()
+                .justify_between()
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .justify_end()
+                        .child(status_badge),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(t.scale.space_sm())
+                        .child(icon_badge)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_size(t.typography.body())
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(t.colors.text_primary)
+                                .child(item.title),
+                        ),
+                ),
+        )
+        .on_click(move |_, window, cx| {
+            if overlay_mode {
+                if let Some(cb) = &on_game_selected {
+                    cb(install_id.clone(), game_id.clone(), window, cx);
                 }
-                crate::play_ui_sfx(cx, UiSfxKind::Confirm);
-                NavigationEntity::update_and_notify(&nav_click, cx, |nav| {
-                    nav.show_game_stage();
+                return;
+            }
+            crate::play_ui_sfx(cx, UiSfxKind::Confirm);
+            NavigationEntity::update_and_notify(&nav_click, cx, |nav| {
+                nav.show_game_stage();
+            });
+            if let Some(iid) = install_id.clone() {
+                let b = Arc::clone(&backend_click);
+                cx.spawn(async move |_cx| {
+                    let _ = b.select_install(&iid).await;
+                })
+                .detach();
+            } else {
+                let gid = game_id.clone();
+                lib_click.update(cx, |lib, cx| {
+                    lib.select_catalog_game(gid);
+                    cx.notify();
                 });
-                if let Some(iid) = install_id.clone() {
-                    let b = Arc::clone(&backend_click);
-                    cx.spawn(async move |_cx| {
-                        let _ = b.select_install(&iid).await;
-                    })
-                    .detach();
-                } else {
-                    let gid = game_id.clone();
-                    lib_click.update(cx, |lib, cx| {
-                        lib.select_catalog_game(gid);
-                        cx.notify();
-                    });
-                }
+            }
+        })
+    }
+
+    fn render_table_row(
+        &self,
+        index: usize,
+        item: LibraryGridItem,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = *cx.tokens();
+        let (publisher, _, size_label) = self.resolve_item_extra(&item, cx);
+        let status_badge = Self::render_status_badge(&item, &t);
+        let icon_badge = render_game_icon_badge_with_grayscale(
+            item.icon_path.as_deref(),
+            t.scale.control_height_sm(),
+            t.radius.sm,
+            t.scale.icon_sm(),
+            t.colors.bg_surface_elevated,
+            !item.is_installed,
+            &t,
+        );
+
+        let backend_click = Arc::clone(&self.backend);
+        let lib_click = self.library.clone();
+        let nav_click = self.navigation.clone();
+        let overlay_mode = self.gamepad_overlay_mode;
+        let on_game_selected = self.on_game_selected.clone();
+        let install_id = item.install_id.clone();
+        let game_id = item.game_id.clone();
+        let bounds_map = Rc::clone(&self.focus_bounds);
+
+        let mut row = div()
+            .id(ElementId::Name(format!("library_table_row_{}", item.id).into()))
+            .w_full()
+            .px(t.scale.space_md())
+            .py(t.scale.space_sm())
+            .rounded(t.radius.md)
+            .bg(if focused {
+                t.colors.bg_surface_hover
+            } else {
+                t.colors.bg_surface.opacity(0.75)
             })
+            .border_1()
+            .border_color(if focused {
+                t.colors.border_focus
+            } else {
+                t.colors.border_subtle
+            })
+            .hover(|s| {
+                s.bg(t.colors.bg_surface_hover)
+                    .border_color(t.colors.accent_primary)
+            })
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .gap(t.scale.space_md());
+
+        if focused {
+            row = row.border_2().shadow(focus_glow_shadow(&t));
+        }
+
+        row.on_prepaint(move |info, _, _| {
+            record_focus_bounds(&bounds_map, LibraryFocusTarget::Card(index), info.bounds);
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(t.scale.space_sm())
+                .child(icon_badge)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(t.typography.body())
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(t.colors.text_primary)
+                        .child(item.title),
+                ),
+        )
+        .child(
+            div()
+                .w(t.scale.pixels(180.0))
+                .flex_shrink_0()
+                .truncate()
+                .text_size(t.typography.xs())
+                .text_color(t.colors.text_secondary)
+                .child(publisher),
+        )
+        .child(
+            div()
+                .w(t.scale.pixels(110.0))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .child(status_badge),
+        )
+        .child(
+            div()
+                .w(t.scale.pixels(96.0))
+                .flex_shrink_0()
+                .flex()
+                .justify_end()
+                .text_size(t.typography.xs())
+                .font_family(t.typography.font_mono)
+                .text_color(t.colors.text_secondary)
+                .child(size_label),
+        )
+        .on_click(move |_, window, cx| {
+            if overlay_mode {
+                if let Some(cb) = &on_game_selected {
+                    cb(install_id.clone(), game_id.clone(), window, cx);
+                }
+                return;
+            }
+            crate::play_ui_sfx(cx, UiSfxKind::Confirm);
+            NavigationEntity::update_and_notify(&nav_click, cx, |nav| {
+                nav.show_game_stage();
+            });
+            if let Some(iid) = install_id.clone() {
+                let b = Arc::clone(&backend_click);
+                cx.spawn(async move |_cx| {
+                    let _ = b.select_install(&iid).await;
+                })
+                .detach();
+            } else {
+                let gid = game_id.clone();
+                lib_click.update(cx, |lib, cx| {
+                    lib.select_catalog_game(gid);
+                    cx.notify();
+                });
+            }
+        })
+        .into_any_element()
+    }
+
+    fn render_list_row(
+        &self,
+        index: usize,
+        item: LibraryGridItem,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = *cx.tokens();
+        let (publisher, description, size_label) = self.resolve_item_extra(&item, cx);
+        let status_badge = Self::render_status_badge(&item, &t);
+        let icon_badge = render_game_icon_badge_with_grayscale(
+            item.icon_path.as_deref(),
+            t.scale.hud_game_icon_size(),
+            t.radius.md,
+            t.scale.icon_md(),
+            t.colors.bg_surface_elevated,
+            !item.is_installed,
+            &t,
+        );
+
+        let backend_click = Arc::clone(&self.backend);
+        let lib_click = self.library.clone();
+        let nav_click = self.navigation.clone();
+        let overlay_mode = self.gamepad_overlay_mode;
+        let on_game_selected = self.on_game_selected.clone();
+        let install_id = item.install_id.clone();
+        let game_id = item.game_id.clone();
+        let bounds_map = Rc::clone(&self.focus_bounds);
+
+        let mut row = div()
+            .id(ElementId::Name(format!("library_list_row_{}", item.id).into()))
+            .w_full()
+            .p(t.scale.space_md())
+            .rounded(t.radius.lg)
+            .bg(if focused {
+                t.colors.bg_surface_hover
+            } else {
+                t.colors.bg_surface.opacity(0.80)
+            })
+            .border_1()
+            .border_color(if focused {
+                t.colors.border_focus
+            } else {
+                t.colors.border_subtle
+            })
+            .hover(|s| {
+                s.bg(t.colors.bg_surface_hover)
+                    .border_color(t.colors.accent_primary)
+            })
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .gap(t.scale.space_md());
+
+        if focused {
+            row = row.border_2().shadow(focus_glow_shadow(&t));
+        }
+
+        row.on_prepaint(move |info, _, _| {
+            record_focus_bounds(&bounds_map, LibraryFocusTarget::Card(index), info.bounds);
+        })
+        .child(icon_badge)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(t.scale.space_xxs())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(t.scale.space_xs())
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(t.typography.body())
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(t.colors.text_primary)
+                                .child(item.title),
+                        )
+                        .child(
+                            div()
+                                .text_size(t.typography.xs())
+                                .text_color(t.colors.text_muted)
+                                .child("\u{00b7}"),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(t.typography.xs())
+                                .text_color(t.colors.text_secondary)
+                                .child(publisher),
+                        ),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(t.typography.xs())
+                        .text_color(t.colors.text_muted)
+                        .child(description),
+                ),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(t.scale.space_md())
+                .child(
+                    div()
+                        .text_size(t.typography.xs())
+                        .font_family(t.typography.font_mono)
+                        .text_color(t.colors.text_secondary)
+                        .child(size_label),
+                )
+                .child(status_badge),
+        )
+        .on_click(move |_, window, cx| {
+            if overlay_mode {
+                if let Some(cb) = &on_game_selected {
+                    cb(install_id.clone(), game_id.clone(), window, cx);
+                }
+                return;
+            }
+            crate::play_ui_sfx(cx, UiSfxKind::Confirm);
+            NavigationEntity::update_and_notify(&nav_click, cx, |nav| {
+                nav.show_game_stage();
+            });
+            if let Some(iid) = install_id.clone() {
+                let b = Arc::clone(&backend_click);
+                cx.spawn(async move |_cx| {
+                    let _ = b.select_install(&iid).await;
+                })
+                .detach();
+            } else {
+                let gid = game_id.clone();
+                lib_click.update(cx, |lib, cx| {
+                    lib.select_catalog_game(gid);
+                    cx.notify();
+                });
+            }
+        })
+        .into_any_element()
     }
 }
 
@@ -745,9 +1179,16 @@ impl Render for LibraryView {
             filter_library_items(&lib.installs, &lib.catalog, self.active_filter, &query)
         };
 
+        let active_layout = self.active_layout(cx);
+        let effective_cols = if active_layout == LibraryLayoutMode::Grid {
+            grid_cols
+        } else {
+            1
+        };
+
         if self.pending_scroll_to_focus {
             if let Some(target) = self.focused_target {
-                let rows = build_library_focus_rows(items.len(), grid_cols, has_query);
+                let rows = build_library_focus_rows(items.len(), effective_cols, has_query);
                 let _ = self.ensure_focused_visible(target, &rows);
             } else {
                 self.pending_scroll_to_focus = false;
@@ -871,6 +1312,84 @@ impl Render for LibraryView {
             search_wrap = search_wrap.shadow(focus_glow_shadow(&t));
         }
 
+        let mut layout_switcher = div()
+            .flex()
+            .items_center()
+            .gap(t.scale.space_xxs())
+            .p(t.scale.pixels(2.0))
+            .rounded(t.radius.md)
+            .bg(t.colors.bg_surface.opacity(0.85))
+            .border_1()
+            .border_color(t.colors.border_subtle);
+
+        for (mode, label, icon_path) in LAYOUT_OPTIONS {
+            let selected = active_layout == mode;
+            let focused =
+                show_focus && self.focused_target == Some(LibraryFocusTarget::Layout(mode));
+            let bounds_map = Rc::clone(&self.focus_bounds);
+            let mut btn = div()
+                .id(ElementId::Name(format!("library_layout_{label}").into()))
+                .size(t.scale.control_height_sm())
+                .rounded(t.radius.sm)
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .border_1()
+                .border_color(if selected {
+                    t.colors.accent_primary
+                } else {
+                    t.colors.transparent
+                })
+                .bg(if selected {
+                    t.colors.accent_soft
+                } else {
+                    t.colors.transparent
+                })
+                .hover(|s| {
+                    if selected {
+                        s
+                    } else {
+                        s.bg(t.colors.bg_surface_hover)
+                    }
+                })
+                .child(
+                    svg()
+                        .path(icon_path)
+                        .size(t.scale.icon_sm())
+                        .text_color(if selected {
+                            t.colors.accent_primary
+                        } else {
+                            t.colors.text_secondary
+                        }),
+                );
+
+            if focused {
+                btn = btn
+                    .border_2()
+                    .border_color(t.colors.border_focus)
+                    .shadow(focus_glow_shadow(&t));
+            }
+
+            btn = btn
+                .on_prepaint(move |info, _, _| {
+                    record_focus_bounds(&bounds_map, LibraryFocusTarget::Layout(mode), info.bounds);
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    crate::play_ui_sfx(cx, UiSfxKind::Move);
+                    this.set_layout_mode(mode, cx);
+                }));
+            layout_switcher = layout_switcher.child(btn);
+        }
+
+        let right_controls = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(t.scale.space_md())
+            .child(filter_pills)
+            .child(layout_switcher);
+
         let header = div()
             .flex()
             .flex_col()
@@ -898,7 +1417,7 @@ impl Render for LibraryView {
                     .justify_between()
                     .gap(t.scale.space_md())
                     .child(search_wrap)
-                    .child(filter_pills),
+                    .child(right_controls),
             );
 
         let content = if items.is_empty() {
@@ -968,44 +1487,128 @@ impl Render for LibraryView {
             }
             empty_box.into_any_element()
         } else {
-            let mut grid = div()
-                .id("library_cards_grid")
-                .w_full()
-                .grid()
-                .grid_cols(grid_cols)
-                .gap(t.scale.space_md())
-                .pb(if self.gamepad_overlay_mode {
-                    t.scale.space_xl() + t.scale.space_lg()
-                } else {
-                    t.scale.space_xl()
-                });
-            for (index, item) in items.into_iter().enumerate() {
-                let focused =
-                    show_focus && self.focused_target == Some(LibraryFocusTarget::Card(index));
-                grid = grid.child(self.render_card(index, item, card_height_px, focused, cx));
+            let bottom_pad = if self.gamepad_overlay_mode {
+                t.scale.space_xl() + t.scale.space_lg()
+            } else {
+                t.scale.space_xl()
+            };
+            match active_layout {
+                LibraryLayoutMode::Grid => {
+                    let mut grid = div()
+                        .id("library_cards_grid")
+                        .w_full()
+                        .grid()
+                        .grid_cols(grid_cols)
+                        .gap(t.scale.space_md())
+                        .pb(bottom_pad);
+                    for (index, item) in items.into_iter().enumerate() {
+                        let focused = show_focus
+                            && self.focused_target == Some(LibraryFocusTarget::Card(index));
+                        grid =
+                            grid.child(self.render_card(index, item, card_height_px, focused, cx));
+                    }
+                    grid.into_any_element()
+                }
+                LibraryLayoutMode::Table => {
+                    let table_header = div()
+                        .w_full()
+                        .px(t.scale.space_md())
+                        .py(t.scale.space_xs())
+                        .flex()
+                        .items_center()
+                        .gap(t.scale.space_md())
+                        .text_size(t.typography.xs())
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(t.colors.text_muted)
+                        .child(div().flex_1().min_w_0().child("GAME"))
+                        .child(div().w(t.scale.pixels(180.0)).flex_shrink_0().child("PUBLISHER"))
+                        .child(div().w(t.scale.pixels(110.0)).flex_shrink_0().child("VERSION"))
+                        .child(
+                            div()
+                                .w(t.scale.pixels(96.0))
+                                .flex_shrink_0()
+                                .flex()
+                                .justify_end()
+                                .child("SIZE"),
+                        );
+
+                    let mut table = div()
+                        .id("library_cards_table")
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(t.scale.space_xs())
+                        .pb(bottom_pad)
+                        .child(table_header);
+                    for (index, item) in items.into_iter().enumerate() {
+                        let focused = show_focus
+                            && self.focused_target == Some(LibraryFocusTarget::Card(index));
+                        table = table.child(self.render_table_row(index, item, focused, cx));
+                    }
+                    table.into_any_element()
+                }
+                LibraryLayoutMode::List => {
+                    let mut list = div()
+                        .id("library_cards_list")
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(t.scale.space_sm())
+                        .pb(bottom_pad);
+                    for (index, item) in items.into_iter().enumerate() {
+                        let focused = show_focus
+                            && self.focused_target == Some(LibraryFocusTarget::Card(index));
+                        list = list.child(self.render_list_row(index, item, focused, cx));
+                    }
+                    list.into_any_element()
+                }
             }
-            grid.into_any_element()
         };
 
         div()
             .id("library_view_root")
+            .relative()
             .size_full()
+            .overflow_hidden()
             .bg(t.colors.bg_canvas)
-            .pt(t.scale.control_height_lg() + t.scale.space_lg())
-            .px(t.scale.space_xl())
-            .pb(t.scale.space_lg())
-            .flex()
-            .flex_col()
-            .gap(t.scale.space_lg())
-            .child(header)
+            // Layer 1: Setup screen wall background dimmed & blurred
+            .child(
+                img("backgrounds/setup-wall.jpg")
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Cover)
+                    .opacity(0.32),
+            )
             .child(
                 div()
-                    .id("library_view_scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll_handle)
-                    .child(content),
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .backdrop_blur(t.scale.pixels(18.0))
+                    .bg(t.colors.bg_canvas.opacity(0.68)),
+            )
+            // Layer 2: Foreground Library header & scrollable content
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .pt(t.scale.control_height_lg() + t.scale.space_lg())
+                    .px(t.scale.space_xl())
+                    .pb(t.scale.space_lg())
+                    .flex()
+                    .flex_col()
+                    .gap(t.scale.space_lg())
+                    .child(header)
+                    .child(
+                        div()
+                            .id("library_view_scroll")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll_handle)
+                            .child(content),
+                    ),
             )
     }
 }
@@ -1050,6 +1653,9 @@ mod tests {
                 LibraryFocusTarget::Filter(LibraryFilter::Installed),
                 LibraryFocusTarget::Filter(LibraryFilter::Local),
                 LibraryFocusTarget::Filter(LibraryFilter::Catalog),
+                LibraryFocusTarget::Layout(dolphin_domain::LibraryLayoutMode::Grid),
+                LibraryFocusTarget::Layout(dolphin_domain::LibraryLayoutMode::Table),
+                LibraryFocusTarget::Layout(dolphin_domain::LibraryLayoutMode::List),
             ]
         );
         assert_eq!(

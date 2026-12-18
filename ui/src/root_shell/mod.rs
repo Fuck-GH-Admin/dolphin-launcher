@@ -36,7 +36,9 @@ use crate::gamepad_mode::guide_bar::{
 use crate::global_hud::top_bar::render_top_scrim;
 use crate::global_hud::{GlobalDrawer, GlobalHud};
 use crate::home_stage::{BackgroundStage, HomeOverlaysView, InstallContextMenu, Sidebar};
-use crate::library_view::LibraryView;
+use crate::library_view::{
+    LIBRARY_OVERLAY_ANIM_MS, LIBRARY_OVERLAY_SLIDE_PX, LibraryView, compute_library_overlay_anim,
+};
 use crate::popups::{AddLocalGameModal, DialogOverlay, DownloadGameModal, GameSettingsModal};
 use crate::setup_screen::SetupScreen;
 use video_overlay::VideoOverlayHost;
@@ -93,6 +95,10 @@ pub struct RootShell {
     global_hud: Entity<GlobalHud>,
     home_overlays: Entity<HomeOverlaysView>,
     library_view: Entity<LibraryView>,
+    classic_library_anim_started_at: Option<std::time::Instant>,
+    classic_library_anim_opening: bool,
+    classic_library_anim_visible: bool,
+    classic_library_anim_gen: u64,
     sidebar: Entity<Sidebar>,
     install_context_menu: Entity<InstallContextMenu>,
     download_game_modal: Entity<DownloadGameModal>,
@@ -250,6 +256,7 @@ impl RootShell {
                 Arc::clone(&backend),
                 library.clone(),
                 navigation.clone(),
+                session.clone(),
                 cx,
             )
         });
@@ -455,8 +462,14 @@ impl RootShell {
         let add_local_modal_for_nav = add_local_game_modal.clone();
         let sess_for_nav = session.clone();
         let mut last_popup = navigation.read(cx).popup.clone();
+        let mut last_main_view = navigation.read(cx).main_view;
 
         cx.observe(&navigation, move |this, nav_entity, cx| {
+            let main_view = nav_entity.read(cx).main_view;
+            if main_view != last_main_view {
+                last_main_view = main_view;
+                this.start_classic_library_anim(main_view == MainView::Library, cx);
+            }
             let popup = nav_entity.read(cx).popup.clone();
             if popup != last_popup {
                 last_popup = popup.clone();
@@ -536,6 +549,8 @@ impl RootShell {
             video_overlay.start_startup();
         }
 
+        let initial_library_open = navigation.read(cx).main_view == MainView::Library;
+
         Self {
             _backend: backend,
             navigation,
@@ -548,6 +563,10 @@ impl RootShell {
             global_hud,
             home_overlays,
             library_view,
+            classic_library_anim_started_at: None,
+            classic_library_anim_opening: initial_library_open,
+            classic_library_anim_visible: initial_library_open,
+            classic_library_anim_gen: 0,
             sidebar,
             install_context_menu,
             download_game_modal,
@@ -568,6 +587,46 @@ impl RootShell {
             drag_pill_anim_gen: 0,
             on_close_window: None,
         }
+    }
+
+    fn start_classic_library_anim(&mut self, opening: bool, cx: &mut Context<Self>) {
+        self.classic_library_anim_gen = self.classic_library_anim_gen.wrapping_add(1);
+        let gen_id = self.classic_library_anim_gen;
+        self.classic_library_anim_opening = opening;
+        self.classic_library_anim_visible = true;
+        self.classic_library_anim_started_at = Some(std::time::Instant::now());
+        cx.notify();
+
+        let dur_ms = LIBRARY_OVERLAY_ANIM_MS as u64;
+        cx.spawn(async move |weak_self, cx| {
+            let start = std::time::Instant::now();
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(16))
+                    .await;
+                let elapsed_ms = start.elapsed().as_millis() as u64;
+                let done = elapsed_ms >= dur_ms;
+                let keep_going = weak_self
+                    .update(cx, |this, cx| {
+                        if this.classic_library_anim_gen != gen_id {
+                            return false;
+                        }
+                        if done {
+                            this.classic_library_anim_started_at = None;
+                            if !opening {
+                                this.classic_library_anim_visible = false;
+                            }
+                        }
+                        cx.notify();
+                        !done
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     fn build_top_drag_strip(
@@ -1591,12 +1650,9 @@ impl Render for RootShell {
             gpui::Pixels::ZERO
         };
         let main_view = self.navigation.read(cx).main_view;
-        let home_stage_child = if main_view == MainView::Library {
-            self.library_view.clone().into_any_element()
-        } else {
-            self.home_overlays.clone().into_any_element()
-        };
-        let home_stage = div()
+        let show_library_overlay =
+            self.classic_library_anim_visible || main_view == MainView::Library;
+        let mut home_stage = div()
             .id("home_stage_layer")
             .absolute()
             .top_0()
@@ -1604,7 +1660,35 @@ impl Render for RootShell {
             .right_0()
             .bottom(guide_bottom)
             .pl(t.scale.sidebar_width())
-            .child(home_stage_child);
+            .child(self.home_overlays.clone());
+
+        if show_library_overlay {
+            let (anim_opacity, translate_y) = match self.classic_library_anim_started_at {
+                Some(started_at) => compute_library_overlay_anim(
+                    started_at.elapsed().as_secs_f32() * 1000.0,
+                    self.classic_library_anim_opening,
+                ),
+                None => {
+                    if main_view == MainView::Library {
+                        (1.0, 0.0)
+                    } else {
+                        (0.0, LIBRARY_OVERLAY_SLIDE_PX)
+                    }
+                }
+            };
+            home_stage = home_stage.child(
+                div()
+                    .id("classic-library-overlay")
+                    .absolute()
+                    .top_0()
+                    .left(t.scale.sidebar_width())
+                    .right_0()
+                    .bottom_0()
+                    .opacity(anim_opacity)
+                    .mt(gpui::Pixels::from(translate_y))
+                    .child(self.library_view.clone()),
+            );
+        }
         root = root.child(home_stage);
 
         // Layer 1b: Persistent Sidebar Dock Rail

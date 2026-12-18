@@ -42,7 +42,9 @@ use crate::gamepad::{
 };
 use crate::global_hud::{GlobalDrawer, GlobalHud, SettingsPanel};
 use crate::home_stage::BackgroundStage;
-use crate::library_view::LibraryView;
+use crate::library_view::{
+    LIBRARY_OVERLAY_ANIM_MS, LIBRARY_OVERLAY_SLIDE_PX, LibraryView, compute_library_overlay_anim,
+};
 use crate::popups::download_wizard::DownloadGameModal;
 use crate::popups::game_settings::{EmbeddedNavOutcome, GameSettingsModal};
 use crate::shared_actions::{
@@ -145,18 +147,7 @@ fn should_snap_focus_from_library(current_idx: usize, resolved_idx: usize) -> bo
     current_idx != resolved_idx
 }
 
-const LIBRARY_OVERLAY_ANIM_MS: f32 = 180.0;
-const LIBRARY_OVERLAY_SLIDE_PX: f32 = 24.0;
-
-fn compute_library_overlay_anim(elapsed_ms: f32, opening: bool) -> (f32, f32) {
-    let t = (elapsed_ms / LIBRARY_OVERLAY_ANIM_MS).clamp(0.0, 1.0);
-    let eased = 1.0 - (1.0 - t).powi(3);
-    if opening {
-        (eased, LIBRARY_OVERLAY_SLIDE_PX * (1.0 - eased))
-    } else {
-        (1.0 - eased, LIBRARY_OVERLAY_SLIDE_PX * eased)
-    }
-}
+// Shared Library overlay animation constants/math live in `crate::library_view`.
 
 fn find_card_index_for_library_selection(
     cards: &[GamepadCardRef],
@@ -324,11 +315,13 @@ impl GamepadShell {
             let backend = Arc::clone(&backend);
             let library = library.clone();
             let navigation = navigation.clone();
+            let session = session.clone();
             move |cx| {
                 LibraryView::new_for_gamepad_overlay(
                     backend,
                     library,
                     navigation,
+                    session,
                     on_game_selected,
                     cx,
                 )

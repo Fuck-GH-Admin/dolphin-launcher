@@ -366,6 +366,27 @@ pub struct AppUpdateStatus {
     pub operation: AppUpdateOperationState,
 }
 
+/// Visual layout mode for the Library view (shared across Desktop and Gamepad modes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LibraryLayoutMode {
+    #[default]
+    Grid,
+    Table,
+    List,
+}
+
+impl LibraryLayoutMode {
+    pub const ALL: [Self; 3] = [Self::Grid, Self::Table, Self::List];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Grid => "Grid",
+            Self::Table => "Table",
+            Self::List => "List",
+        }
+    }
+}
+
 /// Application-wide global settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GlobalSettings {
@@ -382,6 +403,7 @@ pub struct GlobalSettings {
     pub startup_video_enabled: bool,
     pub show_navigation_guide: bool,
     pub show_brand_logo: bool,
+    pub library_layout: LibraryLayoutMode,
     pub update_channel: UpdateChannel,
     pub auto_check_updates: bool,
     pub steamgriddb_api_key: String,
@@ -411,6 +433,7 @@ impl Default for GlobalSettings {
             startup_video_enabled: true,
             show_navigation_guide: true,
             show_brand_logo: true,
+            library_layout: LibraryLayoutMode::Grid,
             update_channel: UpdateChannel::Beta,
             auto_check_updates: true,
             steamgriddb_api_key: String::new(),
@@ -435,6 +458,7 @@ pub struct GlobalSettingsPatch {
     pub startup_video_enabled: Option<bool>,
     pub show_navigation_guide: Option<bool>,
     pub show_brand_logo: Option<bool>,
+    pub library_layout: Option<LibraryLayoutMode>,
     pub update_channel: Option<UpdateChannel>,
     pub auto_check_updates: Option<bool>,
     pub steamgriddb_api_key: Option<String>,

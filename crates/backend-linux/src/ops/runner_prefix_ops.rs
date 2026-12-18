@@ -293,6 +293,9 @@ impl LinuxBackend {
                 if let Some(show_brand_logo) = patch.show_brand_logo {
                     guard.global.show_brand_logo = show_brand_logo;
                 }
+                if let Some(library_layout) = patch.library_layout {
+                    guard.global.library_layout = library_layout.into();
+                }
                 if let Some(update_channel) = patch.update_channel {
                     guard.global.update_channel = Some(update_channel.into());
                 }

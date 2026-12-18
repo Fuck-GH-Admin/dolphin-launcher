@@ -113,6 +113,36 @@ impl PersistedXxmiSettings {
 }
 
 /// Global launcher settings as serialized in `config.json`.
+/// Persisted layout mode for the Library view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PersistedLibraryLayoutMode {
+    #[default]
+    Grid,
+    Table,
+    List,
+}
+
+impl From<dolphin_domain::LibraryLayoutMode> for PersistedLibraryLayoutMode {
+    fn from(value: dolphin_domain::LibraryLayoutMode) -> Self {
+        match value {
+            dolphin_domain::LibraryLayoutMode::Grid => Self::Grid,
+            dolphin_domain::LibraryLayoutMode::Table => Self::Table,
+            dolphin_domain::LibraryLayoutMode::List => Self::List,
+        }
+    }
+}
+
+impl From<PersistedLibraryLayoutMode> for dolphin_domain::LibraryLayoutMode {
+    fn from(value: PersistedLibraryLayoutMode) -> Self {
+        match value {
+            PersistedLibraryLayoutMode::Grid => Self::Grid,
+            PersistedLibraryLayoutMode::Table => Self::Table,
+            PersistedLibraryLayoutMode::List => Self::List,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersistedGlobalSettings {
     #[serde(default)]
@@ -143,6 +173,8 @@ pub struct PersistedGlobalSettings {
     pub show_navigation_guide: bool,
     #[serde(default = "default_show_brand_logo")]
     pub show_brand_logo: bool,
+    #[serde(default)]
+    pub library_layout: PersistedLibraryLayoutMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update_channel: Option<PersistedUpdateChannel>,
     #[serde(default = "default_auto_check_updates")]
@@ -190,6 +222,7 @@ impl Default for PersistedGlobalSettings {
             startup_video_enabled: true,
             show_navigation_guide: true,
             show_brand_logo: true,
+            library_layout: PersistedLibraryLayoutMode::Grid,
             update_channel: None,
             auto_check_updates: true,
             steamgriddb_api_key: String::new(),
@@ -215,6 +248,7 @@ impl From<&GlobalSettings> for PersistedGlobalSettings {
             startup_video_enabled: s.startup_video_enabled,
             show_navigation_guide: s.show_navigation_guide,
             show_brand_logo: s.show_brand_logo,
+            library_layout: s.library_layout.into(),
             update_channel: Some(s.update_channel.into()),
             auto_check_updates: s.auto_check_updates,
             steamgriddb_api_key: s.steamgriddb_api_key.clone(),
@@ -248,6 +282,7 @@ impl PersistedGlobalSettings {
             startup_video_enabled: self.startup_video_enabled,
             show_navigation_guide: self.show_navigation_guide,
             show_brand_logo: self.show_brand_logo,
+            library_layout: self.library_layout.into(),
             update_channel: self
                 .update_channel
                 .map(Into::into)
