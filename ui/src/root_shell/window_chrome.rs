@@ -4,9 +4,10 @@
 use dolphin_components::tokens::{DesignTokens, csd};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Bounds, CursorStyle, Decorations, Edges, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, ParentElement, Pixels, Point, ResizeEdge, ResizeRegion,
-    StatefulInteractiveElement, Styled, Tiling, Window, WindowControls, div, svg,
+    Animation, AnimationExt, AnyElement, Bounds, CursorStyle, Decorations, Edges,
+    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point,
+    ResizeEdge, ResizeRegion, StatefulInteractiveElement, Styled, Tiling, Window, WindowControls,
+    div, ease_out_quint, svg,
 };
 
 /// Pure, testable geometry and control visibility state for native Linux CSD.
@@ -134,29 +135,80 @@ pub fn resize_edge_cursor(edge: ResizeEdge) -> CursorStyle {
 }
 
 /// Renders the transparent top drag strip (move, double-click maximize/restore, right-click window menu)
-/// with a subtle centered grab handle pill so users can immediately spot the drag region.
-pub fn render_top_drag_strip(geom: WindowChromeGeometry, t: &DesignTokens) -> Option<AnyElement> {
+/// with a hidden centered hotspot that slides down an informative grab pill on hover and slides back up on leave.
+pub fn render_top_drag_strip(
+    geom: WindowChromeGeometry,
+    pill_hovered: bool,
+    pill_anim_gen: usize,
+    on_hotspot_hover: impl Fn(&bool, &mut Window, &mut gpui::App) + 'static,
+    t: &DesignTokens,
+) -> Option<AnyElement> {
     if !geom.use_client_chrome {
         return None;
     }
 
     let allow_maximize = geom.show_maximize;
     let allow_menu = geom.show_window_menu;
+    let hint_text = if allow_maximize {
+        "Drag to move · Double-click to maximize"
+    } else {
+        "Drag to move window"
+    };
+
+    let slide_px = f32::from(csd::drag_hint_slide(t));
+    let target_top = f32::from(csd::drag_pill_top(t));
+    let anim_dur = t.motion.fast();
+
+    let animated_hint: Option<AnyElement> = (pill_anim_gen > 0).then(|| {
+        div()
+            .id("csd_top_drag_hint_capsule")
+            .px(t.scale.space_md())
+            .py(t.scale.space_xxs())
+            .rounded(t.radius.full)
+            .bg(t.colors.bg_hud_pill)
+            .border_1()
+            .border_color(t.colors.border_subtle)
+            .flex()
+            .items_center()
+            .gap(t.scale.space_xs())
+            .child(
+                div()
+                    .id("csd_top_drag_pill")
+                    .w(csd::drag_pill_width(t))
+                    .h(csd::drag_pill_height(t))
+                    .rounded(t.radius.full)
+                    .bg(t.colors.accent_primary),
+            )
+            .child(
+                div()
+                    .text_size(t.typography.xs())
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(t.colors.text_secondary)
+                    .child(hint_text),
+            )
+            .with_animation(
+                ("csd_drag_hint_slide", pill_anim_gen),
+                Animation::new(anim_dur).with_easing(ease_out_quint()),
+                move |el, delta| {
+                    let p = (if pill_hovered { delta } else { 1.0 - delta }).clamp(0.0, 1.0);
+                    let y = -slide_px + (slide_px + target_top) * p;
+                    el.mt(Pixels::from(y)).opacity(p)
+                },
+            )
+            .into_any_element()
+    });
 
     Some(
         div()
             .id("csd_top_drag_strip")
-            .group("csd_drag")
             .absolute()
             .top_0()
             .left_0()
             .right_0()
             .h(csd::drag_bar_height(t))
-            .cursor(CursorStyle::OpenHand)
             .flex()
             .justify_center()
             .items_start()
-            .pt(csd::drag_pill_top(t))
             .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
                 if ev.click_count >= 2 {
@@ -178,13 +230,16 @@ pub fn render_top_drag_strip(geom: WindowChromeGeometry, t: &DesignTokens) -> Op
             )
             .child(
                 div()
-                    .id("csd_top_drag_pill")
-                    .w(csd::drag_pill_width(t))
-                    .h(csd::drag_pill_height(t))
-                    .rounded(t.radius.full)
-                    .bg(t.colors.text_primary)
-                    .opacity(0.28)
-                    .group_hover("csd_drag", |s| s.opacity(0.72)),
+                    .id("csd_top_drag_hotspot")
+                    .w(csd::drag_hotspot_width(t))
+                    .h_full()
+                    .overflow_hidden()
+                    .cursor(CursorStyle::OpenHand)
+                    .flex()
+                    .justify_center()
+                    .items_start()
+                    .on_hover(on_hotspot_hover)
+                    .children(animated_hint),
             )
             .into_any_element(),
     )

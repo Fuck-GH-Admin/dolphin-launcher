@@ -1084,9 +1084,11 @@ pub mod csd {
     pub const RESIZE_BORDER_PX: f32 = 8.0;
     pub const RESIZE_CORNER_PX: f32 = 16.0;
     pub const DRAG_BAR_HEIGHT_PX: f32 = 44.0;
-    pub const DRAG_PILL_WIDTH_PX: f32 = 48.0;
-    pub const DRAG_PILL_HEIGHT_PX: f32 = 4.0;
-    pub const DRAG_PILL_TOP_PX: f32 = 8.0;
+    pub const DRAG_HOTSPOT_WIDTH_PX: f32 = 280.0;
+    pub const DRAG_PILL_WIDTH_PX: f32 = 32.0;
+    pub const DRAG_PILL_HEIGHT_PX: f32 = 3.0;
+    pub const DRAG_PILL_TOP_PX: f32 = 6.0;
+    pub const DRAG_HINT_SLIDE_PX: f32 = 34.0;
     pub const DIVIDER_HEIGHT_PX: f32 = 16.0;
     pub const DIVIDER_WIDTH_PX: f32 = 1.0;
 
@@ -1110,6 +1112,10 @@ pub mod csd {
         t.scale.pixels(DRAG_BAR_HEIGHT_PX)
     }
 
+    pub fn drag_hotspot_width(t: &DesignTokens) -> Pixels {
+        t.scale.pixels(DRAG_HOTSPOT_WIDTH_PX)
+    }
+
     pub fn drag_pill_width(t: &DesignTokens) -> Pixels {
         t.scale.pixels(DRAG_PILL_WIDTH_PX)
     }
@@ -1120,6 +1126,10 @@ pub mod csd {
 
     pub fn drag_pill_top(t: &DesignTokens) -> Pixels {
         t.scale.pixels(DRAG_PILL_TOP_PX)
+    }
+
+    pub fn drag_hint_slide(t: &DesignTokens) -> Pixels {
+        t.scale.pixels(DRAG_HINT_SLIDE_PX)
     }
 
     pub fn divider_height(t: &DesignTokens) -> Pixels {

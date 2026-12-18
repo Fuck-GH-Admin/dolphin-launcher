@@ -109,6 +109,8 @@ pub struct RootShell {
     video_transitions_enabled: bool,
     video_overlay: VideoOverlayHost,
     active_resize_edge: Option<ResizeEdge>,
+    drag_pill_hovered: bool,
+    drag_pill_anim_gen: usize,
     on_close_window: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
 }
 
@@ -557,8 +559,32 @@ impl RootShell {
             video_transitions_enabled,
             video_overlay,
             active_resize_edge: None,
+            drag_pill_hovered: false,
+            drag_pill_anim_gen: 0,
             on_close_window: None,
         }
+    }
+
+    fn build_top_drag_strip(
+        &self,
+        geom: WindowChromeGeometry,
+        t: &DesignTokens,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let on_hover = cx.listener(|this, hovered: &bool, _window, cx| {
+            if this.drag_pill_hovered != *hovered {
+                this.drag_pill_hovered = *hovered;
+                this.drag_pill_anim_gen = this.drag_pill_anim_gen.wrapping_add(1);
+                cx.notify();
+            }
+        });
+        render_top_drag_strip(
+            geom,
+            self.drag_pill_hovered,
+            self.drag_pill_anim_gen,
+            on_hover,
+            t,
+        )
     }
 
     /// Registers the callback invoked by the native CSD Close (`×`) button on the top bar and Setup screen.
@@ -1214,7 +1240,7 @@ impl Render for RootShell {
                 .child(self.background_stage.clone())
                 .child(self.setup_screen.clone());
 
-            if let Some(drag_strip) = render_top_drag_strip(chrome_geom, &t) {
+            if let Some(drag_strip) = self.build_top_drag_strip(chrome_geom, &t, cx) {
                 setup_root = setup_root.child(drag_strip);
             }
             if let Some(controls_el) = setup_controls {
@@ -1505,7 +1531,7 @@ impl Render for RootShell {
             root = root.child(self.gamepad_shell.clone());
 
             // Layer 1.5: Frameless CSD top drag strip (below GlobalHud badges & modals)
-            if let Some(drag_strip) = render_top_drag_strip(chrome_geom, &t) {
+            if let Some(drag_strip) = self.build_top_drag_strip(chrome_geom, &t, cx) {
                 root = root.child(drag_strip);
             }
 
@@ -1594,7 +1620,7 @@ impl Render for RootShell {
 
         // Layer 1.5: Frameless CSD top drag strip over GameStage (offset past sidebar, below GlobalHud & modals)
         if main_view != MainView::Library
-            && let Some(drag_strip) = render_top_drag_strip(chrome_geom, &t)
+            && let Some(drag_strip) = self.build_top_drag_strip(chrome_geom, &t, cx)
         {
             root = root.child(
                 div()
