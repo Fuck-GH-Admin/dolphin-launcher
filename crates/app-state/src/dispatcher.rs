@@ -598,6 +598,7 @@ mod tests {
             managed_install: true,
             unmanaged_reason: None,
             operation: dolphin_domain::AppUpdateOperationState::ReadyToRestart,
+            latest_download_size_bytes: None,
         };
 
         assert_eq!(
