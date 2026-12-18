@@ -37,6 +37,7 @@ pub struct CachedAppUpdateEntry {
     pub published_at: Option<String>,
     pub update_available: bool,
     pub is_channel_switch: bool,
+    pub download_size_bytes: Option<u64>,
 }
 
 /// Persisted timestamps of the last successful background startup syncs.
@@ -51,6 +52,8 @@ pub struct StartupSyncState {
     #[serde(default)]
     pub cached_proton_release_notes: Option<String>,
     #[serde(default)]
+    pub cached_proton_download_size_bytes: Option<u64>,
+    #[serde(default)]
     pub last_notified_proton_version: Option<String>,
     #[serde(default)]
     pub last_hud_check_unix: u64,
@@ -58,6 +61,8 @@ pub struct StartupSyncState {
     pub cached_hud_latest_version: Option<String>,
     #[serde(default)]
     pub cached_hud_release_notes: Option<String>,
+    #[serde(default)]
+    pub cached_hud_download_size_bytes: Option<u64>,
     #[serde(default)]
     pub last_notified_hud_version: Option<String>,
     #[serde(default)]
@@ -76,6 +81,8 @@ pub struct StartupSyncState {
     pub cached_app_release_notes: Option<String>,
     #[serde(default)]
     pub cached_app_published_at: Option<String>,
+    #[serde(default)]
+    pub cached_app_download_size_bytes: Option<u64>,
     #[serde(default)]
     pub cached_app_update_available: bool,
     #[serde(default)]
@@ -168,6 +175,7 @@ impl StartupSyncCache {
         self.state.cached_app_published_at = entry.published_at;
         self.state.cached_app_update_available = entry.update_available;
         self.state.cached_app_is_channel_switch = entry.is_channel_switch;
+        self.state.cached_app_download_size_bytes = entry.download_size_bytes.filter(|&s| s > 0);
     }
 
     /// Returns the cached Dolphin Launcher update entry if it matches `(channel, current_version, current_commit)`.
@@ -196,6 +204,7 @@ impl StartupSyncCache {
             published_at: self.state.cached_app_published_at.clone(),
             update_available: self.state.cached_app_update_available,
             is_channel_switch: self.state.cached_app_is_channel_switch,
+            download_size_bytes: self.state.cached_app_download_size_bytes.filter(|&s| s > 0),
         })
     }
 
@@ -206,9 +215,21 @@ impl StartupSyncCache {
         latest_version: Option<String>,
         release_notes: Option<String>,
     ) {
+        self.mark_proton_synced_with_size(now_s, latest_version, release_notes, None);
+    }
+
+    /// Records the timestamp, latest release metadata, and optional download size for Dolphin Proton.
+    pub fn mark_proton_synced_with_size(
+        &mut self,
+        now_s: u64,
+        latest_version: Option<String>,
+        release_notes: Option<String>,
+        download_size_bytes: Option<u64>,
+    ) {
         self.state.last_proton_check_unix = now_s;
         self.state.cached_proton_latest_version = latest_version;
         self.state.cached_proton_release_notes = release_notes;
+        self.state.cached_proton_download_size_bytes = download_size_bytes.filter(|&s| s > 0);
     }
 
     /// Returns the cached `(latest_version, release_notes)` for Dolphin Proton.
@@ -217,6 +238,13 @@ impl StartupSyncCache {
             self.state.cached_proton_latest_version.as_deref(),
             self.state.cached_proton_release_notes.as_deref(),
         )
+    }
+
+    /// Returns the cached non-zero download size in bytes for Dolphin Proton.
+    pub fn cached_proton_download_size_bytes(&self) -> Option<u64> {
+        self.state
+            .cached_proton_download_size_bytes
+            .filter(|&s| s > 0)
     }
 
     /// Returns `true` if we have not yet toasted the user about `latest_version`.
@@ -244,9 +272,21 @@ impl StartupSyncCache {
         latest_version: Option<String>,
         release_notes: Option<String>,
     ) {
+        self.mark_hud_synced_with_size(now_s, latest_version, release_notes, None);
+    }
+
+    /// Records the timestamp, latest release metadata, and optional download size for Dolphin HUD.
+    pub fn mark_hud_synced_with_size(
+        &mut self,
+        now_s: u64,
+        latest_version: Option<String>,
+        release_notes: Option<String>,
+        download_size_bytes: Option<u64>,
+    ) {
         self.state.last_hud_check_unix = now_s;
         self.state.cached_hud_latest_version = latest_version;
         self.state.cached_hud_release_notes = release_notes;
+        self.state.cached_hud_download_size_bytes = download_size_bytes.filter(|&s| s > 0);
     }
 
     /// Returns the cached `(latest_version, release_notes)` for Dolphin HUD.
@@ -255,6 +295,13 @@ impl StartupSyncCache {
             self.state.cached_hud_latest_version.as_deref(),
             self.state.cached_hud_release_notes.as_deref(),
         )
+    }
+
+    /// Returns the cached non-zero download size in bytes for Dolphin HUD.
+    pub fn cached_hud_download_size_bytes(&self) -> Option<u64> {
+        self.state
+            .cached_hud_download_size_bytes
+            .filter(|&s| s > 0)
     }
 
     /// Returns `true` if we have not yet toasted the user about `latest_version` for Dolphin HUD.
@@ -380,6 +427,7 @@ mod tests {
             published_at: Some("2026-12-06T00:00:00Z".into()),
             update_available: true,
             is_channel_switch: false,
+            download_size_bytes: None,
         };
         cache.mark_app_update_synced(now, entry.clone());
         cache.save().unwrap();
@@ -447,5 +495,93 @@ mod tests {
         );
         assert!(!reloaded.should_notify_hud_update("v0.2.0"));
         assert!(reloaded.should_notify_hud_update("v0.3.0"));
+    }
+
+    #[test]
+    fn startup_sync_cache_roundtrips_download_sizes_and_defaults_old_json() {
+        let tmp = tempdir().unwrap();
+        let legacy_json = r#"{"last_proton_check_unix":1700000000,"last_hud_check_unix":1700000000,"last_app_update_check_unix":1700000000,"cached_app_update_channel":"beta","cached_app_current_version":"0.14.0","cached_app_current_commit":"abc1234"}"#;
+        std::fs::write(tmp.path().join("startup-cache-state.json"), legacy_json).unwrap();
+
+        let legacy = StartupSyncCache::load(tmp.path());
+        assert_eq!(legacy.cached_proton_download_size_bytes(), None);
+        assert_eq!(legacy.cached_hud_download_size_bytes(), None);
+        assert_eq!(
+            legacy
+                .cached_app_update("beta", "0.14.0", "abc1234")
+                .and_then(|e| e.download_size_bytes),
+            None
+        );
+
+        let now = 1_700_000_000u64;
+        let mut cache = StartupSyncCache::load(tmp.path());
+        cache.mark_proton_synced_with_size(
+            now,
+            Some("dolphin-proton-11.0".into()),
+            Some("Notes".into()),
+            Some(412_000_000),
+        );
+        cache.mark_hud_synced_with_size(
+            now,
+            Some("v0.2.0".into()),
+            Some("HUD notes".into()),
+            Some(1_150_000),
+        );
+        cache.mark_app_update_synced(
+            now,
+            CachedAppUpdateEntry {
+                channel: "beta".into(),
+                current_version: "0.14.0".into(),
+                current_commit: "abc1234".into(),
+                latest_version: Some("0.14.1".into()),
+                latest_commit: Some("def5678".into()),
+                release_notes: Some("Release".into()),
+                published_at: Some("2026-12-18T00:00:00Z".into()),
+                update_available: true,
+                is_channel_switch: false,
+                download_size_bytes: Some(18_400_000),
+            },
+        );
+        cache.save().unwrap();
+
+        let reloaded = StartupSyncCache::load(tmp.path());
+        assert_eq!(reloaded.cached_proton_download_size_bytes(), Some(412_000_000));
+        assert_eq!(reloaded.cached_hud_download_size_bytes(), Some(1_150_000));
+        assert_eq!(
+            reloaded
+                .cached_app_update("beta", "0.14.0", "abc1234")
+                .and_then(|e| e.download_size_bytes),
+            Some(18_400_000)
+        );
+
+        let mut zero_cache = StartupSyncCache::load(tmp.path());
+        zero_cache.mark_proton_synced_with_size(now, Some("v1".into()), None, Some(0));
+        zero_cache.mark_hud_synced_with_size(now, Some("v1".into()), None, Some(0));
+        zero_cache.mark_app_update_synced(
+            now,
+            CachedAppUpdateEntry {
+                channel: "beta".into(),
+                current_version: "0.14.0".into(),
+                current_commit: "abc1234".into(),
+                latest_version: Some("0.14.1".into()),
+                latest_commit: None,
+                release_notes: None,
+                published_at: None,
+                update_available: false,
+                is_channel_switch: false,
+                download_size_bytes: Some(0),
+            },
+        );
+        zero_cache.save().unwrap();
+
+        let zero_reloaded = StartupSyncCache::load(tmp.path());
+        assert_eq!(zero_reloaded.cached_proton_download_size_bytes(), None);
+        assert_eq!(zero_reloaded.cached_hud_download_size_bytes(), None);
+        assert_eq!(
+            zero_reloaded
+                .cached_app_update("beta", "0.14.0", "abc1234")
+                .and_then(|e| e.download_size_bytes),
+            None
+        );
     }
 }

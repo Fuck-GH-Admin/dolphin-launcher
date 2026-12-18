@@ -120,6 +120,9 @@ pub trait LauncherBackend: Send + Sync {
     fn install_app_update(&self) -> BackendFuture<Result<AppUpdateStatus, BackendError>> {
         Box::pin(std::future::ready(Ok(AppUpdateStatus::default())))
     }
+    fn repair_app_update(&self) -> BackendFuture<Result<AppUpdateStatus, BackendError>> {
+        Box::pin(std::future::ready(Ok(AppUpdateStatus::default())))
+    }
     fn request_restart_for_update(&self) -> BackendFuture<Result<(), BackendError>> {
         Box::pin(std::future::ready(Ok(())))
     }
@@ -188,6 +191,13 @@ pub trait LauncherBackend: Send + Sync {
     }
     fn delete_xxmi(
         &self,
+        _mode: XxmiDeleteMode,
+    ) -> BackendFuture<Result<XxmiOverview, BackendError>> {
+        Box::pin(std::future::ready(Ok(XxmiOverview::default())))
+    }
+    fn delete_xxmi_package(
+        &self,
+        _pkg: XxmiPackageId,
         _mode: XxmiDeleteMode,
     ) -> BackendFuture<Result<XxmiOverview, BackendError>> {
         Box::pin(std::future::ready(Ok(XxmiOverview::default())))

@@ -44,6 +44,8 @@ struct GitHubReleaseAssetDto {
     name: String,
     #[serde(default)]
     browser_download_url: String,
+    #[serde(default)]
+    size: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -72,6 +74,7 @@ struct HudReleaseAssetInfo {
     tarball_url: String,
     sha256_url: String,
     release_notes: String,
+    download_size_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -108,6 +111,25 @@ fn parse_tag_from_release_redirect_url(final_url: &str) -> Option<String> {
     }
 }
 
+async fn probe_content_length_bytes(http: &reqwest::Client, url: &str) -> Option<u64> {
+    let resp = http
+        .head(url)
+        .header(reqwest::header::USER_AGENT, GITHUB_USER_AGENT)
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    resp.headers()
+        .get(reqwest::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .filter(|&len| len > 0)
+        .or_else(|| resp.content_length().filter(|&len| len > 0))
+}
+
 async fn fetch_latest_hud_via_web_redirect(
     http: &reqwest::Client,
 ) -> Result<HudReleaseAssetInfo, String> {
@@ -129,11 +151,15 @@ async fn fetch_latest_hud_via_web_redirect(
         format!("Could not parse Dolphin HUD version tag from redirect URL: {final_url}")
     })?;
 
+    let tarball_url = format!("{HUD_RELEASES_WEB}/download/{version}/{HUD_TARBALL_ASSET_NAME}");
+    let download_size_bytes = probe_content_length_bytes(http, &tarball_url).await;
+
     Ok(HudReleaseAssetInfo {
-        tarball_url: format!("{HUD_RELEASES_WEB}/download/{version}/{HUD_TARBALL_ASSET_NAME}"),
+        tarball_url,
         sha256_url: format!("{HUD_RELEASES_WEB}/download/{version}/{HUD_SHA256_ASSET_NAME}"),
         version,
         release_notes: String::new(),
+        download_size_bytes,
     })
 }
 
@@ -525,7 +551,7 @@ async fn fetch_hud_release_bundle(
         save_changelog_cache_file(cache_path, &changelog);
     }
 
-    let latest = valid_releases.into_iter().find_map(|r| {
+    let mut latest = valid_releases.into_iter().find_map(|r| {
         let tarball = r
             .assets
             .iter()
@@ -539,8 +565,14 @@ async fn fetch_hud_release_bundle(
             tarball_url: tarball.browser_download_url.trim().to_string(),
             sha256_url: sha.browser_download_url.trim().to_string(),
             release_notes: r.body.unwrap_or_default().trim().to_string(),
+            download_size_bytes: (tarball.size > 0).then_some(tarball.size),
         })
     });
+    if let Some(ref mut info) = latest
+        && info.download_size_bytes.is_none()
+    {
+        info.download_size_bytes = probe_content_length_bytes(http, &info.tarball_url).await;
+    }
 
     Ok(HudReleaseBundle { latest, changelog })
 }
@@ -765,16 +797,27 @@ pub(crate) async fn run_hud_check_update(
         Ok(bundle) => {
             let latest_ver = bundle.latest.as_ref().map(|r| r.version.clone());
             let release_notes = bundle.latest.as_ref().map(|r| r.release_notes.clone());
+            let download_size_bytes = bundle
+                .latest
+                .as_ref()
+                .and_then(|r| r.download_size_bytes)
+                .filter(|&s| s > 0);
             let update_avail = compute_update_available(&local, latest_ver.as_deref());
 
             let now = StartupSyncCache::now_epoch_secs();
             inner.update_sync_cache(|sync_cache| {
-                sync_cache.mark_hud_synced(now, latest_ver.clone(), release_notes.clone());
+                sync_cache.mark_hud_synced_with_size(
+                    now,
+                    latest_ver.clone(),
+                    release_notes.clone(),
+                    download_size_bytes,
+                );
             });
 
             let mut updated = local;
             updated.latest_version = latest_ver;
             updated.release_notes = release_notes;
+            updated.latest_download_size_bytes = download_size_bytes;
             updated.update_available = update_avail;
             updated.changelog_history = if bundle.changelog.is_empty() {
                 load_cached_changelog(&cache_path)
@@ -1030,19 +1073,22 @@ pub(crate) async fn run_hud_install(
         return Err(BackendError::Runtime(err));
     }
 
+    let download_size_bytes = release.download_size_bytes.filter(|&s| s > 0);
     let mut final_status = probe_dolphin_hud_for_settings(&inner.config.dirs, exe_dir.as_deref());
     final_status.latest_version = Some(release.version.clone());
     final_status.release_notes = Some(release.release_notes.clone());
+    final_status.latest_download_size_bytes = download_size_bytes;
     final_status.update_available = false;
     final_status.changelog_history = bundle.changelog;
     final_status.operation = DolphinHudOperationState::Idle;
 
     let now = StartupSyncCache::now_epoch_secs();
     inner.update_sync_cache(|sync_cache| {
-        sync_cache.mark_hud_synced(
+        sync_cache.mark_hud_synced_with_size(
             now,
             Some(release.version.clone()),
             Some(release.release_notes.clone()),
+            download_size_bytes,
         );
     });
 
@@ -1083,14 +1129,19 @@ pub(crate) async fn run_startup_hud_sync(inner: Arc<LinuxBackendInner>) {
     let should_sync = inner.read_sync_cache(|sc| sc.should_sync_hud(now));
 
     if !should_sync {
-        let (cached_latest, cached_notes) = inner.read_sync_cache(|sc| {
+        let (cached_latest, cached_notes, cached_size) = inner.read_sync_cache(|sc| {
             let (v, n) = sc.cached_hud_latest();
-            (v.map(str::to_string), n.map(str::to_string))
+            (
+                v.map(str::to_string),
+                n.map(str::to_string),
+                sc.cached_hud_download_size_bytes(),
+            )
         });
         let mut status = local.clone();
         status.update_available = compute_update_available(&local, cached_latest.as_deref());
         status.latest_version = cached_latest;
         status.release_notes = cached_notes;
+        status.latest_download_size_bytes = cached_size;
         status.changelog_history = load_cached_changelog(&cache_path);
         emit_hud_status(&inner, status);
         return;
@@ -1130,11 +1181,21 @@ async fn run_hud_background_check_inner(
 
     let latest_ver = bundle.latest.as_ref().map(|r| r.version.clone());
     let release_notes = bundle.latest.as_ref().map(|r| r.release_notes.clone());
+    let download_size_bytes = bundle
+        .latest
+        .as_ref()
+        .and_then(|r| r.download_size_bytes)
+        .filter(|&s| s > 0);
     let update_avail = compute_update_available(&local, latest_ver.as_deref());
 
     let now = StartupSyncCache::now_epoch_secs();
     let should_toast = inner.update_sync_cache(|sync_cache| {
-        sync_cache.mark_hud_synced(now, latest_ver.clone(), release_notes.clone());
+        sync_cache.mark_hud_synced_with_size(
+            now,
+            latest_ver.clone(),
+            release_notes.clone(),
+            download_size_bytes,
+        );
         if update_avail
             && let Some(ref ver) = latest_ver
             && sync_cache.should_notify_hud_update(ver)
@@ -1149,6 +1210,7 @@ async fn run_hud_background_check_inner(
     let mut updated = local;
     updated.latest_version = latest_ver.clone();
     updated.release_notes = release_notes;
+    updated.latest_download_size_bytes = download_size_bytes;
     updated.update_available = update_avail;
     updated.changelog_history = if bundle.changelog.is_empty() {
         load_cached_changelog(&cache_path)
@@ -1250,6 +1312,7 @@ pub(crate) async fn run_hud_delete(
         latest_version: prev.latest_version,
         release_notes: prev.release_notes,
         changelog_history,
+        latest_download_size_bytes: prev.latest_download_size_bytes,
         update_available: false,
         path: None,
         issue_detail: None,

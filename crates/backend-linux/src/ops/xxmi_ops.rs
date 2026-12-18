@@ -516,6 +516,46 @@ fn is_dir_empty(dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
+fn delete_runtime_files_in_package_dir(pkg_path: &Path) -> Result<(), BackendError> {
+    let children = std::fs::read_dir(pkg_path).map_err(|e| {
+        BackendError::Io(format!(
+            "Failed reading XXMI package {}: {e}",
+            pkg_path.display()
+        ))
+    })?;
+    for child in children.flatten() {
+        let child_path = child.path();
+        let child_name = child.file_name();
+        let rel = Path::new(&child_name);
+        if is_preserved_user_path(rel) {
+            if child_path.is_dir() && is_dir_empty(&child_path) {
+                let _ = std::fs::remove_dir(&child_path);
+            }
+            continue;
+        }
+        let meta = std::fs::symlink_metadata(&child_path);
+        if meta.map(|m| m.is_dir()).unwrap_or(false) {
+            std::fs::remove_dir_all(&child_path).map_err(|e| {
+                BackendError::Io(format!(
+                    "Failed removing XXMI runtime dir {}: {e}",
+                    child_path.display()
+                ))
+            })?;
+        } else {
+            std::fs::remove_file(&child_path).map_err(|e| {
+                BackendError::Io(format!(
+                    "Failed removing XXMI runtime file {}: {e}",
+                    child_path.display()
+                ))
+            })?;
+        }
+    }
+    if is_dir_empty(pkg_path) {
+        let _ = std::fs::remove_dir(pkg_path);
+    }
+    Ok(())
+}
+
 /// Removes XXMI runtime components (`libs/`, `bin/`, `nrmm/`, and non-user files inside `packages/*`)
 /// while preserving non-empty `Mods/`, `ShaderFixes/`, and `d3dx_user.ini` per game.
 pub fn delete_xxmi_files_runtime_only(dirs: &LinuxDirs) -> Result<(), BackendError> {
@@ -544,42 +584,7 @@ pub fn delete_xxmi_files_runtime_only(dirs: &LinuxDirs) -> Result<(), BackendErr
                 let _ = std::fs::remove_file(&pkg_path);
                 continue;
             }
-            let children = std::fs::read_dir(&pkg_path).map_err(|e| {
-                BackendError::Io(format!(
-                    "Failed reading XXMI package {}: {e}",
-                    pkg_path.display()
-                ))
-            })?;
-            for child in children.flatten() {
-                let child_path = child.path();
-                let child_name = child.file_name();
-                let rel = Path::new(&child_name);
-                if is_preserved_user_path(rel) {
-                    if child_path.is_dir() && is_dir_empty(&child_path) {
-                        let _ = std::fs::remove_dir(&child_path);
-                    }
-                    continue;
-                }
-                let meta = std::fs::symlink_metadata(&child_path);
-                if meta.map(|m| m.is_dir()).unwrap_or(false) {
-                    std::fs::remove_dir_all(&child_path).map_err(|e| {
-                        BackendError::Io(format!(
-                            "Failed removing XXMI runtime dir {}: {e}",
-                            child_path.display()
-                        ))
-                    })?;
-                } else {
-                    std::fs::remove_file(&child_path).map_err(|e| {
-                        BackendError::Io(format!(
-                            "Failed removing XXMI runtime file {}: {e}",
-                            child_path.display()
-                        ))
-                    })?;
-                }
-            }
-            if is_dir_empty(&pkg_path) {
-                let _ = std::fs::remove_dir(&pkg_path);
-            }
+            delete_runtime_files_in_package_dir(&pkg_path)?;
         }
         if is_dir_empty(&packages_root) {
             let _ = std::fs::remove_dir(&packages_root);
@@ -589,6 +594,48 @@ pub fn delete_xxmi_files_runtime_only(dirs: &LinuxDirs) -> Result<(), BackendErr
     let root = xxmi_root_dir(dirs);
     if root.is_dir() && is_dir_empty(&root) {
         let _ = std::fs::remove_dir(&root);
+    }
+    Ok(())
+}
+
+/// Removes runtime files for a single game XXMI package while preserving `Mods/`, `ShaderFixes/`,
+/// and `d3dx_user.ini`, pruning the package directory only when empty.
+pub fn delete_xxmi_package_files_runtime_only(
+    dirs: &LinuxDirs,
+    pkg: XxmiPackageId,
+) -> Result<(), BackendError> {
+    if pkg == XxmiPackageId::Libs {
+        return Err(BackendError::Validation(
+            "Use Delete XXMI to remove Core Libraries".into(),
+        ));
+    }
+    let pkg_dir = xxmi_package_dir(dirs, pkg);
+    if pkg_dir.is_dir() {
+        delete_runtime_files_in_package_dir(&pkg_dir)?;
+    } else if pkg_dir.exists() {
+        let _ = std::fs::remove_file(&pkg_dir);
+    }
+    Ok(())
+}
+
+/// Removes the entire `<data_dir>/xxmi/packages/<pkg>` directory including all preserved mod data.
+pub fn delete_xxmi_package_files_clean(
+    dirs: &LinuxDirs,
+    pkg: XxmiPackageId,
+) -> Result<(), BackendError> {
+    if pkg == XxmiPackageId::Libs {
+        return Err(BackendError::Validation(
+            "Use Delete XXMI to remove Core Libraries".into(),
+        ));
+    }
+    let pkg_dir = xxmi_package_dir(dirs, pkg);
+    if pkg_dir.exists() {
+        std::fs::remove_dir_all(&pkg_dir).map_err(|e| {
+            BackendError::Io(format!(
+                "Failed removing XXMI package directory {}: {e}",
+                pkg_dir.display()
+            ))
+        })?;
     }
     Ok(())
 }
@@ -607,12 +654,10 @@ pub fn delete_xxmi_files_clean(dirs: &LinuxDirs) -> Result<(), BackendError> {
     Ok(())
 }
 
-/// Removes only our managed `flutter.modsPath*` keys from NRMM's `shared_preferences.json`
-/// when their values point inside `<data_dir>/xxmi/`, leaving all other user preferences intact.
-pub fn strip_nrmm_managed_mods_paths_to(
-    dirs: &LinuxDirs,
-    prefs_path: &Path,
-) -> Result<usize, BackendError> {
+fn strip_nrmm_mods_keys_matching<F>(prefs_path: &Path, mut should_remove: F) -> Result<usize, BackendError>
+where
+    F: FnMut(&str, &str) -> bool,
+{
     if !prefs_path.is_file() {
         return Ok(0);
     }
@@ -623,17 +668,16 @@ pub fn strip_nrmm_managed_mods_paths_to(
     else {
         return Ok(0);
     };
-    let managed_root = xxmi_root_dir(dirs);
-    let mut removed = 0usize;
-    for &(_, key) in NRMM_MODS_PATH_KEYS {
-        let points_into_managed = map
-            .get(key)
-            .and_then(|v| v.as_str())
-            .is_some_and(|p| Path::new(p).starts_with(&managed_root));
-        if points_into_managed {
-            map.remove(key);
-            removed += 1;
-        }
+    let keys_to_remove: Vec<String> = map
+        .iter()
+        .filter_map(|(k, v)| {
+            let path = v.as_str()?;
+            should_remove(k, path).then(|| k.clone())
+        })
+        .collect();
+    let removed = keys_to_remove.len();
+    for key in keys_to_remove {
+        map.remove(&key);
     }
     if removed > 0 {
         let bytes = serde_json::to_vec(&serde_json::Value::Object(map)).map_err(|e| {
@@ -651,11 +695,48 @@ pub fn strip_nrmm_managed_mods_paths_to(
     Ok(removed)
 }
 
+/// Removes only our managed `flutter.modsPath*` keys from NRMM's `shared_preferences.json`
+/// when their values point inside `<data_dir>/xxmi/`, leaving all other user preferences intact.
+pub fn strip_nrmm_managed_mods_paths_to(
+    dirs: &LinuxDirs,
+    prefs_path: &Path,
+) -> Result<usize, BackendError> {
+    let managed_root = xxmi_root_dir(dirs);
+    strip_nrmm_mods_keys_matching(prefs_path, |key, path| {
+        NRMM_MODS_PATH_KEYS.iter().any(|&(_, k)| k == key)
+            && Path::new(path).starts_with(&managed_root)
+    })
+}
+
+/// Removes only `flutter.modsPath*` keys from NRMM's `shared_preferences.json`
+/// whose path points inside `pkg_dir`, preserving sibling packages and custom user paths.
+pub fn strip_nrmm_managed_mods_path_for_package_to(
+    prefs_path: &Path,
+    pkg_dir: &Path,
+) -> Result<usize, BackendError> {
+    strip_nrmm_mods_keys_matching(prefs_path, |key, path| {
+        key.starts_with("flutter.modsPath") && Path::new(path).starts_with(pkg_dir)
+    })
+}
+
 fn strip_nrmm_managed_mods_paths(dirs: &LinuxDirs) -> Result<usize, BackendError> {
     let Some(user_dir) = nrmm_user_data_dir() else {
         return Ok(0);
     };
     strip_nrmm_managed_mods_paths_to(dirs, &user_dir.join("shared_preferences.json"))
+}
+
+fn strip_nrmm_managed_mods_path_for_package(
+    dirs: &LinuxDirs,
+    pkg: XxmiPackageId,
+) -> Result<usize, BackendError> {
+    let Some(user_dir) = nrmm_user_data_dir() else {
+        return Ok(0);
+    };
+    strip_nrmm_managed_mods_path_for_package_to(
+        &user_dir.join("shared_preferences.json"),
+        &xxmi_package_dir(dirs, pkg),
+    )
 }
 
 /// Extracts an official XXMI release ZIP into `dest_dir` with strict zip-slip/symlink rejection.
@@ -960,6 +1041,29 @@ impl LinuxBackendInner {
     }
 }
 
+struct DeleteGuard<'a>(&'a std::sync::Mutex<XxmiRuntimeState>);
+
+impl Drop for DeleteGuard<'_> {
+    fn drop(&mut self) {
+        let mut rt = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        rt.deleting = false;
+    }
+}
+
+fn acquire_xxmi_delete_guard(inner: &LinuxBackendInner) -> Result<DeleteGuard<'_>, BackendError> {
+    let mut rt = inner
+        .xxmi_runtime
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    if rt.checking_updates || rt.busy_package.is_some() || rt.nrmm_busy || rt.deleting {
+        return Err(BackendError::Validation(
+            "Wait for active XXMI operations to finish before deleting.".into(),
+        ));
+    }
+    rt.deleting = true;
+    Ok(DeleteGuard(&inner.xxmi_runtime))
+}
+
 impl LinuxBackend {
     pub(crate) fn get_xxmi_overview_impl(&self) -> BackendFuture<Result<XxmiOverview, BackendError>> {
         self.bridge(|inner| async move { Ok(inner.snapshot_xxmi_overview()) })
@@ -1243,27 +1347,7 @@ impl LinuxBackend {
                     "Close No Reload Mod Manager before deleting XXMI.".into(),
                 ));
             }
-            {
-                let mut rt = inner
-                    .xxmi_runtime
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner());
-                if rt.checking_updates || rt.busy_package.is_some() || rt.nrmm_busy || rt.deleting {
-                    return Err(BackendError::Validation(
-                        "Wait for active XXMI operations to finish before deleting.".into(),
-                    ));
-                }
-                rt.deleting = true;
-            }
-
-            struct DeleteGuard<'a>(&'a std::sync::Mutex<XxmiRuntimeState>);
-            impl Drop for DeleteGuard<'_> {
-                fn drop(&mut self) {
-                    let mut rt = self.0.lock().unwrap_or_else(|p| p.into_inner());
-                    rt.deleting = false;
-                }
-            }
-            let _delete_guard = DeleteGuard(&inner.xxmi_runtime);
+            let _delete_guard = acquire_xxmi_delete_guard(&inner)?;
 
             match mode {
                 XxmiDeleteMode::RuntimeOnly => {
@@ -1306,6 +1390,91 @@ impl LinuxBackend {
                 }
                 XxmiDeleteMode::RuntimeOnly => "XXMI removed.",
                 XxmiDeleteMode::CleanRemove => "XXMI and all mod data cleanly removed.",
+            };
+            inner.emit(BackendEvent::info_toast(toast));
+            Ok(overview)
+        })
+    }
+
+    pub(crate) fn delete_xxmi_package_impl(
+        &self,
+        pkg: XxmiPackageId,
+        mode: XxmiDeleteMode,
+    ) -> BackendFuture<Result<XxmiOverview, BackendError>> {
+        self.bridge(move |inner| async move {
+            if pkg == XxmiPackageId::Libs {
+                return Err(BackendError::Validation(
+                    "Use Delete XXMI to remove Core Libraries".into(),
+                ));
+            }
+
+            let running_state = *inner
+                .running_state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            if running_state != RunningState::Idle {
+                return Err(BackendError::Validation(format!(
+                    "Close the running game before deleting {}.",
+                    pkg.short_code()
+                )));
+            }
+            if mode == XxmiDeleteMode::CleanRemove && is_nrmm_running() {
+                return Err(BackendError::Validation(format!(
+                    "Close No Reload Mod Manager before clean removing {}.",
+                    pkg.short_code()
+                )));
+            }
+            let _delete_guard = acquire_xxmi_delete_guard(&inner)?;
+
+            match mode {
+                XxmiDeleteMode::RuntimeOnly => {
+                    delete_xxmi_package_files_runtime_only(&inner.config.dirs, pkg)?;
+                }
+                XxmiDeleteMode::CleanRemove => {
+                    delete_xxmi_package_files_clean(&inner.config.dirs, pkg)?;
+                    let _ = strip_nrmm_managed_mods_path_for_package(&inner.config.dirs, pkg);
+                }
+            }
+
+            let updated_global = {
+                let mut guard = inner
+                    .schema
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                if let Some(game_id) = pkg.game_id() {
+                    guard
+                        .global
+                        .xxmi
+                        .enabled_games
+                        .insert(game_id.to_string(), false);
+                }
+                inner.store.save_atomic(&guard)?;
+                guard.global.to_domain()
+            };
+
+            {
+                let mut rt = inner
+                    .xxmi_runtime
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                rt.errors.remove(&pkg);
+            }
+
+            inner.emit(BackendEvent::GlobalSettingsUpdated(updated_global));
+            let overview = inner.snapshot_xxmi_overview();
+            inner.emit(BackendEvent::XxmiUpdated(overview.clone()));
+
+            let has_preserved = overview
+                .package(pkg)
+                .is_some_and(|p| p.has_existing_user_data);
+            let toast = match mode {
+                XxmiDeleteMode::RuntimeOnly if has_preserved => {
+                    format!("Deleted {} runtime (mods preserved)", pkg.short_code())
+                }
+                XxmiDeleteMode::RuntimeOnly => format!("Deleted {} runtime", pkg.short_code()),
+                XxmiDeleteMode::CleanRemove => {
+                    format!("Clean removed {} and mod data", pkg.short_code())
+                }
             };
             inner.emit(BackendEvent::info_toast(toast));
             Ok(overview)
@@ -1863,5 +2032,205 @@ mod tests {
             std::fs::read(clean_dir.join("Mods/skin/old.ini")).unwrap(),
             b"OVERWRITE"
         );
+    }
+
+    #[test]
+    fn delete_xxmi_package_runtime_only_removes_only_target_runtime_and_preserves_mods_and_siblings()
+    {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = LinuxDirs {
+            config_dir: tmp.path().join("config"),
+            data_dir: tmp.path().join("data"),
+            cache_dir: tmp.path().join("cache"),
+        };
+
+        // Core libs
+        std::fs::create_dir_all(xxmi_libs_dir(&dirs)).unwrap();
+        std::fs::write(xxmi_libs_dir(&dirs).join("3dmloader.dll"), b"libs").unwrap();
+        std::fs::write(xxmi_libs_dir(&dirs).join("d3d11.dll"), b"libs").unwrap();
+        std::fs::write(xxmi_libs_dir(&dirs).join("d3dcompiler_47.dll"), b"libs").unwrap();
+
+        // Target package GIMI with runtime + Mods/skin.ini
+        let gimi = xxmi_package_dir(&dirs, XxmiPackageId::Gimi);
+        std::fs::create_dir_all(gimi.join("Mods/skin")).unwrap();
+        std::fs::write(gimi.join("Mods/skin/skin.ini"), b"gimi-skin").unwrap();
+        std::fs::write(gimi.join("d3dx.ini"), b"gimi-ini").unwrap();
+        std::fs::write(gimi.join("d3d11.dll"), b"gimi-dll").unwrap();
+
+        // Sibling package SRMI
+        let srmi = xxmi_package_dir(&dirs, XxmiPackageId::Srmi);
+        std::fs::create_dir_all(srmi.join("Mods")).unwrap();
+        std::fs::write(srmi.join("d3dx.ini"), b"srmi-ini").unwrap();
+        std::fs::write(srmi.join("d3d11.dll"), b"srmi-dll").unwrap();
+
+        delete_xxmi_package_files_runtime_only(&dirs, XxmiPackageId::Gimi)
+            .expect("runtime-only package delete");
+
+        assert!(!gimi.join("d3dx.ini").exists());
+        assert!(!gimi.join("d3d11.dll").exists());
+        assert_eq!(
+            std::fs::read(gimi.join("Mods/skin/skin.ini")).unwrap(),
+            b"gimi-skin"
+        );
+        assert!(has_meaningful_user_data(&gimi));
+        assert!(is_libs_installed(&dirs));
+        assert!(is_package_installed(&dirs, XxmiPackageId::Srmi));
+    }
+
+    #[test]
+    fn delete_xxmi_package_clean_removes_only_target_dir_and_nrmm_key() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = LinuxDirs {
+            config_dir: tmp.path().join("config"),
+            data_dir: tmp.path().join("data"),
+            cache_dir: tmp.path().join("cache"),
+        };
+
+        std::fs::create_dir_all(xxmi_libs_dir(&dirs)).unwrap();
+        std::fs::write(xxmi_libs_dir(&dirs).join("3dmloader.dll"), b"libs").unwrap();
+        std::fs::create_dir_all(nrmm_dir(&dirs)).unwrap();
+        std::fs::write(nrmm_appimage_path(&dirs), b"appimage").unwrap();
+
+        let gimi = xxmi_package_dir(&dirs, XxmiPackageId::Gimi);
+        std::fs::create_dir_all(gimi.join("Mods")).unwrap();
+        std::fs::write(gimi.join("Mods/skin.ini"), b"gimi-mod").unwrap();
+        std::fs::write(gimi.join("d3dx.ini"), b"gimi-ini").unwrap();
+
+        let srmi = xxmi_package_dir(&dirs, XxmiPackageId::Srmi);
+        std::fs::create_dir_all(srmi.join("Mods")).unwrap();
+        std::fs::write(srmi.join("Mods/hsr.ini"), b"hsr-mod").unwrap();
+        std::fs::write(srmi.join("d3dx.ini"), b"srmi-ini").unwrap();
+        std::fs::write(srmi.join("d3d11.dll"), b"srmi-dll").unwrap();
+
+        let prefs = tmp.path().join("nrmm/shared_preferences.json");
+        std::fs::create_dir_all(prefs.parent().unwrap()).unwrap();
+        let gimi_mods = xxmi_mods_dir(&dirs, XxmiPackageId::Gimi)
+            .to_string_lossy()
+            .into_owned();
+        let srmi_mods = xxmi_mods_dir(&dirs, XxmiPackageId::Srmi)
+            .to_string_lossy()
+            .into_owned();
+        let initial = serde_json::json!({
+            "flutter.modsPathGimi": gimi_mods,
+            "flutter.modsPathSrmi": srmi_mods,
+            "flutter.modsPathCustom": "/home/user/custom",
+            "flutter.hotkey": "Alt+W"
+        });
+        std::fs::write(&prefs, serde_json::to_vec(&initial).unwrap()).unwrap();
+
+        delete_xxmi_package_files_clean(&dirs, XxmiPackageId::Gimi)
+            .expect("clean package delete");
+        let stripped = strip_nrmm_managed_mods_path_for_package_to(&prefs, &gimi)
+            .expect("strip package nrmm key");
+        assert_eq!(stripped, 1);
+
+        assert!(!gimi.exists());
+        assert!(srmi.join("Mods/hsr.ini").is_file());
+        assert!(is_package_installed(&dirs, XxmiPackageId::Srmi));
+        assert!(xxmi_libs_dir(&dirs).exists());
+        assert!(nrmm_appimage_path(&dirs).is_file());
+
+        let parsed: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&prefs).unwrap()).unwrap();
+        assert!(parsed.get("flutter.modsPathGimi").is_none());
+        assert_eq!(parsed["flutter.modsPathSrmi"], srmi_mods);
+        assert_eq!(parsed["flutter.modsPathCustom"], "/home/user/custom");
+        assert_eq!(parsed["flutter.hotkey"], "Alt+W");
+    }
+
+    #[tokio::test]
+    async fn delete_xxmi_package_impl_rejects_libs_disables_only_target_game_and_enforces_running_guard()
+    {
+        use dolphin_backend_api::LauncherBackend;
+        use dolphin_domain::{RunningState, XxmiDeleteMode};
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = LinuxDirs {
+            config_dir: tmp.path().join("config"),
+            data_dir: tmp.path().join("data"),
+            cache_dir: tmp.path().join("cache"),
+        };
+
+        std::fs::create_dir_all(xxmi_libs_dir(&dirs)).unwrap();
+        std::fs::write(xxmi_libs_dir(&dirs).join("3dmloader.dll"), b"a").unwrap();
+        std::fs::write(xxmi_libs_dir(&dirs).join("d3d11.dll"), b"b").unwrap();
+        std::fs::write(xxmi_libs_dir(&dirs).join("d3dcompiler_47.dll"), b"c").unwrap();
+
+        for pkg in [XxmiPackageId::Gimi, XxmiPackageId::Srmi] {
+            let dir = xxmi_package_dir(&dirs, pkg);
+            std::fs::create_dir_all(dir.join("Mods")).unwrap();
+            std::fs::write(dir.join("d3dx.ini"), b"ini").unwrap();
+            std::fs::write(dir.join("d3d11.dll"), b"dll").unwrap();
+        }
+        std::fs::write(
+            xxmi_mods_dir(&dirs, XxmiPackageId::Gimi).join("skin.ini"),
+            b"skin",
+        )
+        .unwrap();
+
+        let backend =
+            LinuxBackend::with_config(crate::LinuxBackendConfig { dirs }).expect("backend");
+        {
+            let mut schema = backend.inner.schema.lock().unwrap();
+            schema.global.xxmi.enabled = true;
+            schema
+                .global
+                .xxmi
+                .enabled_games
+                .insert("genshin".into(), true);
+            schema.global.xxmi.enabled_games.insert("hsr".into(), true);
+            backend.inner.store.save_atomic(&schema).unwrap();
+        }
+
+        // Rejects Libs
+        assert!(matches!(
+            backend
+                .delete_xxmi_package(XxmiPackageId::Libs, XxmiDeleteMode::RuntimeOnly)
+                .await,
+            Err(BackendError::Validation(_))
+        ));
+
+        // Enforces RunningState guard
+        backend.test_set_running_state(RunningState::Running);
+        assert!(matches!(
+            backend
+                .delete_xxmi_package(XxmiPackageId::Gimi, XxmiDeleteMode::RuntimeOnly)
+                .await,
+            Err(BackendError::Validation(_))
+        ));
+        backend.test_set_running_state(RunningState::Idle);
+
+        // Deletes only GIMI, keeps master switch and HSR enabled
+        let overview = backend
+            .delete_xxmi_package(XxmiPackageId::Gimi, XxmiDeleteMode::RuntimeOnly)
+            .await
+            .expect("delete GIMI runtime only");
+        assert!(overview.enabled);
+        assert!(!overview.package(XxmiPackageId::Gimi).unwrap().installed);
+        assert!(overview
+            .package(XxmiPackageId::Gimi)
+            .unwrap()
+            .has_existing_user_data);
+        assert!(overview.package(XxmiPackageId::Srmi).unwrap().installed);
+        assert!(overview.package(XxmiPackageId::Srmi).unwrap().enabled);
+
+        let schema = backend.inner.schema.lock().unwrap();
+        assert!(schema.global.xxmi.enabled);
+        assert_eq!(schema.global.xxmi.enabled_games.get("genshin"), Some(&false));
+        assert_eq!(schema.global.xxmi.enabled_games.get("hsr"), Some(&true));
+        drop(schema);
+
+        // CleanRemove on uninstalled GIMI with preserved data removes Mods/ and leaves SRMI intact
+        let clean_overview = backend
+            .delete_xxmi_package(XxmiPackageId::Gimi, XxmiDeleteMode::CleanRemove)
+            .await
+            .expect("clean remove GIMI");
+        assert!(!clean_overview
+            .package(XxmiPackageId::Gimi)
+            .unwrap()
+            .has_existing_user_data);
+        assert!(!xxmi_package_dir(&backend.inner.config.dirs, XxmiPackageId::Gimi).exists());
+        assert!(clean_overview.package(XxmiPackageId::Srmi).unwrap().installed);
+        assert!(clean_overview.package(XxmiPackageId::Srmi).unwrap().enabled);
     }
 }

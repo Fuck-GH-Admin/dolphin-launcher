@@ -450,3 +450,142 @@ async fn install_update_repair_blocked_while_game_running() {
     let err_repair = backend.repair_dolphin_hud().await.unwrap_err();
     assert!(err_repair.to_string().to_lowercase().contains("running"));
 }
+
+async fn start_mock_hud_server_with_size(
+    latest_tag: &str,
+    asset_size: Option<u64>,
+    head_status: Option<(&str, Option<u64>)>,
+) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://127.0.0.1:{}", addr.port());
+
+    let mut tarball_asset = serde_json::json!({
+        "name": "dolphin-hud-linux-x86_64.tar.gz",
+        "browser_download_url": format!("{base_url}/dolphin-hud-linux-x86_64.tar.gz")
+    });
+    if let Some(sz) = asset_size {
+        tarball_asset["size"] = serde_json::json!(sz);
+    }
+
+    let releases_json = serde_json::json!([
+        {
+            "tag_name": latest_tag,
+            "name": format!("Dolphin HUD {latest_tag}"),
+            "body": format!("Release {latest_tag}"),
+            "published_at": "2026-12-18T12:00:00Z",
+            "html_url": format!("https://github.com/budicuy/dolphin-hud/releases/tag/{latest_tag}"),
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+                tarball_asset,
+                {
+                    "name": "dolphin-hud-linux-x86_64.tar.gz.sha256",
+                    "browser_download_url": format!("{base_url}/dolphin-hud-linux-x86_64.tar.gz.sha256")
+                }
+            ]
+        }
+    ])
+    .to_string();
+
+    let rel_arc = Arc::new(releases_json);
+    let head_cfg = head_status.map(|(s, len)| (s.to_string(), len));
+
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            let rel = Arc::clone(&rel_arc);
+            let head_cfg = head_cfg.clone();
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let mut parts = req.lines().next().unwrap_or("").split_whitespace();
+                let method = parts.next().unwrap_or("GET");
+                let path = parts.next().unwrap_or("/");
+
+                if path == "/releases" {
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        rel.len(),
+                        rel
+                    );
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                } else if path == "/dolphin-hud-linux-x86_64.tar.gz" && method == "HEAD" {
+                    if let Some((status, len)) = head_cfg {
+                        let cl_hdr = len
+                            .map(|l| format!("Content-Length: {l}\r\n"))
+                            .unwrap_or_default();
+                        let resp = format!(
+                            "HTTP/1.1 {status}\r\n{cl_hdr}Connection: close\r\n\r\n"
+                        );
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                    } else {
+                        let _ = socket
+                            .write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                            .await;
+                    }
+                } else {
+                    let _ = socket
+                        .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .await;
+                }
+            });
+        }
+    });
+
+    format!("{base_url}/releases")
+}
+
+#[tokio::test]
+async fn check_dolphin_hud_update_populates_size_and_handles_missing_head_gracefully() {
+    let _lock = ENV_LOCK.lock().await;
+
+    // 1. Asset reports size > 0 -> populated directly
+    {
+        let tmp = tempdir().unwrap();
+        let cfg = create_test_config(&tmp);
+        let api_url = start_mock_hud_server_with_size("v0.2.0", Some(1_234_567), None).await;
+        let _env = EnvGuard::set(&[
+            ("DOLPHIN_HUD_RELEASES_API_URL", Some(&api_url)),
+            ("DOLPHIN_PORTABLE", Some("0")),
+        ]);
+        let backend = LinuxBackend::with_config(cfg).unwrap();
+        let status = backend.check_dolphin_hud_update().await.unwrap();
+        assert_eq!(status.latest_version.as_deref(), Some("v0.2.0"));
+        assert_eq!(status.latest_download_size_bytes, Some(1_234_567));
+    }
+
+    // 2. Asset reports size == 0 and HEAD fails -> update check still succeeds with None
+    {
+        let tmp = tempdir().unwrap();
+        let cfg = create_test_config(&tmp);
+        let api_url = start_mock_hud_server_with_size("v0.2.1", Some(0), None).await;
+        let _env = EnvGuard::set(&[
+            ("DOLPHIN_HUD_RELEASES_API_URL", Some(&api_url)),
+            ("DOLPHIN_PORTABLE", Some("0")),
+        ]);
+        let backend = LinuxBackend::with_config(cfg).unwrap();
+        let status = backend.check_dolphin_hud_update().await.unwrap();
+        assert_eq!(status.latest_version.as_deref(), Some("v0.2.1"));
+        assert_eq!(status.latest_download_size_bytes, None);
+    }
+
+    // 3. Asset omits size and HEAD returns Content-Length -> populated via HEAD fallback
+    {
+        let tmp = tempdir().unwrap();
+        let cfg = create_test_config(&tmp);
+        let api_url =
+            start_mock_hud_server_with_size("v0.2.2", None, Some(("200 OK", Some(987_654)))).await;
+        let _env = EnvGuard::set(&[
+            ("DOLPHIN_HUD_RELEASES_API_URL", Some(&api_url)),
+            ("DOLPHIN_PORTABLE", Some("0")),
+        ]);
+        let backend = LinuxBackend::with_config(cfg).unwrap();
+        let status = backend.check_dolphin_hud_update().await.unwrap();
+        assert_eq!(status.latest_version.as_deref(), Some("v0.2.2"));
+        assert_eq!(status.latest_download_size_bytes, Some(987_654));
+    }
+}

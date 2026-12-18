@@ -206,6 +206,14 @@ impl LinuxBackend {
         let initial_proton_changelog = ops::changelog_cache::load_cached_changelog(
             &ops::changelog_cache::proton_changelog_cache_path(&config.dirs.cache_dir),
         );
+        let startup_sync_cache = fast_startup::StartupSyncCache::load(&config.dirs.cache_dir);
+        let cached_app_download_size = startup_sync_cache
+            .cached_app_update(
+                initial_update_channel.as_str(),
+                build_info.version,
+                build_info.commit,
+            )
+            .and_then(|entry| entry.download_size_bytes);
         let initial_app_update = dolphin_domain::AppUpdateStatus {
             current_version: build_info.version.to_string(),
             current_commit: build_info.commit.to_string(),
@@ -218,12 +226,18 @@ impl LinuxBackend {
             release_notes: None,
             published_at: None,
             changelog_history: initial_launcher_changelog,
+            latest_download_size_bytes: cached_app_download_size,
             managed_install,
             unmanaged_reason,
             operation: dolphin_domain::AppUpdateOperationState::Idle,
         };
         let initial_proton_status = dolphin_domain::NativeProtonStatus {
             changelog_history: initial_proton_changelog,
+            latest_download_size_bytes: startup_sync_cache.cached_proton_download_size_bytes(),
+            ..Default::default()
+        };
+        let initial_hud_status = dolphin_domain::DolphinHudStatus {
+            latest_download_size_bytes: startup_sync_cache.cached_hud_download_size_bytes(),
             ..Default::default()
         };
 
@@ -249,7 +263,7 @@ impl LinuxBackend {
             proton_op_in_progress: std::sync::atomic::AtomicBool::new(false),
             proton_status: std::sync::Mutex::new(initial_proton_status),
             hud_op_in_progress: std::sync::atomic::AtomicBool::new(false),
-            hud_status: std::sync::Mutex::new(dolphin_domain::DolphinHudStatus::default()),
+            hud_status: std::sync::Mutex::new(initial_hud_status),
             app_update_op_in_progress: std::sync::atomic::AtomicBool::new(false),
             app_update_status: std::sync::Mutex::new(initial_app_update),
             cached_app_manifest: std::sync::Mutex::new(None),
@@ -558,6 +572,12 @@ impl LauncherBackend for LinuxBackend {
         self.install_app_update_impl()
     }
 
+    fn repair_app_update(
+        &self,
+    ) -> BackendFuture<Result<dolphin_domain::AppUpdateStatus, BackendError>> {
+        self.repair_app_update_impl()
+    }
+
     fn request_restart_for_update(&self) -> BackendFuture<Result<(), BackendError>> {
         self.request_restart_for_update_impl()
     }
@@ -699,6 +719,14 @@ impl LauncherBackend for LinuxBackend {
         self.delete_xxmi_impl(mode)
     }
 
+    fn delete_xxmi_package(
+        &self,
+        pkg: dolphin_domain::XxmiPackageId,
+        mode: dolphin_domain::XxmiDeleteMode,
+    ) -> BackendFuture<Result<dolphin_domain::XxmiOverview, BackendError>> {
+        self.delete_xxmi_package_impl(pkg, mode)
+    }
+
     fn open_xxmi_mods_dir(&self, game_id: &str) -> BackendFuture<Result<(), BackendError>> {
         self.open_xxmi_mods_dir_impl(game_id)
     }
@@ -795,6 +823,7 @@ mod endfield_state_tests {
                     published_at: Some("2026-12-06T00:00:00Z".to_string()),
                     update_available: true,
                     is_channel_switch: false,
+                    download_size_bytes: None,
                 },
             );
         });
