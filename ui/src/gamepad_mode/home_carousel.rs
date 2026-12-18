@@ -1,8 +1,9 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
     div, ease_out_quint, img, linear_color_stop, linear_gradient, point, Animation,
-    AnimationExt, AnyElement, BoxShadow, ImageSource, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, RenderOnce, StatefulInteractiveElement, Styled, StyledImage,
+    AnimationExt, AnyElement, BoxShadow, CursorStyle, ImageSource, InteractiveElement,
+    IntoElement, MouseButton, MouseDownEvent, ObjectFit, ParentElement, RenderOnce,
+    ScrollWheelEvent, StatefulInteractiveElement, Styled, StyledImage,
 };
 use dolphin_components::LocaleExt;
 use dolphin_components::tokens::DesignTokens;
@@ -39,13 +40,18 @@ pub struct CarouselCardItem {
     pub is_installed: bool,
 }
 
+/// Returns the horizontal stride (`px`) between adjacent cards in the Gamepad Mode carousel.
+pub fn carousel_step_px(t: &DesignTokens) -> f32 {
+    f32::from(t.scale.gamepad_card_width()) + f32::from(t.scale.gamepad_card_gap())
+}
+
 /// Computes the horizontal scroll offset (`px`) of the carousel track so the focused card glides
 /// into the prime left-anchor focal slot while earlier cards smoothly slide past the left edge.
 pub fn carousel_track_offset(focused_idx: usize, t: &DesignTokens) -> f32 {
     if focused_idx == 0 {
         return 0.0;
     }
-    let step = f32::from(t.scale.gamepad_card_width()) + f32::from(t.scale.gamepad_card_gap());
+    let step = carousel_step_px(t);
     (focused_idx as f32 * step - 44.0).max(0.0)
 }
 
@@ -106,7 +112,11 @@ pub fn render_home_carousel(
     morph_hidden_card_idx: Option<usize>,
     detail_morph_phase: CardMorphPhase,
     morph_gen: usize,
+    drag_offset_px: f32,
+    is_dragging: bool,
     on_select_card: impl Fn(usize, &mut gpui::Window, &mut gpui::App) + Clone + 'static,
+    on_drag_start: impl Fn(&MouseDownEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+    on_scroll_wheel: impl Fn(&ScrollWheelEvent, &mut gpui::Window, &mut gpui::App) + 'static,
     t: &DesignTokens,
 ) -> AnyElement {
     let focused_item = items.get(focused_index);
@@ -118,10 +128,13 @@ pub fn render_home_carousel(
     let focused_h = f32::from(t.scale.gamepad_card_focused_height());
 
     let morph_active = detail_morph_phase != CardMorphPhase::Closed;
+    let active_drag = is_dragging || drag_offset_px.abs() > 0.5;
     let prev_track_offset = carousel_track_offset(prev_focused_index, t);
     let next_track_offset = carousel_track_offset(focused_index, t);
-    let track_should_slide =
-        !morph_active && focus_anim_gen > 0 && (prev_track_offset - next_track_offset).abs() > 0.5;
+    let track_should_slide = !morph_active
+        && !active_drag
+        && focus_anim_gen > 0
+        && (prev_track_offset - next_track_offset).abs() > 0.5;
 
     let card_shadow_idle = vec![BoxShadow {
         color: t.colors.bg_overlay_dim.into(),
@@ -141,7 +154,7 @@ pub fn render_home_carousel(
         .items_end()
         .gap(t.scale.gamepad_card_gap())
         .when(!track_should_slide, |this| {
-            this.ml(gpui::Pixels::from(-next_track_offset))
+            this.ml(gpui::Pixels::from(-next_track_offset + drag_offset_px))
         })
         .children(items.iter().enumerate().map(|(idx, item)| {
             let is_focused = idx == focused_index;
@@ -166,7 +179,11 @@ pub fn render_home_carousel(
 
             let card = div()
                 .id(("gamepad-carousel-card", idx))
-                .cursor_pointer()
+                .cursor(if is_dragging {
+                    CursorStyle::ClosedHand
+                } else {
+                    CursorStyle::PointingHand
+                })
                 .when(hide_card_for_morph, |d| d.opacity(0.0))
                 .w(t.scale.pixels(to_w))
                 .h(t.scale.pixels(to_h))
@@ -316,7 +333,21 @@ pub fn render_home_carousel(
                     t,
                 )))
                 // Full-bleed carousel viewport allowing cards to slide smoothly off left/right screen edges
-                .child(div().w_full().overflow_hidden().child(track_el)),
+                // with direct mouse grab-drag, wheel scroll, and touchscreen horizontal swipe.
+                .child(
+                    div()
+                        .id("gamepad-carousel-viewport")
+                        .w_full()
+                        .overflow_hidden()
+                        .cursor(if is_dragging {
+                            CursorStyle::ClosedHand
+                        } else {
+                            CursorStyle::OpenHand
+                        })
+                        .on_mouse_down(MouseButton::Left, on_drag_start)
+                        .on_scroll_wheel(on_scroll_wheel)
+                        .child(track_el),
+                ),
         );
 
     let fade_dur = if morph_active {
@@ -482,6 +513,10 @@ use dolphin_gamepad_ui_ctrl::CardMorphPhase;
             None,
             CardMorphPhase::Closed,
             0,
+            0.0,
+            false,
+            |_, _, _| {},
+            |_, _, _| {},
             |_, _, _| {},
             &t,
         );
@@ -493,6 +528,10 @@ use dolphin_gamepad_ui_ctrl::CardMorphPhase;
             None,
             CardMorphPhase::Closed,
             0,
+            0.0,
+            false,
+            |_, _, _| {},
+            |_, _, _| {},
             |_, _, _| {},
             &t,
         );
