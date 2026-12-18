@@ -73,6 +73,25 @@ impl PosterCache {
     }
 }
 
+/// Builds a poster cache key that includes file length and modification timestamp so
+/// in-place background image replacements (e.g. live CDN artwork refresh) invalidate stale posters.
+pub fn build_poster_cache_key(game_id: &str, path: Option<&str>) -> String {
+    let Some(raw) = path.map(str::trim).filter(|p| !p.is_empty()) else {
+        return format!("{game_id}|");
+    };
+    if let Ok(meta) = std::fs::metadata(raw) {
+        let mtime_ns = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        format!("{game_id}|{raw}|{}:{mtime_ns}", meta.len())
+    } else {
+        format!("{game_id}|{raw}")
+    }
+}
+
 /// Computes a 16:10 upper-center focal crop `(x, y, crop_w, crop_h)` for wide card artwork
 /// so cards emphasize the subject rather than duplicating the full-frame background stage.
 pub fn compute_focal_card_crop(src_w: u32, src_h: u32) -> (u32, u32, u32, u32) {

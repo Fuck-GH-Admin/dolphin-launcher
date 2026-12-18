@@ -57,7 +57,7 @@ use self::home_carousel::{
     CarouselCardItem, carousel_card_rect_in_viewport, render_home_carousel,
 };
 use self::overview_tab::OverviewViewModel;
-use self::poster_cache::{PosterCache, load_poster_blocking};
+use self::poster_cache::{PosterCache, build_poster_cache_key, load_poster_blocking};
 use self::top_bar::render_brand_logo;
 
 fn catalog_synthetic_card(game: &GameEntry) -> InstallCard {
@@ -1812,11 +1812,7 @@ impl Render for GamepadShell {
                                 .background_image_path
                                 .clone()
                                 .or_else(|| game.and_then(|g| g.background_image_path.clone()));
-                            let key = format!(
-                                "{}|{}",
-                                install.game_id,
-                                image.as_deref().unwrap_or("")
-                            );
+                            let key = build_poster_cache_key(&install.game_id, image.as_deref());
                             (key, image)
                         } else {
                             (String::new(), None)
@@ -1825,7 +1821,7 @@ impl Render for GamepadShell {
                     GamepadCardRef::Catalog(game_id) => {
                         if let Some(game) = lib.catalog.iter().find(|g| &g.id == game_id) {
                             let image = game.background_image_path.clone();
-                            let key = format!("{}|{}", game.id, image.as_deref().unwrap_or(""));
+                            let key = build_poster_cache_key(&game.id, image.as_deref());
                             (key, image)
                         } else {
                             (String::new(), None)
