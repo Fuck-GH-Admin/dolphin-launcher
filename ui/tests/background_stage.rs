@@ -95,7 +95,7 @@ fn background_stage_decodes_static_png_caches_and_crossfades_cleanly() {
     let extra_paths: Vec<String> = (0..=MAX_BACKGROUND_IMAGE_CACHE)
         .map(|i| {
             let p = temp_dir.join(format!("extra_{i}.png"));
-            write_solid_png(&p, 4, 4, [i as u8 * 15, 200, 100, 255]);
+            write_solid_png(&p, 4, 4, [(i as u8).wrapping_mul(10), 200, 100, 255]);
             p.to_string_lossy().to_string()
         })
         .collect();
@@ -763,4 +763,150 @@ fn background_stage_set_ambient_paused_toggles_and_is_idempotent() {
         })
         .detach();
     });
+}
+
+#[test]
+fn background_stage_prewarm_populates_cache_without_overwriting_active_image() {
+    let temp_dir = create_temp_dir("prewarm_bg");
+    let png_a = temp_dir.join("a.png");
+    let png_b = temp_dir.join("b.png");
+    let png_c = temp_dir.join("c.png");
+    let missing = temp_dir.join("missing.png");
+    write_solid_png(&png_a, 8, 8, [255, 0, 0, 255]);
+    write_solid_png(&png_b, 8, 8, [0, 255, 0, 255]);
+    write_solid_png(&png_c, 8, 8, [0, 0, 255, 255]);
+    let path_a = png_a.to_string_lossy().to_string();
+    let path_b = png_b.to_string_lossy().to_string();
+    let path_c = png_c.to_string_lossy().to_string();
+    let path_missing = missing.to_string_lossy().to_string();
+
+    let app = gpui_platform::headless()
+        .with_assets(DolphinAssetSource)
+        .with_quit_mode(QuitMode::Explicit);
+    app.run(move |cx| {
+        cx.set_global(DesignTokens::default());
+        let stage = cx.new(BackgroundStage::new);
+        let stage_async = stage.clone();
+
+        cx.spawn(async move |cx| {
+            cx.update(|cx| {
+                stage_async.update(cx, |s, cx| {
+                    s.set_background_image(Some(path_a.clone()), cx);
+                });
+            });
+
+            for _ in 0..30 {
+                let ready = cx.update(|cx| stage_async.read(cx).has_active_image());
+                if ready {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_millis(10)).await;
+            }
+
+            let handle_a = cx.update(|cx| {
+                let handle = stage_async.read(cx).current_image().expect("A decoded");
+                stage_async.update(cx, |s, cx| {
+                    s.prewarm_background_images(
+                        vec![
+                            path_a.clone(),
+                            path_b.clone(),
+                            path_c.clone(),
+                            path_missing.clone(),
+                        ],
+                        cx,
+                    );
+                });
+                handle
+            });
+
+            for _ in 0..50 {
+                let prewarmed = cx.update(|cx| {
+                    let s = stage_async.read(cx);
+                    s.image_for_path(&path_b).is_some() && s.image_for_path(&path_c).is_some()
+                });
+                if prewarmed {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_millis(10)).await;
+            }
+
+            cx.update(|cx| {
+                let s = stage_async.read(cx);
+                assert_eq!(s.image_path(), Some(path_a.as_str()));
+                let cur = s.current_image().expect("A still active");
+                assert!(
+                    Arc::ptr_eq(&cur, &handle_a),
+                    "prewarming must not overwrite active_image"
+                );
+                assert!(s.image_for_path(&path_b).is_some(), "B must be prewarmed");
+                assert!(s.image_for_path(&path_c).is_some(), "C must be prewarmed");
+                assert!(s.image_for_path(&path_missing).is_none());
+
+                // Switching to B must now be a synchronous cache hit.
+                stage_async.update(cx, |s, cx| {
+                    s.set_background_image(Some(path_b.clone()), cx);
+                    assert!(
+                        s.has_active_image(),
+                        "prewarmed B must activate synchronously without async decode"
+                    );
+                });
+                cx.quit();
+            });
+        })
+        .detach();
+    });
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn background_stage_retries_decode_when_missing_file_appears_at_same_path() {
+    let temp_dir = create_temp_dir("retry_missing_file");
+    let png_later = temp_dir.join("later.png");
+    let path_later = png_later.to_string_lossy().to_string();
+
+    let app = gpui_platform::headless()
+        .with_assets(DolphinAssetSource)
+        .with_quit_mode(QuitMode::Explicit);
+    app.run(move |cx| {
+        cx.set_global(DesignTokens::default());
+        let stage = cx.new(BackgroundStage::new);
+        let stage_async = stage.clone();
+
+        cx.spawn(async move |cx| {
+            cx.update(|cx| {
+                stage_async.update(cx, |s, cx| {
+                    s.set_background_image(Some(path_later.clone()), cx);
+                    assert!(!s.has_active_image());
+                });
+            });
+
+            write_solid_png(&png_later, 8, 8, [32, 160, 220, 255]);
+
+            cx.update(|cx| {
+                stage_async.update(cx, |s, cx| {
+                    s.set_background_image(Some(path_later.clone()), cx);
+                });
+            });
+
+            for _ in 0..30 {
+                let ready = cx.update(|cx| stage_async.read(cx).has_active_image());
+                if ready {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_millis(10)).await;
+            }
+
+            cx.update(|cx| {
+                assert!(
+                    stage_async.read(cx).has_active_image(),
+                    "calling set_background_image with the same path once the file appears must decode it"
+                );
+                cx.quit();
+            });
+        })
+        .detach();
+    });
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
 }

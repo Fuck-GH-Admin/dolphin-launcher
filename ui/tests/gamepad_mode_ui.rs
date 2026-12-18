@@ -2524,3 +2524,150 @@ fn root_shell_gamepad_mode_add_local_game_popup_consumes_commands_and_back_close
         .detach();
     });
 }
+
+#[test]
+fn gamepad_mode_compatibility_hud_preview_lightbox_closes_on_back_without_exiting_settings() {
+    let backend: Arc<dyn LauncherBackend> = Arc::new(StubBackend::new());
+
+    gpui_platform::headless().run(move |cx: &mut App| {
+        cx.spawn(async move |cx| {
+            let snapshot = backend.bootstrap().await.expect("bootstrap succeeds");
+
+            let (root_window, navigation) = cx.update(|cx| {
+                cx.set_global(DesignTokens::default());
+                let navigation = cx.new(|_| NavigationEntity::default());
+                let library = cx.new(|_| {
+                    let mut lib = LibraryEntity::default();
+                    lib.apply_bootstrap(&snapshot);
+                    lib
+                });
+                let queue = cx.new(|_| QueueUiEntity::default());
+                let session = cx.new(|_| {
+                    let mut sess = SessionEntity::default();
+                    sess.global_settings.setup_completed = true;
+                    sess.global_settings.gamepad_mode_ui = true;
+                    sess
+                });
+
+                let nav_w = navigation.clone();
+                let root_window = cx
+                    .open_window(WindowOptions::default(), move |_window, cx| {
+                        cx.new(|cx| {
+                            RootShell::new(
+                                Arc::clone(&backend),
+                                nav_w,
+                                library,
+                                queue,
+                                session,
+                                cx,
+                            )
+                        })
+                    })
+                    .expect("headless RootShell window opens");
+
+                (root_window, navigation)
+            });
+
+            cx.update(|cx| {
+                let any_win: AnyWindowHandle = root_window.into();
+                let arena = cx
+                    .update_window(any_win, |_, win, app| win.draw(app))
+                    .expect("initial draw succeeds");
+                arena.clear(cx);
+
+                // Open Detail on first game.
+                root_window
+                    .update(cx, |shell, win, app| {
+                        assert!(shell.dispatch_gamepad_command(GamepadCommand::Confirm, win, app));
+                        assert_eq!(shell.gamepad_shell_surface(app), GamepadSurface::Detail);
+                    })
+                    .expect("open Detail succeeds");
+            });
+
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(540))
+                .await;
+
+            cx.update(|cx| {
+                // Navigate Down to Detail tabs, then Right twice to Compatibility (Overview -> Launch -> Compatibility).
+                root_window
+                    .update(cx, |shell, win, app| {
+                        assert!(shell.dispatch_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Down),
+                            win,
+                            app
+                        ));
+                        assert!(shell.dispatch_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Right),
+                            win,
+                            app
+                        ));
+                        assert!(shell.dispatch_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Right),
+                            win,
+                            app
+                        ));
+                    })
+                    .expect("navigate to Compatibility tab succeeds");
+
+                // Simulate opening Dolphin HUD preview lightbox from Compatibility tab.
+                NavigationEntity::update_and_notify(&navigation, cx, |nav| {
+                    nav.request_open_hud_preview_lightbox();
+                });
+            });
+
+            cx.update(|cx| {
+                let any_win: AnyWindowHandle = root_window.into();
+                let root_entity = root_window.entity(cx).expect("root entity");
+                let hud = root_entity.read(cx).global_hud().clone();
+                let arena = cx
+                    .update_window(any_win, |_, win, app| win.draw(app))
+                    .expect("draw with lightbox open succeeds");
+                arena.clear(cx);
+
+                assert!(hud.read(cx).is_hud_preview_lightbox_open(cx));
+
+                // Non-Back commands must be swallowed without leaving Detail/Compatibility.
+                root_window
+                    .update(cx, |shell, win, app| {
+                        assert!(shell.dispatch_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Left),
+                            win,
+                            app
+                        ));
+                        assert!(shell.dispatch_gamepad_command(
+                            GamepadCommand::Confirm,
+                            win,
+                            app
+                        ));
+                    })
+                    .expect("non-Back commands swallowed");
+                assert!(hud.read(cx).is_hud_preview_lightbox_open(cx));
+                assert_eq!(
+                    root_entity.read(cx).gamepad_shell_surface(cx),
+                    GamepadSurface::Detail
+                );
+
+                // Back closes ONLY the lightbox without collapsing Detail back to Home.
+                root_window
+                    .update(cx, |shell, win, app| {
+                        assert!(shell.dispatch_gamepad_command(GamepadCommand::Back, win, app));
+                    })
+                    .expect("Back closes lightbox");
+
+                assert!(
+                    !hud.read(cx).is_hud_preview_lightbox_open(cx),
+                    "GamepadCommand::Back must close HUD preview lightbox in Gamepad Mode"
+                );
+                assert_eq!(
+                    root_entity.read(cx).gamepad_shell_surface(cx),
+                    GamepadSurface::Detail,
+                    "Closing lightbox with Back must NOT collapse Detail back to Home"
+                );
+
+                cx.quit();
+            });
+        })
+        .detach();
+    });
+}

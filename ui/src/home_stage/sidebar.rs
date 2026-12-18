@@ -312,6 +312,11 @@ impl Sidebar {
                             nav.show_game_stage();
                         });
                         if let Some(id) = iid_click.clone() {
+                            lib_click.update(cx, |lib, cx| {
+                                if lib.select_install_optimistic(&id) {
+                                    cx.notify();
+                                }
+                            });
                             let b = Arc::clone(&backend_click);
                             cx.spawn(async move |_cx| {
                                 let _ = b.select_install(&id).await;
@@ -438,6 +443,11 @@ impl Sidebar {
         crate::play_ui_sfx(cx, UiSfxKind::Move);
         let (_, gid, iid, _) = entries[next_idx].clone();
         if let Some(id) = iid {
+            self.library.update(cx, |lib, cx| {
+                if lib.select_install_optimistic(&id) {
+                    cx.notify();
+                }
+            });
             let backend = Arc::clone(&self.backend);
             cx.spawn(async move |_entity, _cx| {
                 let _ = backend.select_install(&id).await;

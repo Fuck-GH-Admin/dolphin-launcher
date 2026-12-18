@@ -821,3 +821,221 @@ fn end_session_button_only_active_for_running_game_not_siblings() {
             .detach();
         });
 }
+
+#[test]
+fn switching_from_gamepad_to_classic_restores_keyboard_focus_immediately() {
+    use dolphin_video_player::{MODE_BLUR_IN, MODE_BLUR_OUT, VideoOverlayPhase};
+    use gpui::Focusable;
+
+    for use_video_transition in [false, true] {
+        let backend = Arc::new(RecordingBackend::new());
+        let backend_dyn: Arc<dyn LauncherBackend> = Arc::clone(&backend) as Arc<dyn LauncherBackend>;
+
+        gpui_platform::headless()
+            .with_assets(DolphinAssetSource)
+            .with_quit_mode(QuitMode::Explicit)
+            .run(move |cx: &mut App| {
+                cx.spawn(async move |cx| {
+                    let snapshot = backend_dyn.bootstrap().await.expect("bootstrap succeeds");
+                    let (root_window, _nav, session) = cx.update(|cx| {
+                        let (rw, nav, sess) = open_classic_root_shell(
+                            Arc::clone(&backend_dyn),
+                            &snapshot,
+                            true,
+                            false,
+                            cx,
+                        );
+                        if use_video_transition {
+                            rw.update(cx, |shell, _, cx| {
+                                shell.enable_video_transitions_for_test(false, cx);
+                            })
+                            .expect("enable video transitions");
+                        }
+                        sess.update(cx, |s, cx| {
+                            s.global_settings.gamepad_mode_ui = true;
+                            cx.notify();
+                        });
+                        (rw, nav, sess)
+                    });
+                    if use_video_transition {
+                        cx.update(|cx| {
+                            root_window
+                                .update(cx, |shell, _, cx| {
+                                    shell.advance_video_overlay_for_test(MODE_BLUR_IN, cx);
+                                    shell.advance_video_overlay_for_test(
+                                        Duration::from_millis(1700),
+                                        cx,
+                                    );
+                                    shell.advance_video_overlay_for_test(MODE_BLUR_OUT, cx);
+                                })
+                                .expect("complete switch to gamepad mode");
+                        });
+                    }
+                    let any_root: AnyWindowHandle = root_window.into();
+
+                    cx.update(|cx| {
+                        draw_window(any_root, cx);
+                        let root_entity = root_window.entity(cx).expect("root entity");
+                        assert!(root_entity.read(cx).displayed_gamepad_mode());
+                        root_window
+                            .update(cx, |shell, win, app| {
+                                assert!(
+                                    !shell.focus_handle(app).is_focused(win),
+                                    "GamepadShell child must hold focus while in Gamepad Mode"
+                                );
+                            })
+                            .expect("check focus in gamepad mode");
+
+                        // Toggle Gamepad Mode off -> Classic Mode without any mouse click.
+                        session.update(cx, |s, cx| {
+                            s.global_settings.gamepad_mode_ui = false;
+                            cx.notify();
+                        });
+                    });
+
+                    cx.update(|cx| {
+                        let root_entity = root_window.entity(cx).expect("root entity");
+                        if use_video_transition {
+                            root_window
+                                .update(cx, |shell, _, cx| {
+                                    shell.advance_video_overlay_for_test(MODE_BLUR_IN, cx);
+                                    shell.advance_video_overlay_for_test(
+                                        Duration::from_millis(1700),
+                                        cx,
+                                    );
+                                    shell.advance_video_overlay_for_test(MODE_BLUR_OUT, cx);
+                                    assert_eq!(shell.video_overlay_phase(), VideoOverlayPhase::Idle);
+                                })
+                                .expect("complete switch to classic mode");
+                        }
+                        draw_window(any_root, cx);
+
+                        assert!(!root_entity.read(cx).displayed_gamepad_mode());
+                        root_window
+                            .update(cx, |shell, win, app| {
+                                assert!(
+                                    shell.focus_handle(app).is_focused(win),
+                                    "RootShell must reclaim keyboard focus immediately on Gamepad -> Classic switch (video={use_video_transition})"
+                                );
+                            })
+                            .expect("check reclaimed focus in classic mode");
+
+                        // Keyboard shortcut "tab" must open Settings drawer immediately without clicking mouse.
+                        cx.update_window(any_root, |_, win, app| {
+                            win.dispatch_keystroke(Keystroke::parse("tab").unwrap(), app);
+                        })
+                        .expect("dispatch tab keystroke");
+                        let hud = root_entity.read(cx).global_hud().clone();
+                        assert_eq!(
+                            hud.read(cx).active_drawer(),
+                            Some(GlobalDrawer::Settings),
+                            "Classic keyboard navigation must respond immediately after Gamepad -> Classic switch (video={use_video_transition})"
+                        );
+                        cx.quit();
+                    });
+                })
+                .detach();
+            });
+    }
+}
+
+#[test]
+fn classic_compatibility_hud_preview_lightbox_closes_on_gamepad_back_without_closing_modal() {
+    let backend = Arc::new(RecordingBackend::new());
+    let backend_dyn: Arc<dyn LauncherBackend> = Arc::clone(&backend) as Arc<dyn LauncherBackend>;
+
+    gpui_platform::headless()
+        .with_assets(DolphinAssetSource)
+        .with_quit_mode(QuitMode::Explicit)
+        .run(move |cx: &mut App| {
+            cx.spawn(async move |cx| {
+                let snapshot = backend_dyn.bootstrap().await.expect("bootstrap succeeds");
+                let (root_window, navigation, _session) = cx.update(|cx| {
+                    open_classic_root_shell(Arc::clone(&backend_dyn), &snapshot, true, false, cx)
+                });
+                let any_root: AnyWindowHandle = root_window.into();
+
+                cx.update(|cx| {
+                    draw_window(any_root, cx);
+
+                    NavigationEntity::update_and_notify(&navigation, cx, |nav| {
+                        nav.open_popup(ActivePopup::GameSettings {
+                            install_id: "genshin".into(),
+                            initial_tab: GameSettingTab::Compat,
+                        });
+                    });
+                    draw_window(any_root, cx);
+
+                    // Simulate opening Dolphin HUD preview lightbox from Compatibility tab.
+                    NavigationEntity::update_and_notify(&navigation, cx, |nav| {
+                        nav.request_open_hud_preview_lightbox();
+                    });
+                });
+
+                cx.update(|cx| {
+                    let root_entity = root_window.entity(cx).expect("root entity");
+                    let hud = root_entity.read(cx).global_hud().clone();
+                    draw_window(any_root, cx);
+
+                    assert!(
+                        hud.read(cx).is_hud_preview_lightbox_open(cx),
+                        "HUD preview lightbox must be open"
+                    );
+
+                    // Other gamepad commands must be swallowed while lightbox is open.
+                    root_window
+                        .update(cx, |shell, win, app| {
+                            assert!(shell.dispatch_gamepad_command(
+                                GamepadCommand::Navigate(Direction::Down),
+                                win,
+                                app
+                            ));
+                            assert!(shell.dispatch_gamepad_command(
+                                GamepadCommand::Confirm,
+                                win,
+                                app
+                            ));
+                        })
+                        .expect("dispatch swallowed commands");
+
+                    assert!(hud.read(cx).is_hud_preview_lightbox_open(cx));
+                    assert!(matches!(
+                        navigation.read(cx).popup,
+                        ActivePopup::GameSettings {
+                            initial_tab: GameSettingTab::Compat,
+                            ..
+                        }
+                    ));
+
+                    // GamepadCommand::Back must close ONLY the lightbox and keep GameSettingsModal open.
+                    root_window
+                        .update(cx, |shell, win, app| {
+                            assert!(shell.dispatch_gamepad_command(
+                                GamepadCommand::Back,
+                                win,
+                                app
+                            ));
+                        })
+                        .expect("dispatch Back closes lightbox");
+
+                    assert!(
+                        !hud.read(cx).is_hud_preview_lightbox_open(cx),
+                        "GamepadCommand::Back must close HUD preview lightbox"
+                    );
+                    assert!(
+                        matches!(
+                            navigation.read(cx).popup,
+                            ActivePopup::GameSettings {
+                                initial_tab: GameSettingTab::Compat,
+                                ..
+                            }
+                        ),
+                        "Closing lightbox with Back must NOT close GameSettingsModal behind it"
+                    );
+
+                    cx.quit();
+                });
+            })
+            .detach();
+        });
+}

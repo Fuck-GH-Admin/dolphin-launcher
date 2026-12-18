@@ -18,7 +18,7 @@ use dolphin_gamepad::{
     Direction, GamepadCommand, GamepadFocusGate, GamepadServiceEvent, InputMode,
 };
 use dolphin_gamepad_ui_ctrl::GamepadSurface;
-use dolphin_ui_sfx::UiSfxEngine;
+use dolphin_ui_sfx::{UiSfxEngine, UiSfxKind};
 use dolphin_video_player::VideoOverlayPhase;
 
 use crate::UiSfxGlobal;
@@ -53,6 +53,27 @@ fn is_gamepad_top_modal(nav: &NavigationEntity) -> bool {
         )
 }
 
+fn collect_prewarm_background_paths(lib: &dolphin_app_state::LibraryState) -> Vec<String> {
+    let mut paths = Vec::new();
+    for card in &lib.installs {
+        if let Some(path) = &card.background_image_path
+            && !path.trim().is_empty()
+            && !paths.contains(path)
+        {
+            paths.push(path.clone());
+        }
+    }
+    for game in &lib.catalog {
+        if let Some(path) = &game.background_image_path
+            && !path.trim().is_empty()
+            && !paths.contains(path)
+        {
+            paths.push(path.clone());
+        }
+    }
+    paths
+}
+
 /// Root view assembling Layer 0 through Layer 7 of Dolphin Launcher.
 pub struct RootShell {
     _backend: Arc<dyn LauncherBackend>,
@@ -78,6 +99,7 @@ pub struct RootShell {
     gamepad_gate: Arc<GamepadFocusGate>,
     gamepad_task: Option<Task<()>>,
     displayed_gamepad_mode: bool,
+    last_displayed_gamepad_mode: bool,
     video_transitions_enabled: bool,
     video_overlay: VideoOverlayHost,
 }
@@ -282,17 +304,20 @@ impl RootShell {
             .sync_running_state(session.read(cx).running_state)
             .unwrap_or(false);
         let gamepad_gate = Arc::new(GamepadFocusGate::new(true, initial_focus_active));
-        let initial_image_path = {
+        let (initial_image_path, initial_prewarm_paths) = {
             let lib = library.read(cx);
-            lib.active_install()
+            let initial_image_path = lib
+                .active_install()
                 .and_then(|c| c.background_image_path.clone())
                 .or_else(|| {
                     lib.active_catalog_entry()
                         .and_then(|e| e.background_image_path.clone())
-                })
+                });
+            (initial_image_path, collect_prewarm_background_paths(lib))
         };
         background_stage.update(cx, |stage, cx| {
             stage.set_background_image(initial_image_path, cx);
+            stage.prewarm_background_images(initial_prewarm_paths.clone(), cx);
         });
 
         if library.read(cx).installs.is_empty() {
@@ -305,8 +330,9 @@ impl RootShell {
         let bg_stage_for_lib = background_stage.clone();
         let nav_for_lib = navigation.clone();
         let mut prev_had_installs = !library.read(cx).installs.is_empty();
+        let mut last_prewarm_paths = initial_prewarm_paths;
         cx.observe(&library, move |_this, lib_entity, cx| {
-            let (image_path, has_installs) = {
+            let (image_path, has_installs, prewarm_paths) = {
                 let lib = lib_entity.read(cx);
                 let active_card = lib.active_install();
                 let image_path = active_card
@@ -315,7 +341,11 @@ impl RootShell {
                         lib.active_catalog_entry()
                             .and_then(|e| e.background_image_path.clone())
                     });
-                (image_path, !lib.installs.is_empty())
+                (
+                    image_path,
+                    !lib.installs.is_empty(),
+                    collect_prewarm_background_paths(lib),
+                )
             };
             if prev_had_installs && !has_installs {
                 nav_for_lib.update(cx, |nav, cx| {
@@ -326,8 +356,15 @@ impl RootShell {
                 });
             }
             prev_had_installs = has_installs;
+            let prewarm_changed = prewarm_paths != last_prewarm_paths;
+            if prewarm_changed {
+                last_prewarm_paths = prewarm_paths.clone();
+            }
             bg_stage_for_lib.update(cx, |stage, cx| {
                 stage.set_background_image(image_path, cx);
+                if prewarm_changed {
+                    stage.prewarm_background_images(prewarm_paths, cx);
+                }
             });
             cx.notify();
         })
@@ -508,6 +545,7 @@ impl RootShell {
             gamepad_gate,
             gamepad_task: None,
             displayed_gamepad_mode,
+            last_displayed_gamepad_mode: displayed_gamepad_mode,
             video_transitions_enabled,
             video_overlay,
         }
@@ -723,6 +761,18 @@ impl RootShell {
             cx.notify();
         }
 
+        if self.global_hud.read(cx).is_hud_preview_lightbox_open(cx) {
+            if cmd == GamepadCommand::Back {
+                self.global_hud
+                    .update(cx, |hud, cx| hud.close_hud_preview_lightbox(cx));
+                crate::play_ui_sfx(cx, UiSfxKind::Back);
+                let overlay = self.last_active_overlay.clone();
+                self.focus_active_overlay(&overlay, window, cx);
+                cx.notify();
+            }
+            return true;
+        }
+
         if !self._session.read(cx).global_settings.setup_completed {
             return self
                 .setup_screen
@@ -868,6 +918,11 @@ impl RootShell {
                 .update(cx, |v, cx| v.handle_gamepad_command(cmd, window, cx));
             if let Some((install_id, game_id)) = outcome.selected_game {
                 if let Some(id) = install_id {
+                    self._library.update(cx, |lib, cx| {
+                        if lib.select_install_optimistic(&id) {
+                            cx.notify();
+                        }
+                    });
                     let backend = Arc::clone(&self._backend);
                     cx.spawn(async move |_, _| {
                         let _ = backend.select_install(&id).await;
@@ -1092,6 +1147,9 @@ impl Render for RootShell {
             ActiveOverlay::None
         };
 
+        let mode_switched = self.displayed_gamepad_mode != self.last_displayed_gamepad_mode;
+        self.last_displayed_gamepad_mode = self.displayed_gamepad_mode;
+
         let stale_input_focus = self
             .global_hud
             .read(cx)
@@ -1101,9 +1159,15 @@ impl Render for RootShell {
         let transfer_to_gamepad = self.displayed_gamepad_mode
             && current_overlay == ActiveOverlay::None
             && self.focus_handle.is_focused(window);
-        if current_overlay != self.last_active_overlay
+        let transfer_to_classic = !self.displayed_gamepad_mode
+            && current_overlay == ActiveOverlay::None
+            && !self.global_hud.read(cx).is_drawer_open()
+            && !self.focus_handle.contains_focused(window, cx);
+        if mode_switched
+            || current_overlay != self.last_active_overlay
             || stale_input_focus
             || transfer_to_gamepad
+            || transfer_to_classic
             || window.focused(cx).is_none()
         {
             self.last_active_overlay = current_overlay.clone();
