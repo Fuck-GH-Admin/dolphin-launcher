@@ -1201,8 +1201,8 @@ mod tests {
     fn settings_state_tracks_locale_ui_scale_and_font_size_diffs() {
         let mut state = LauncherSettingsState::default();
         assert_eq!(state.locale(), "en_US");
-        assert_eq!(state.ui_scale(), dolphin_domain::UiScale::Default100);
-        assert_eq!(state.font_size(), dolphin_domain::FontSize::Default);
+        assert_eq!(state.ui_scale(), dolphin_domain::UiScale::DEFAULT);
+        assert_eq!(state.font_size(), dolphin_domain::FontSize::DEFAULT);
 
         assert_eq!(state.set_locale("en_US"), None);
         assert_eq!(
@@ -1214,40 +1214,44 @@ mod tests {
         );
         assert_eq!(state.locale(), "id_ID");
 
-        assert_eq!(state.set_ui_scale(dolphin_domain::UiScale::Default100), None);
+        assert_eq!(state.set_ui_scale(dolphin_domain::UiScale::DEFAULT), None);
+        let scale_85 = dolphin_domain::UiScale::from_percent(85);
         assert_eq!(
-            state.set_ui_scale(dolphin_domain::UiScale::Compact85),
+            state.set_ui_scale(scale_85),
             Some(GlobalSettingsPatch {
-                ui_scale: Some(dolphin_domain::UiScale::Compact85),
+                ui_scale: Some(scale_85),
                 ..Default::default()
             })
         );
-        assert_eq!(state.ui_scale(), dolphin_domain::UiScale::Compact85);
+        assert_eq!(state.ui_scale(), scale_85);
 
-        assert_eq!(state.set_font_size(dolphin_domain::FontSize::Default), None);
+        assert_eq!(state.set_font_size(dolphin_domain::FontSize::DEFAULT), None);
+        let font_115 = dolphin_domain::FontSize::from_percent(115);
         assert_eq!(
-            state.set_font_size(dolphin_domain::FontSize::Large),
+            state.set_font_size(font_115),
             Some(GlobalSettingsPatch {
-                font_size: Some(dolphin_domain::FontSize::Large),
+                font_size: Some(font_115),
                 ..Default::default()
             })
         );
-        assert_eq!(state.font_size(), dolphin_domain::FontSize::Large);
+        assert_eq!(state.font_size(), font_115);
 
+        let scale_175 = dolphin_domain::UiScale::from_percent(175);
+        let font_140 = dolphin_domain::FontSize::from_percent(140);
         let next = GlobalSettings {
             locale: "ja_JP".into(),
-            ui_scale: dolphin_domain::UiScale::XLarge125,
-            font_size: dolphin_domain::FontSize::ExtraLarge,
+            ui_scale: scale_175,
+            font_size: font_140,
             ..state.last_synced_settings().clone()
         };
         let diff = state
             .sync_from_session(&next)
             .expect("should detect locale, ui_scale, and font_size diff");
         assert_eq!(diff.locale.as_deref(), Some("ja_JP"));
-        assert_eq!(diff.ui_scale, Some(dolphin_domain::UiScale::XLarge125));
-        assert_eq!(diff.font_size, Some(dolphin_domain::FontSize::ExtraLarge));
+        assert_eq!(diff.ui_scale, Some(scale_175));
+        assert_eq!(diff.font_size, Some(font_140));
         assert_eq!(state.locale(), "ja_JP");
-        assert_eq!(state.ui_scale(), dolphin_domain::UiScale::XLarge125);
-        assert_eq!(state.font_size(), dolphin_domain::FontSize::ExtraLarge);
+        assert_eq!(state.ui_scale(), scale_175);
+        assert_eq!(state.font_size(), font_140);
     }
 }

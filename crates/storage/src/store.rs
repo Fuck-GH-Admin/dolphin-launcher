@@ -144,72 +144,116 @@ impl From<PersistedLibraryLayoutMode> for dolphin_domain::LibraryLayoutMode {
     }
 }
 
-/// Persisted UI display scale preset serialized in `config.json`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PersistedUiScale {
-    Compact85,
-    Small90,
-    #[default]
-    Default100,
-    Large110,
-    XLarge125,
+/// Persisted UI display scale serialized in `config.json` as an integer percentage (`50`–`200`),
+/// while staying backward-compatible with legacy string preset values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PersistedUiScale(pub u16);
+
+impl Default for PersistedUiScale {
+    fn default() -> Self {
+        Self(UiScale::DEFAULT_PERCENT)
+    }
+}
+
+impl Serialize for PersistedUiScale {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u16(UiScale::from_percent(self.0).percent())
+    }
+}
+
+impl<'de> Deserialize<'de> for PersistedUiScale {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum RawUiScale {
+            Percent(u16),
+            Legacy(String),
+        }
+        match RawUiScale::deserialize(deserializer)? {
+            RawUiScale::Percent(p) => Ok(Self(UiScale::from_percent(p).percent())),
+            RawUiScale::Legacy(raw) => {
+                let pct = match raw.trim().to_ascii_lowercase().as_str() {
+                    "compact85" | "compact_85" => 85,
+                    "small90" | "small_90" => 90,
+                    "default100" | "default_100" | "default" => 100,
+                    "large110" | "large_110" => 110,
+                    "xlarge125" | "x_large125" | "x_large_125" => 125,
+                    other => other
+                        .trim_end_matches('%')
+                        .parse::<u16>()
+                        .unwrap_or(UiScale::DEFAULT_PERCENT),
+                };
+                Ok(Self(UiScale::from_percent(pct).percent()))
+            }
+        }
+    }
 }
 
 impl From<UiScale> for PersistedUiScale {
     fn from(value: UiScale) -> Self {
-        match value {
-            UiScale::Compact85 => Self::Compact85,
-            UiScale::Small90 => Self::Small90,
-            UiScale::Default100 => Self::Default100,
-            UiScale::Large110 => Self::Large110,
-            UiScale::XLarge125 => Self::XLarge125,
-        }
+        Self(value.percent())
     }
 }
 
 impl From<PersistedUiScale> for UiScale {
     fn from(value: PersistedUiScale) -> Self {
-        match value {
-            PersistedUiScale::Compact85 => Self::Compact85,
-            PersistedUiScale::Small90 => Self::Small90,
-            PersistedUiScale::Default100 => Self::Default100,
-            PersistedUiScale::Large110 => Self::Large110,
-            PersistedUiScale::XLarge125 => Self::XLarge125,
+        Self::from_percent(value.0)
+    }
+}
+
+/// Persisted UI font size serialized in `config.json` as an integer percentage (`50`–`200`),
+/// while staying backward-compatible with legacy string preset values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PersistedFontSize(pub u16);
+
+impl Default for PersistedFontSize {
+    fn default() -> Self {
+        Self(FontSize::DEFAULT_PERCENT)
+    }
+}
+
+impl Serialize for PersistedFontSize {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u16(FontSize::from_percent(self.0).percent())
+    }
+}
+
+impl<'de> Deserialize<'de> for PersistedFontSize {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum RawFontSize {
+            Percent(u16),
+            Legacy(String),
+        }
+        match RawFontSize::deserialize(deserializer)? {
+            RawFontSize::Percent(p) => Ok(Self(FontSize::from_percent(p).percent())),
+            RawFontSize::Legacy(raw) => {
+                let pct = match raw.trim().to_ascii_lowercase().as_str() {
+                    "small" => 90,
+                    "default" => 100,
+                    "large" => 110,
+                    "extra_large" | "xl" => 125,
+                    other => other
+                        .trim_end_matches('%')
+                        .parse::<u16>()
+                        .unwrap_or(FontSize::DEFAULT_PERCENT),
+                };
+                Ok(Self(FontSize::from_percent(pct).percent()))
+            }
         }
     }
 }
 
-/// Persisted UI font size preset serialized in `config.json`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PersistedFontSize {
-    Small,
-    #[default]
-    Default,
-    Large,
-    ExtraLarge,
-}
-
 impl From<FontSize> for PersistedFontSize {
     fn from(value: FontSize) -> Self {
-        match value {
-            FontSize::Small => Self::Small,
-            FontSize::Default => Self::Default,
-            FontSize::Large => Self::Large,
-            FontSize::ExtraLarge => Self::ExtraLarge,
-        }
+        Self(value.percent())
     }
 }
 
 impl From<PersistedFontSize> for FontSize {
     fn from(value: PersistedFontSize) -> Self {
-        match value {
-            PersistedFontSize::Small => Self::Small,
-            PersistedFontSize::Default => Self::Default,
-            PersistedFontSize::Large => Self::Large,
-            PersistedFontSize::ExtraLarge => Self::ExtraLarge,
-        }
+        Self::from_percent(value.0)
     }
 }
 
@@ -297,8 +341,8 @@ impl Default for PersistedGlobalSettings {
             show_navigation_guide: true,
             show_brand_logo: true,
             library_layout: PersistedLibraryLayoutMode::Grid,
-            ui_scale: PersistedUiScale::Default100,
-            font_size: PersistedFontSize::Default,
+            ui_scale: PersistedUiScale::default(),
+            font_size: PersistedFontSize::default(),
             update_channel: None,
             auto_check_updates: true,
             steamgriddb_api_key: String::new(),
@@ -1061,18 +1105,39 @@ mod tests {
         let legacy: ConfigFileSchema =
             serde_json::from_str(legacy_json).expect("deserialize legacy config");
         let legacy_domain = legacy.global.to_domain();
-        assert_eq!(legacy_domain.ui_scale, dolphin_domain::UiScale::Default100);
-        assert_eq!(legacy_domain.font_size, dolphin_domain::FontSize::Default);
+        assert_eq!(legacy_domain.ui_scale, dolphin_domain::UiScale::DEFAULT);
+        assert_eq!(legacy_domain.font_size, dolphin_domain::FontSize::DEFAULT);
+
+        // Legacy string preset values still deserialize cleanly
+        let legacy_presets_json =
+            r#"{"schema_version":1,"global":{"ui_scale":"large110","font_size":"extra_large"},"installs":[]}"#;
+        let legacy_presets: ConfigFileSchema =
+            serde_json::from_str(legacy_presets_json).expect("deserialize legacy presets");
+        let legacy_presets_domain = legacy_presets.global.to_domain();
+        assert_eq!(
+            legacy_presets_domain.ui_scale,
+            dolphin_domain::UiScale::from_percent(110)
+        );
+        assert_eq!(
+            legacy_presets_domain.font_size,
+            dolphin_domain::FontSize::from_percent(125)
+        );
 
         let mut domain = legacy_domain;
-        domain.ui_scale = dolphin_domain::UiScale::Large110;
-        domain.font_size = dolphin_domain::FontSize::ExtraLarge;
+        domain.ui_scale = dolphin_domain::UiScale::from_percent(165);
+        domain.font_size = dolphin_domain::FontSize::from_percent(75);
         let persisted = PersistedGlobalSettings::from(&domain);
         let serialized = serde_json::to_string(&persisted).expect("serialize");
         let decoded: PersistedGlobalSettings =
             serde_json::from_str(&serialized).expect("deserialize");
         let roundtrip = decoded.to_domain();
-        assert_eq!(roundtrip.ui_scale, dolphin_domain::UiScale::Large110);
-        assert_eq!(roundtrip.font_size, dolphin_domain::FontSize::ExtraLarge);
+        assert_eq!(
+            roundtrip.ui_scale,
+            dolphin_domain::UiScale::from_percent(165)
+        );
+        assert_eq!(
+            roundtrip.font_size,
+            dolphin_domain::FontSize::from_percent(75)
+        );
     }
 }

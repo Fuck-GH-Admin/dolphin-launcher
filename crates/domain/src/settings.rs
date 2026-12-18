@@ -387,76 +387,137 @@ impl LibraryLayoutMode {
     }
 }
 
-/// Global UI display scale preset.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum UiScale {
-    Compact85,
-    Small90,
-    #[default]
-    Default100,
-    Large110,
-    XLarge125,
-}
+/// Global UI display scale percentage (`50%`–`200%` in `5%` steps, default `100%`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UiScale(u16);
 
 impl UiScale {
-    pub const ALL: [Self; 5] = [
-        Self::Compact85,
-        Self::Small90,
-        Self::Default100,
-        Self::Large110,
-        Self::XLarge125,
-    ];
+    pub const MIN_PERCENT: u16 = 50;
+    pub const MAX_PERCENT: u16 = 200;
+    pub const STEP_PERCENT: u16 = 5;
+    pub const DEFAULT_PERCENT: u16 = 100;
+    pub const DEFAULT: Self = Self(Self::DEFAULT_PERCENT);
+
+    /// Creates a `UiScale` clamped to `50..=200` and snapped to the nearest `5%` step.
+    pub const fn from_percent(percent: u16) -> Self {
+        let clamped = if percent < Self::MIN_PERCENT {
+            Self::MIN_PERCENT
+        } else if percent > Self::MAX_PERCENT {
+            Self::MAX_PERCENT
+        } else {
+            percent
+        };
+        let snapped = ((clamped + Self::STEP_PERCENT / 2) / Self::STEP_PERCENT) * Self::STEP_PERCENT;
+        let final_pct = if snapped < Self::MIN_PERCENT {
+            Self::MIN_PERCENT
+        } else if snapped > Self::MAX_PERCENT {
+            Self::MAX_PERCENT
+        } else {
+            snapped
+        };
+        Self(final_pct)
+    }
+
+    pub const fn percent(self) -> u16 {
+        self.0
+    }
 
     pub const fn factor(self) -> f32 {
-        match self {
-            Self::Compact85 => 0.85,
-            Self::Small90 => 0.90,
-            Self::Default100 => 1.00,
-            Self::Large110 => 1.10,
-            Self::XLarge125 => 1.25,
-        }
+        self.0 as f32 / 100.0
     }
 
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Compact85 => "85%",
-            Self::Small90 => "90%",
-            Self::Default100 => "100%",
-            Self::Large110 => "110%",
-            Self::XLarge125 => "125%",
-        }
+    pub const fn is_default(self) -> bool {
+        self.0 == Self::DEFAULT_PERCENT
+    }
+
+    /// Steps by `delta_steps * 5%`, clamped to `50%..=200%`.
+    pub const fn step(self, delta_steps: i16) -> Self {
+        let next = self.0 as i32 + (delta_steps as i32) * (Self::STEP_PERCENT as i32);
+        let clamped = if next < Self::MIN_PERCENT as i32 {
+            Self::MIN_PERCENT
+        } else if next > Self::MAX_PERCENT as i32 {
+            Self::MAX_PERCENT
+        } else {
+            next as u16
+        };
+        Self::from_percent(clamped)
+    }
+
+    pub fn label(self) -> String {
+        format!("{}%", self.0)
     }
 }
 
-/// Global UI font size preset.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum FontSize {
-    Small,
-    #[default]
-    Default,
-    Large,
-    ExtraLarge,
+impl Default for UiScale {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
 }
+
+/// Global UI font size percentage (`50%`–`200%` in `5%` steps, default `100%`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FontSize(u16);
 
 impl FontSize {
-    pub const ALL: [Self; 4] = [Self::Small, Self::Default, Self::Large, Self::ExtraLarge];
+    pub const MIN_PERCENT: u16 = 50;
+    pub const MAX_PERCENT: u16 = 200;
+    pub const STEP_PERCENT: u16 = 5;
+    pub const DEFAULT_PERCENT: u16 = 100;
+    pub const DEFAULT: Self = Self(Self::DEFAULT_PERCENT);
 
-    pub const fn factor(self) -> f32 {
-        match self {
-            Self::Small => 0.90,
-            Self::Default => 1.00,
-            Self::Large => 1.12,
-            Self::ExtraLarge => 1.25,
-        }
+    /// Creates a `FontSize` clamped to `50..=200` and snapped to the nearest `5%` step.
+    pub const fn from_percent(percent: u16) -> Self {
+        let clamped = if percent < Self::MIN_PERCENT {
+            Self::MIN_PERCENT
+        } else if percent > Self::MAX_PERCENT {
+            Self::MAX_PERCENT
+        } else {
+            percent
+        };
+        let snapped = ((clamped + Self::STEP_PERCENT / 2) / Self::STEP_PERCENT) * Self::STEP_PERCENT;
+        let final_pct = if snapped < Self::MIN_PERCENT {
+            Self::MIN_PERCENT
+        } else if snapped > Self::MAX_PERCENT {
+            Self::MAX_PERCENT
+        } else {
+            snapped
+        };
+        Self(final_pct)
     }
 
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Small => "Small",
-            Self::Default => "Default",
-            Self::Large => "Large",
-            Self::ExtraLarge => "XL",
-        }
+    pub const fn percent(self) -> u16 {
+        self.0
+    }
+
+    pub const fn factor(self) -> f32 {
+        self.0 as f32 / 100.0
+    }
+
+    pub const fn is_default(self) -> bool {
+        self.0 == Self::DEFAULT_PERCENT
+    }
+
+    /// Steps by `delta_steps * 5%`, clamped to `50%..=200%`.
+    pub const fn step(self, delta_steps: i16) -> Self {
+        let next = self.0 as i32 + (delta_steps as i32) * (Self::STEP_PERCENT as i32);
+        let clamped = if next < Self::MIN_PERCENT as i32 {
+            Self::MIN_PERCENT
+        } else if next > Self::MAX_PERCENT as i32 {
+            Self::MAX_PERCENT
+        } else {
+            next as u16
+        };
+        Self::from_percent(clamped)
+    }
+
+    pub fn label(self) -> String {
+        format!("{}%", self.0)
+    }
+}
+
+impl Default for FontSize {
+    fn default() -> Self {
+        Self::DEFAULT
     }
 }
 
@@ -509,8 +570,8 @@ impl Default for GlobalSettings {
             show_navigation_guide: true,
             show_brand_logo: true,
             library_layout: LibraryLayoutMode::Grid,
-            ui_scale: UiScale::Default100,
-            font_size: FontSize::Default,
+            ui_scale: UiScale::DEFAULT,
+            font_size: FontSize::DEFAULT,
             update_channel: UpdateChannel::Beta,
             auto_check_updates: true,
             steamgriddb_api_key: String::new(),
@@ -802,33 +863,35 @@ mod tests {
 
     #[test]
     fn ui_scale_and_font_size_factors_and_defaults() {
-        assert_eq!(UiScale::default(), UiScale::Default100);
-        assert_eq!(UiScale::ALL.len(), 5);
-        assert_eq!(UiScale::Compact85.factor(), 0.85);
-        assert_eq!(UiScale::Small90.factor(), 0.90);
-        assert_eq!(UiScale::Default100.factor(), 1.00);
-        assert_eq!(UiScale::Large110.factor(), 1.10);
-        assert_eq!(UiScale::XLarge125.factor(), 1.25);
-        assert_eq!(UiScale::Compact85.label(), "85%");
-        assert_eq!(UiScale::Small90.label(), "90%");
-        assert_eq!(UiScale::Default100.label(), "100%");
-        assert_eq!(UiScale::Large110.label(), "110%");
-        assert_eq!(UiScale::XLarge125.label(), "125%");
+        assert_eq!(UiScale::default(), UiScale::DEFAULT);
+        assert_eq!(UiScale::DEFAULT.percent(), 100);
+        assert_eq!(UiScale::DEFAULT.factor(), 1.00);
+        assert_eq!(UiScale::from_percent(50).factor(), 0.50);
+        assert_eq!(UiScale::from_percent(200).factor(), 2.00);
+        assert_eq!(UiScale::from_percent(10).percent(), 50);
+        assert_eq!(UiScale::from_percent(250).percent(), 200);
+        assert_eq!(UiScale::from_percent(103).percent(), 105);
+        assert_eq!(UiScale::DEFAULT.step(1).percent(), 105);
+        assert_eq!(UiScale::DEFAULT.step(-1).percent(), 95);
+        assert_eq!(UiScale::from_percent(50).step(-1).percent(), 50);
+        assert_eq!(UiScale::from_percent(200).step(1).percent(), 200);
+        assert_eq!(UiScale::from_percent(125).label(), "125%");
 
-        assert_eq!(FontSize::default(), FontSize::Default);
-        assert_eq!(FontSize::ALL.len(), 4);
-        assert_eq!(FontSize::Small.factor(), 0.90);
-        assert_eq!(FontSize::Default.factor(), 1.00);
-        assert_eq!(FontSize::Large.factor(), 1.12);
-        assert_eq!(FontSize::ExtraLarge.factor(), 1.25);
-        assert_eq!(FontSize::Small.label(), "Small");
-        assert_eq!(FontSize::Default.label(), "Default");
-        assert_eq!(FontSize::Large.label(), "Large");
-        assert_eq!(FontSize::ExtraLarge.label(), "XL");
+        assert_eq!(FontSize::default(), FontSize::DEFAULT);
+        assert_eq!(FontSize::DEFAULT.percent(), 100);
+        assert_eq!(FontSize::DEFAULT.factor(), 1.00);
+        assert_eq!(FontSize::from_percent(50).factor(), 0.50);
+        assert_eq!(FontSize::from_percent(200).factor(), 2.00);
+        assert_eq!(FontSize::from_percent(12).percent(), 50);
+        assert_eq!(FontSize::from_percent(280).percent(), 200);
+        assert_eq!(FontSize::from_percent(112).percent(), 110);
+        assert_eq!(FontSize::DEFAULT.step(2).percent(), 110);
+        assert_eq!(FontSize::DEFAULT.step(-2).percent(), 90);
+        assert_eq!(FontSize::from_percent(135).label(), "135%");
 
         let defaults = GlobalSettings::default();
-        assert_eq!(defaults.ui_scale, UiScale::Default100);
-        assert_eq!(defaults.font_size, FontSize::Default);
+        assert_eq!(defaults.ui_scale, UiScale::DEFAULT);
+        assert_eq!(defaults.font_size, FontSize::DEFAULT);
 
         let patch = GlobalSettingsPatch::default();
         assert_eq!(patch.ui_scale, None);

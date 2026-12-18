@@ -14,8 +14,8 @@ use dolphin_backend_api::LauncherBackend;
 use dolphin_components::select_dropdown::SelectDropdown;
 use dolphin_components::text_input::TextInput;
 use dolphin_components::{
-    ActiveLocale, AppLocale, Button, ButtonSize, ButtonTone, DesignTokens, LocaleExt, ThemeExt,
-    ToggleSwitch,
+    ActiveLocale, AppLocale, Button, ButtonSize, ButtonTone, DesignTokens, LocaleExt,
+    SteppedSlider, ThemeExt, ToggleSwitch,
 };
 use dolphin_domain::{
     AfterLaunchAction, AppUpdateOperationState, AppUpdateStatus, DolphinHudHealth,
@@ -485,6 +485,8 @@ pub struct SettingsPanel {
 
     gamepad_mode_ui_toggle: Entity<ToggleSwitch>,
     language_dropdown: Entity<SelectDropdown<AppLocale>>,
+    ui_scale_slider: Entity<SteppedSlider>,
+    font_size_slider: Entity<SteppedSlider>,
     ui_sound_effects_toggle: Entity<ToggleSwitch>,
     startup_video_toggle: Entity<ToggleSwitch>,
     navigation_guide_toggle: Entity<ToggleSwitch>,
@@ -535,6 +537,44 @@ impl SettingsPanel {
                 });
             }));
             dd
+        });
+        let ui_scale_slider = cx.new(|_| {
+            let weak = panel_weak.clone();
+            SteppedSlider::new(
+                "gp_set_ui_scale",
+                UiScale::MIN_PERCENT,
+                UiScale::MAX_PERCENT,
+                UiScale::STEP_PERCENT,
+                UiScale::DEFAULT_PERCENT,
+                initial_settings.ui_scale.percent(),
+            )
+            .on_change(move |percent, cx| {
+                let chosen = UiScale::from_percent(percent);
+                let _ = weak.update(cx, |this, cx| {
+                    this.active_zone = SettingsFocusZone::Content;
+                    this.focused_row = Some(SettingsRow::UiScale);
+                    this.apply_ui_scale_selection(chosen, cx);
+                });
+            })
+        });
+        let font_size_slider = cx.new(|_| {
+            let weak = panel_weak.clone();
+            SteppedSlider::new(
+                "gp_set_font_size",
+                FontSize::MIN_PERCENT,
+                FontSize::MAX_PERCENT,
+                FontSize::STEP_PERCENT,
+                FontSize::DEFAULT_PERCENT,
+                initial_settings.font_size.percent(),
+            )
+            .on_change(move |percent, cx| {
+                let chosen = FontSize::from_percent(percent);
+                let _ = weak.update(cx, |this, cx| {
+                    this.active_zone = SettingsFocusZone::Content;
+                    this.focused_row = Some(SettingsRow::FontSize);
+                    this.apply_font_size_selection(chosen, cx);
+                });
+            })
         });
         let gamepad_mode_ui_toggle =
             cx.new(|_| ToggleSwitch::new(initial_settings.gamepad_mode_ui));
@@ -683,6 +723,8 @@ impl SettingsPanel {
             inline_prompt_choice: 0,
             gamepad_mode_ui_toggle,
             language_dropdown,
+            ui_scale_slider,
+            font_size_slider,
             ui_sound_effects_toggle,
             startup_video_toggle,
             navigation_guide_toggle,
@@ -1373,24 +1415,12 @@ impl SettingsPanel {
     ) {
         match row {
             SettingsRow::UiScale => {
-                let current = self.state.ui_scale();
-                let idx = UiScale::ALL
-                    .iter()
-                    .position(|&s| s == current)
-                    .unwrap_or(2) as isize;
-                let next_idx =
-                    (idx + isize::from(delta)).clamp(0, UiScale::ALL.len() as isize - 1) as usize;
-                self.set_ui_scale(UiScale::ALL[next_idx], cx);
+                let next = self.state.ui_scale().step(i16::from(delta));
+                self.set_ui_scale(next, cx);
             }
             SettingsRow::FontSize => {
-                let current = self.state.font_size();
-                let idx = FontSize::ALL
-                    .iter()
-                    .position(|&s| s == current)
-                    .unwrap_or(1) as isize;
-                let next_idx =
-                    (idx + isize::from(delta)).clamp(0, FontSize::ALL.len() as isize - 1) as usize;
-                self.set_font_size(FontSize::ALL[next_idx], cx);
+                let next = self.state.font_size().step(i16::from(delta));
+                self.set_font_size(next, cx);
             }
             SettingsRow::AfterLaunch => {
                 let options = after_launch_options();
@@ -1454,16 +1484,10 @@ impl SettingsPanel {
                 cx.notify();
             }
             SettingsRow::UiScale => {
-                let current = self.state.ui_scale();
-                let idx = UiScale::ALL.iter().position(|&s| s == current).unwrap_or(2);
-                let next_idx = (idx + 1) % UiScale::ALL.len();
-                self.set_ui_scale(UiScale::ALL[next_idx], cx);
+                self.set_ui_scale(UiScale::DEFAULT, cx);
             }
             SettingsRow::FontSize => {
-                let current = self.state.font_size();
-                let idx = FontSize::ALL.iter().position(|&s| s == current).unwrap_or(1);
-                let next_idx = (idx + 1) % FontSize::ALL.len();
-                self.set_font_size(FontSize::ALL[next_idx], cx);
+                self.set_font_size(FontSize::DEFAULT, cx);
             }
             SettingsRow::UiSoundEffects => {
                 let next = !self.ui_sound_effects_toggle.read(cx).checked;
@@ -1869,6 +1893,16 @@ impl SettingsPanel {
                     dd.set_selected_index(idx, cx);
                 });
             }
+            if let Some(ui_scale) = diff.ui_scale {
+                self.ui_scale_slider.update(cx, |s, cx| {
+                    s.set_value(ui_scale.percent(), cx);
+                });
+            }
+            if let Some(font_size) = diff.font_size {
+                self.font_size_slider.update(cx, |s, cx| {
+                    s.set_value(font_size.percent(), cx);
+                });
+            }
             if let Some(allow) = diff.allow_downloads_while_playing {
                 self.allow_downloads_while_playing_toggle.update(cx, |t, cx| {
                     t.checked = allow;
@@ -1989,6 +2023,13 @@ impl SettingsPanel {
     }
 
     fn set_ui_scale(&mut self, scale: UiScale, cx: &mut Context<Self>) {
+        self.ui_scale_slider.update(cx, |s, cx| {
+            s.set_value(scale.percent(), cx);
+        });
+        self.apply_ui_scale_selection(scale, cx);
+    }
+
+    fn apply_ui_scale_selection(&mut self, scale: UiScale, cx: &mut Context<Self>) {
         let Some(patch) = self.state.set_ui_scale(scale) else {
             return;
         };
@@ -2002,6 +2043,13 @@ impl SettingsPanel {
     }
 
     fn set_font_size(&mut self, size: FontSize, cx: &mut Context<Self>) {
+        self.font_size_slider.update(cx, |s, cx| {
+            s.set_value(size.percent(), cx);
+        });
+        self.apply_font_size_selection(size, cx);
+    }
+
+    fn apply_font_size_selection(&mut self, size: FontSize, cx: &mut Context<Self>) {
         let Some(patch) = self.state.set_font_size(size) else {
             return;
         };
@@ -3438,33 +3486,6 @@ impl SettingsPanel {
             .into_any_element(),
         );
 
-        let active_ui_scale = self.state.ui_scale();
-        let mut ui_scale_pills = div()
-            .p(t.scale.space_xxs())
-            .rounded(t.radius.md)
-            .bg(t.colors.bg_input)
-            .border_1()
-            .border_color(t.colors.border_subtle)
-            .flex()
-            .items_center()
-            .self_start()
-            .gap(t.scale.space_xxs());
-        for scale in UiScale::ALL {
-            let active = active_ui_scale == scale;
-            ui_scale_pills = ui_scale_pills.child(
-                Button::new(scale.label())
-                    .id(format!("gp_set_ui_scale_{}", scale.label().trim_end_matches('%')))
-                    .tone(if active {
-                        ButtonTone::Primary
-                    } else {
-                        ButtonTone::Ghost
-                    })
-                    .size(ButtonSize::Sm)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_ui_scale(scale, cx);
-                    })),
-            );
-        }
         items.push(
             self.row_container(
                 "gp_set_row_ui_scale",
@@ -3488,43 +3509,10 @@ impl SettingsPanel {
                     .text_color(t.colors.text_muted)
                     .child(cx.tr("settings.general_ui_scale_desc")),
             )
-            .child(ui_scale_pills)
+            .child(self.ui_scale_slider.clone())
             .into_any_element(),
         );
 
-        let active_font_size = self.state.font_size();
-        let mut font_size_pills = div()
-            .p(t.scale.space_xxs())
-            .rounded(t.radius.md)
-            .bg(t.colors.bg_input)
-            .border_1()
-            .border_color(t.colors.border_subtle)
-            .flex()
-            .items_center()
-            .self_start()
-            .gap(t.scale.space_xxs());
-        for size in FontSize::ALL {
-            let active = active_font_size == size;
-            let (label_key, id_suffix) = match size {
-                FontSize::Small => ("settings.general_font_size_small", "small"),
-                FontSize::Default => ("settings.general_font_size_default", "default"),
-                FontSize::Large => ("settings.general_font_size_large", "large"),
-                FontSize::ExtraLarge => ("settings.general_font_size_xl", "xl"),
-            };
-            font_size_pills = font_size_pills.child(
-                Button::new(cx.tr(label_key))
-                    .id(format!("gp_set_font_size_{id_suffix}"))
-                    .tone(if active {
-                        ButtonTone::Primary
-                    } else {
-                        ButtonTone::Ghost
-                    })
-                    .size(ButtonSize::Sm)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_font_size(size, cx);
-                    })),
-            );
-        }
         items.push(
             self.row_container(
                 "gp_set_row_font_size",
@@ -3548,7 +3536,7 @@ impl SettingsPanel {
                     .text_color(t.colors.text_muted)
                     .child(cx.tr("settings.general_font_size_desc")),
             )
-            .child(font_size_pills)
+            .child(self.font_size_slider.clone())
             .into_any_element(),
         );
 
@@ -7924,6 +7912,7 @@ impl Render for SettingsPanel {
                     svg()
                         .path(cat.icon_path())
                         .size(t.scale.icon_sm())
+                        .flex_shrink_0()
                         .text_color(if is_focused {
                             t.colors.text_on_accent
                         } else if is_active {
@@ -7936,6 +7925,8 @@ impl Render for SettingsPanel {
                     div()
                         .flex_1()
                         .min_w_0()
+                        .whitespace_nowrap()
+                        .overflow_hidden()
                         .text_size(t.typography.sm())
                         .font_weight(if is_active {
                             gpui::FontWeight::BOLD
@@ -10496,73 +10487,111 @@ mod tests {
                     open_test_panel(cx, backend_c, Vec::new(), Vec::new())
                 });
                 cx.update(|cx| {
-                    win.update(cx, |panel, window, cx| {
-                        let scale_idx = panel
-                            .focus_rows(cx)
-                            .iter()
-                            .position(|r| matches!(r, SettingsRow::UiScale))
-                            .expect("UiScale row present");
+                    let (ui_slider, font_slider) = win
+                        .update(cx, |panel, window, cx| {
+                            let scale_idx = panel
+                                .focus_rows(cx)
+                                .iter()
+                                .position(|r| matches!(r, SettingsRow::UiScale))
+                                .expect("UiScale row present");
 
-                        assert!(panel.handle_gamepad_command(
-                            GamepadCommand::Navigate(Direction::Right),
-                            window,
-                            cx
-                        ));
-                        for _ in 0..scale_idx {
+                            assert!(panel.handle_gamepad_command(
+                                GamepadCommand::Navigate(Direction::Right),
+                                window,
+                                cx
+                            ));
+                            for _ in 0..scale_idx {
+                                assert!(panel.handle_gamepad_command(
+                                    GamepadCommand::Navigate(Direction::Down),
+                                    window,
+                                    cx
+                                ));
+                            }
+                            assert_eq!(panel.focused_row.as_ref(), Some(&SettingsRow::UiScale));
+                            assert_eq!(session.read(cx).global_settings.ui_scale, UiScale::DEFAULT);
+
+                            // Step Right: 100% -> 105%
+                            assert!(panel.handle_gamepad_command(
+                                GamepadCommand::Navigate(Direction::Right),
+                                window,
+                                cx
+                            ));
+                            assert_eq!(
+                                session.read(cx).global_settings.ui_scale,
+                                UiScale::from_percent(105)
+                            );
+                            assert_eq!(panel.ui_scale_slider.read(cx).value(), 105);
+
+                            // Step Left twice: 105% -> 100% -> 95%
+                            assert!(panel.handle_gamepad_command(
+                                GamepadCommand::Navigate(Direction::Left),
+                                window,
+                                cx
+                            ));
+                            assert!(panel.handle_gamepad_command(
+                                GamepadCommand::Navigate(Direction::Left),
+                                window,
+                                cx
+                            ));
+                            assert_eq!(
+                                session.read(cx).global_settings.ui_scale,
+                                UiScale::from_percent(95)
+                            );
+
+                            // Confirm resets UI Scale to 100%
+                            assert!(panel.handle_gamepad_command(
+                                GamepadCommand::Confirm,
+                                window,
+                                cx
+                            ));
+                            assert_eq!(session.read(cx).global_settings.ui_scale, UiScale::DEFAULT);
+
+                            // Move down to FontSize and step Right: 100% -> 105%, then Left -> 100%
                             assert!(panel.handle_gamepad_command(
                                 GamepadCommand::Navigate(Direction::Down),
                                 window,
                                 cx
                             ));
-                        }
-                        assert_eq!(panel.focused_row.as_ref(), Some(&SettingsRow::UiScale));
-                        assert_eq!(session.read(cx).global_settings.ui_scale, UiScale::Default100);
+                            assert_eq!(panel.focused_row.as_ref(), Some(&SettingsRow::FontSize));
+                            assert_eq!(
+                                session.read(cx).global_settings.font_size,
+                                FontSize::DEFAULT
+                            );
 
-                        // Step Right: 100% -> 110%
-                        assert!(panel.handle_gamepad_command(
-                            GamepadCommand::Navigate(Direction::Right),
-                            window,
-                            cx
-                        ));
-                        assert_eq!(session.read(cx).global_settings.ui_scale, UiScale::Large110);
+                            assert!(panel.handle_gamepad_command(
+                                GamepadCommand::Navigate(Direction::Right),
+                                window,
+                                cx
+                            ));
+                            assert_eq!(
+                                session.read(cx).global_settings.font_size,
+                                FontSize::from_percent(105)
+                            );
 
-                        // Step Left twice: 110% -> 100% -> 90%
-                        assert!(panel.handle_gamepad_command(
-                            GamepadCommand::Navigate(Direction::Left),
-                            window,
-                            cx
-                        ));
-                        assert!(panel.handle_gamepad_command(
-                            GamepadCommand::Navigate(Direction::Left),
-                            window,
-                            cx
-                        ));
-                        assert_eq!(session.read(cx).global_settings.ui_scale, UiScale::Small90);
+                            assert!(panel.handle_gamepad_command(
+                                GamepadCommand::Navigate(Direction::Left),
+                                window,
+                                cx
+                            ));
+                            assert_eq!(
+                                session.read(cx).global_settings.font_size,
+                                FontSize::DEFAULT
+                            );
+                            (panel.ui_scale_slider.clone(), panel.font_size_slider.clone())
+                        })
+                        .expect("panel update succeeds");
 
-                        // Move down to FontSize and step Right: Default -> Large, then Left -> Default
-                        assert!(panel.handle_gamepad_command(
-                            GamepadCommand::Navigate(Direction::Down),
-                            window,
-                            cx
-                        ));
-                        assert_eq!(panel.focused_row.as_ref(), Some(&SettingsRow::FontSize));
-                        assert_eq!(session.read(cx).global_settings.font_size, FontSize::Default);
-
-                        assert!(panel.handle_gamepad_command(
-                            GamepadCommand::Navigate(Direction::Right),
-                            window,
-                            cx
-                        ));
-                        assert_eq!(session.read(cx).global_settings.font_size, FontSize::Large);
-
-                        assert!(panel.handle_gamepad_command(
-                            GamepadCommand::Navigate(Direction::Left),
-                            window,
-                            cx
-                        ));
-                        assert_eq!(session.read(cx).global_settings.font_size, FontSize::Default);
-                    })
-                    .expect("panel update succeeds");
+                    // Direct slider mouse step_by must update session without re-entrant panic
+                    ui_slider.update(cx, |s, cx| s.step_by(4, cx)); // 100% -> 120%
+                    assert_eq!(
+                        session.read(cx).global_settings.ui_scale,
+                        UiScale::from_percent(120)
+                    );
+                    font_slider.update(cx, |s, cx| s.step_by(-2, cx)); // 100% -> 90%
+                    assert_eq!(
+                        session.read(cx).global_settings.font_size,
+                        FontSize::from_percent(90)
+                    );
                 });
 
                 cx.background_executor()
@@ -10571,20 +10600,34 @@ mod tests {
 
                 let patches = backend.recorded_patches();
                 assert!(
-                    patches.iter().any(|p| p.ui_scale == Some(UiScale::Large110)),
-                    "expected ui_scale: Large110 patch, got {patches:?}"
+                    patches
+                        .iter()
+                        .any(|p| p.ui_scale == Some(UiScale::from_percent(105))),
+                    "expected ui_scale: 105% patch, got {patches:?}"
                 );
                 assert!(
-                    patches.iter().any(|p| p.ui_scale == Some(UiScale::Small90)),
-                    "expected ui_scale: Small90 patch, got {patches:?}"
+                    patches
+                        .iter()
+                        .any(|p| p.ui_scale == Some(UiScale::from_percent(95))),
+                    "expected ui_scale: 95% patch, got {patches:?}"
                 );
                 assert!(
-                    patches.iter().any(|p| p.font_size == Some(FontSize::Large)),
-                    "expected font_size: Large patch, got {patches:?}"
+                    patches
+                        .iter()
+                        .any(|p| p.ui_scale == Some(UiScale::from_percent(120))),
+                    "expected ui_scale: 120% patch, got {patches:?}"
                 );
                 assert!(
-                    patches.iter().any(|p| p.font_size == Some(FontSize::Default)),
-                    "expected font_size: Default patch, got {patches:?}"
+                    patches
+                        .iter()
+                        .any(|p| p.font_size == Some(FontSize::from_percent(105))),
+                    "expected font_size: 105% patch, got {patches:?}"
+                );
+                assert!(
+                    patches
+                        .iter()
+                        .any(|p| p.font_size == Some(FontSize::from_percent(90))),
+                    "expected font_size: 90% patch, got {patches:?}"
                 );
                 cx.update(|cx| cx.quit());
             })

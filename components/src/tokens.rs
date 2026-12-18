@@ -366,6 +366,12 @@ pub struct ScaleTokens {
     pub gamepad_downloads_full_max_height_px: f32,
     pub home_brand_logo_width_px: f32,
     pub home_brand_logo_height_px: f32,
+    pub slider_track_height_px: f32,
+    pub slider_thumb_size_px: f32,
+    pub slider_hit_height_px: f32,
+    pub slider_tick_width_px: f32,
+    pub slider_tick_height_px: f32,
+    pub slider_value_min_width_px: f32,
 }
 
 impl Default for ScaleTokens {
@@ -458,6 +464,12 @@ impl Default for ScaleTokens {
             gamepad_downloads_full_max_height_px: 580.0,
             home_brand_logo_width_px: 352.0,
             home_brand_logo_height_px: 132.0,
+            slider_track_height_px: 6.0,
+            slider_thumb_size_px: 16.0,
+            slider_hit_height_px: 28.0,
+            slider_tick_width_px: 2.0,
+            slider_tick_height_px: 12.0,
+            slider_value_min_width_px: 48.0,
         }
     }
 }
@@ -537,9 +549,11 @@ impl ScaleTokens {
             gamepad_detail_icon_px: base.gamepad_detail_icon_px * ui_scale,
             gamepad_settings_drawer_width_px: (base.gamepad_settings_drawer_width_px * ui_scale)
                 .min(960.0),
-            gamepad_settings_rail_width_px: base.gamepad_settings_rail_width_px * ui_scale,
-            gamepad_notifications_drawer_width_px: base.gamepad_notifications_drawer_width_px
-                * ui_scale,
+            gamepad_settings_rail_width_px: (base.gamepad_settings_rail_width_px * ui_scale)
+                .min(300.0),
+            gamepad_notifications_drawer_width_px: (base.gamepad_notifications_drawer_width_px
+                * ui_scale)
+                .min(560.0),
             gamepad_notifications_drawer_max_height_px:
                 (base.gamepad_notifications_drawer_max_height_px * ui_scale).min(580.0),
             gamepad_overview_audio_card_width_px: base.gamepad_overview_audio_card_width_px
@@ -562,6 +576,12 @@ impl ScaleTokens {
                 .min(640.0),
             home_brand_logo_width_px: base.home_brand_logo_width_px * ui_scale,
             home_brand_logo_height_px: base.home_brand_logo_height_px * ui_scale,
+            slider_track_height_px: (base.slider_track_height_px * ui_scale).max(4.0),
+            slider_thumb_size_px: (base.slider_thumb_size_px * ui_scale).max(12.0),
+            slider_hit_height_px: (base.slider_hit_height_px * ui_scale).max(20.0),
+            slider_tick_width_px: (base.slider_tick_width_px * ui_scale).max(1.5),
+            slider_tick_height_px: (base.slider_tick_height_px * ui_scale).max(8.0),
+            slider_value_min_width_px: base.slider_value_min_width_px * effective_font_scale,
         }
     }
 
@@ -683,6 +703,30 @@ impl ScaleTokens {
 
     pub const fn home_brand_logo_height(&self) -> Pixels {
         px(self.home_brand_logo_height_px)
+    }
+
+    pub const fn slider_track_height(&self) -> Pixels {
+        px(self.slider_track_height_px)
+    }
+
+    pub const fn slider_thumb_size(&self) -> Pixels {
+        px(self.slider_thumb_size_px)
+    }
+
+    pub const fn slider_hit_height(&self) -> Pixels {
+        px(self.slider_hit_height_px)
+    }
+
+    pub const fn slider_tick_width(&self) -> Pixels {
+        px(self.slider_tick_width_px)
+    }
+
+    pub const fn slider_tick_height(&self) -> Pixels {
+        px(self.slider_tick_height_px)
+    }
+
+    pub const fn slider_value_min_width(&self) -> Pixels {
+        px(self.slider_value_min_width_px)
     }
 
     pub const fn gamepad_detail_sheet_min_height(&self) -> Pixels {
@@ -1158,16 +1202,16 @@ impl DesignTokens {
             return Self::default();
         }
         let ui_scale = if ui_scale.is_finite() && ui_scale > 0.0 {
-            ui_scale
+            ui_scale.clamp(0.50, 2.00)
         } else {
             1.0
         };
         let font_scale = if font_scale.is_finite() && font_scale > 0.0 {
-            font_scale
+            font_scale.clamp(0.50, 2.00)
         } else {
             1.0
         };
-        let effective_font_scale = (ui_scale * font_scale).clamp(0.75, 1.60);
+        let effective_font_scale = (ui_scale * font_scale).clamp(0.50, 2.25);
         Self {
             colors: ColorTokens::default(),
             scale: ScaleTokens::scaled(ui_scale, effective_font_scale),
@@ -1521,8 +1565,10 @@ mod tests {
         assert_eq!(small.radius.full, px(9999.0));
         assert_eq!(xlarge.radius.full, px(9999.0));
 
-        // effective_font_scale clamped to [0.75, 1.60]
-        assert!((tiny.typography.body_px - base.typography.body_px * 0.75).abs() < 1e-4);
-        assert!((huge.typography.body_px - base.typography.body_px * 1.60).abs() < 1e-4);
+        // effective_font_scale clamped to [0.50, 2.25] for 50%..=200% sliders
+        assert!((tiny.typography.body_px - base.typography.body_px * 0.50).abs() < 1e-4);
+        assert!((huge.typography.body_px - base.typography.body_px * 2.00).abs() < 1e-4);
+        let max_both = DesignTokens::with_display_scale(2.0, 2.0);
+        assert!((max_both.typography.body_px - base.typography.body_px * 2.25).abs() < 1e-4);
     }
 }

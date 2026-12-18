@@ -65,6 +65,7 @@
   "common.queued": "Queued",
   "common.remove": "Remove",
   "common.repair": "Repair",
+  "common.reset": "Reset",
   "common.resume": "Resume",
   "common.retry": "Retry",
   "common.save": "Save",
