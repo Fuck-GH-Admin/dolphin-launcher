@@ -4,7 +4,7 @@
 use dolphin_components::tokens::{DesignTokens, csd};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Animation, AnimationExt, AnyElement, Bounds, CursorStyle, Decorations, Edges,
+    Animation, AnimationExt, AnyElement, Bounds, ColorExt, CursorStyle, Decorations, Edges,
     InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point,
     ResizeEdge, ResizeRegion, StatefulInteractiveElement, Styled, Tiling, Window, WindowControls,
     div, ease_out_quint, svg,
@@ -166,9 +166,9 @@ pub fn render_top_drag_strip(
             .px(t.scale.space_sm())
             .py(t.scale.space_xxs())
             .rounded(t.radius.full)
-            .bg(t.colors.bg_hud_pill)
+            .bg(t.colors.bg_overlay_dim.opacity(0.48))
             .border_1()
-            .border_color(t.colors.border_subtle)
+            .border_color(t.colors.text_primary.opacity(0.18))
             .flex()
             .items_center()
             .gap(t.scale.space_xs())
@@ -176,13 +176,13 @@ pub fn render_top_drag_strip(
                 svg()
                     .path("icons/grip-horizontal.svg")
                     .size(t.scale.icon_sm())
-                    .text_color(t.colors.text_secondary),
+                    .text_color(t.colors.text_primary),
             )
             .child(
                 div()
                     .text_size(t.typography.xs())
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(t.colors.text_secondary)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(t.colors.text_primary)
                     .child("Drag to Move"),
             )
             .with_animation(
