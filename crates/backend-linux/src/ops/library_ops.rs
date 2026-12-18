@@ -477,7 +477,6 @@ impl LinuxBackend {
                     .ok_or_else(|| BackendError::NotFound(format!("Install '{id}' not found")))?;
 
                 guard.selected_install_id = Some(id.clone());
-                let _ = inner.store.save_atomic(&guard);
 
                 let latest = inner
                     .latest_versions
@@ -492,6 +491,13 @@ impl LinuxBackend {
             };
 
             inner.emit(BackendEvent::InstallSelected(details.clone()));
+            {
+                let guard = inner
+                    .schema
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let _ = inner.store.save_atomic(&guard);
+            }
             Ok(details)
         })
     }

@@ -75,6 +75,17 @@ impl LibraryState {
         self.selected_catalog_game_id = None;
     }
 
+    /// Optimistically selects an existing installation by ID before backend persistence completes.
+    pub fn select_install_optimistic(&mut self, id: &str) -> bool {
+        if self.installs.iter().any(|card| card.id == id) {
+            self.active_install_id = Some(id.to_string());
+            self.selected_catalog_game_id = None;
+            true
+        } else {
+            false
+        }
+    }
+
     /// Selects a catalog game by `game_id` (activating its install if present, or viewing its uninstalled page).
     pub fn select_catalog_game(&mut self, game_id: String) {
         if let Some(card) = self.installs.iter().find(|c| c.game_id == game_id) {
@@ -300,6 +311,38 @@ mod tests {
             &details.version,
             details.latest_version.as_deref().unwrap_or("")
         ));
+    }
+
+    #[test]
+    fn select_install_optimistic_updates_active_install_immediately() {
+        let mut lib = LibraryState::default();
+        lib.set_catalog(vec![GameEntry {
+            id: "g2".into(),
+            title: "Game 2".into(),
+            description: String::new(),
+            icon_url: None,
+            background_image_path: None,
+            overview: dolphin_domain::GameOverviewMetadata::default(),
+            latest_version: "1.0.0".into(),
+            installed: false,
+            download_size_bytes: 0,
+            installed_size_bytes: 0,
+        }]);
+        lib.update_installs(vec![
+            make_card("i1", "g1", 0, None),
+            make_card("i3", "g3", 1, None),
+        ]);
+        lib.select_catalog_game("g2".into());
+        assert_eq!(lib.active_install_id, None);
+        assert_eq!(lib.selected_catalog_game_id.as_deref(), Some("g2"));
+
+        assert!(lib.select_install_optimistic("i3"));
+        assert_eq!(lib.active_install_id.as_deref(), Some("i3"));
+        assert_eq!(lib.selected_catalog_game_id, None);
+
+        assert!(!lib.select_install_optimistic("unknown-id"));
+        assert_eq!(lib.active_install_id.as_deref(), Some("i3"));
+        assert_eq!(lib.selected_catalog_game_id, None);
     }
 
 }

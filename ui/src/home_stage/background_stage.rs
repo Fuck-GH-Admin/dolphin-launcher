@@ -49,6 +49,7 @@ pub struct BackgroundStage {
     uploaded_frames: HashSet<usize>,
     retired_frames: Vec<CachedImageHandle>,
     decode_task: Option<Task<()>>,
+    prewarm_task: Option<Task<()>>,
     crossfade_cleanup_task: Option<Task<()>>,
     detail_focus_active: bool,
     detail_focus_gen: u64,
@@ -68,6 +69,7 @@ impl BackgroundStage {
             uploaded_frames: HashSet::new(),
             retired_frames: Vec::new(),
             decode_task: None,
+            prewarm_task: None,
             crossfade_cleanup_task: None,
             detail_focus_active: false,
             detail_focus_gen: 0,
@@ -119,10 +121,6 @@ impl BackgroundStage {
 
     /// Switches the active background image with seamless crossfade and zoom-settle animation.
     pub fn set_background_image(&mut self, image_path: Option<String>, cx: &mut Context<Self>) {
-        if self.state.image_path() == image_path.as_deref() {
-            return;
-        }
-
         let (path_is_file, has_cached_image) = match image_path.as_deref() {
             Some(path) => (
                 Path::new(path).is_file(),
@@ -130,6 +128,13 @@ impl BackgroundStage {
             ),
             None => (false, false),
         };
+
+        let action = self
+            .state
+            .begin_image_change(image_path, path_is_file, has_cached_image);
+        if matches!(action, BackgroundChangeAction::NoChange) {
+            return;
+        }
 
         self.decode_task = None;
         self.crossfade_cleanup_task = None;
@@ -140,10 +145,7 @@ impl BackgroundStage {
             self.retire_frame_if_uncached(prev);
         }
 
-        match self
-            .state
-            .begin_image_change(image_path, path_is_file, has_cached_image)
-        {
+        match action {
             BackgroundChangeAction::NoChange => {}
             BackgroundChangeAction::ApplyCachedImage { image_path } => {
                 self.active_image = self.image_cache.get(&image_path).cloned();
@@ -204,6 +206,84 @@ impl BackgroundStage {
         }
 
         cx.notify();
+    }
+
+    /// Sequentially pre-decodes candidate background images on a background thread into the LRU cache
+    /// without altering the currently active background image.
+    pub fn prewarm_background_images(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
+        let remaining_slots = MAX_BACKGROUND_IMAGE_CACHE.saturating_sub(self.image_cache.len());
+        if remaining_slots == 0 {
+            return;
+        }
+
+        let mut seen = HashSet::new();
+        let active_path = self.state.image_path();
+        let mut queue = Vec::new();
+        for path in paths {
+            if path.trim().is_empty() || active_path == Some(path.as_str()) {
+                continue;
+            }
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            if self.image_cache.contains_key(&path) || !Path::new(&path).is_file() {
+                continue;
+            }
+            queue.push(path);
+            if queue.len() >= remaining_slots {
+                break;
+            }
+        }
+
+        if queue.is_empty() {
+            return;
+        }
+
+        self.prewarm_task = Some(cx.spawn(async move |entity, cx| {
+            for path in queue {
+                let should_skip = entity
+                    .update(cx, |this, _| {
+                        this.image_cache.contains_key(&path)
+                            || this.image_cache.len() >= MAX_BACKGROUND_IMAGE_CACHE
+                    })
+                    .unwrap_or(true);
+                if should_skip {
+                    continue;
+                }
+
+                let path_for_decode = path.clone();
+                let decoded = cx
+                    .background_executor()
+                    .spawn(async move {
+                        decode_static_image_to_render(Path::new(&path_for_decode))
+                    })
+                    .await;
+
+                let Ok(frame) = decoded else {
+                    continue;
+                };
+
+                let keep_going = entity
+                    .update(cx, |this, _| {
+                        if this.image_cache.contains_key(&path)
+                            || this.image_cache.len() >= MAX_BACKGROUND_IMAGE_CACHE
+                        {
+                            return this.image_cache.len() < MAX_BACKGROUND_IMAGE_CACHE;
+                        }
+                        if let Some((_, old_cached)) = this.image_cache.insert(path, frame) {
+                            this.retire_frame_if_uncached(old_cached);
+                        }
+                        this.image_cache.len() < MAX_BACKGROUND_IMAGE_CACHE
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+            let _ = entity.update(cx, |this, _| {
+                this.prewarm_task = None;
+            });
+        }));
     }
 
     /// Toggles the Layer 0 focus-dim overlay synchronized with Gamepad Detail expand/collapse.

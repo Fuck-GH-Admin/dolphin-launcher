@@ -53,6 +53,27 @@ fn is_gamepad_top_modal(nav: &NavigationEntity) -> bool {
         )
 }
 
+fn collect_prewarm_background_paths(lib: &dolphin_app_state::LibraryState) -> Vec<String> {
+    let mut paths = Vec::new();
+    for card in &lib.installs {
+        if let Some(path) = &card.background_image_path
+            && !path.trim().is_empty()
+            && !paths.contains(path)
+        {
+            paths.push(path.clone());
+        }
+    }
+    for game in &lib.catalog {
+        if let Some(path) = &game.background_image_path
+            && !path.trim().is_empty()
+            && !paths.contains(path)
+        {
+            paths.push(path.clone());
+        }
+    }
+    paths
+}
+
 /// Root view assembling Layer 0 through Layer 7 of Dolphin Launcher.
 pub struct RootShell {
     _backend: Arc<dyn LauncherBackend>,
@@ -282,17 +303,20 @@ impl RootShell {
             .sync_running_state(session.read(cx).running_state)
             .unwrap_or(false);
         let gamepad_gate = Arc::new(GamepadFocusGate::new(true, initial_focus_active));
-        let initial_image_path = {
+        let (initial_image_path, initial_prewarm_paths) = {
             let lib = library.read(cx);
-            lib.active_install()
+            let initial_image_path = lib
+                .active_install()
                 .and_then(|c| c.background_image_path.clone())
                 .or_else(|| {
                     lib.active_catalog_entry()
                         .and_then(|e| e.background_image_path.clone())
-                })
+                });
+            (initial_image_path, collect_prewarm_background_paths(lib))
         };
         background_stage.update(cx, |stage, cx| {
             stage.set_background_image(initial_image_path, cx);
+            stage.prewarm_background_images(initial_prewarm_paths.clone(), cx);
         });
 
         if library.read(cx).installs.is_empty() {
@@ -305,8 +329,9 @@ impl RootShell {
         let bg_stage_for_lib = background_stage.clone();
         let nav_for_lib = navigation.clone();
         let mut prev_had_installs = !library.read(cx).installs.is_empty();
+        let mut last_prewarm_paths = initial_prewarm_paths;
         cx.observe(&library, move |_this, lib_entity, cx| {
-            let (image_path, has_installs) = {
+            let (image_path, has_installs, prewarm_paths) = {
                 let lib = lib_entity.read(cx);
                 let active_card = lib.active_install();
                 let image_path = active_card
@@ -315,7 +340,11 @@ impl RootShell {
                         lib.active_catalog_entry()
                             .and_then(|e| e.background_image_path.clone())
                     });
-                (image_path, !lib.installs.is_empty())
+                (
+                    image_path,
+                    !lib.installs.is_empty(),
+                    collect_prewarm_background_paths(lib),
+                )
             };
             if prev_had_installs && !has_installs {
                 nav_for_lib.update(cx, |nav, cx| {
@@ -326,8 +355,15 @@ impl RootShell {
                 });
             }
             prev_had_installs = has_installs;
+            let prewarm_changed = prewarm_paths != last_prewarm_paths;
+            if prewarm_changed {
+                last_prewarm_paths = prewarm_paths.clone();
+            }
             bg_stage_for_lib.update(cx, |stage, cx| {
                 stage.set_background_image(image_path, cx);
+                if prewarm_changed {
+                    stage.prewarm_background_images(prewarm_paths, cx);
+                }
             });
             cx.notify();
         })
@@ -868,6 +904,11 @@ impl RootShell {
                 .update(cx, |v, cx| v.handle_gamepad_command(cmd, window, cx));
             if let Some((install_id, game_id)) = outcome.selected_game {
                 if let Some(id) = install_id {
+                    self._library.update(cx, |lib, cx| {
+                        if lib.select_install_optimistic(&id) {
+                            cx.notify();
+                        }
+                    });
                     let backend = Arc::clone(&self._backend);
                     cx.spawn(async move |_, _| {
                         let _ = backend.select_install(&id).await;

@@ -3,7 +3,7 @@
 use std::collections::{HashMap, VecDeque};
 
 /// Maximum number of decoded background images retained in memory.
-pub const MAX_BACKGROUND_IMAGE_CACHE: usize = 12;
+pub const MAX_BACKGROUND_IMAGE_CACHE: usize = 24;
 
 /// Non-GPUI LRU eviction tracker and value store for cached background images.
 #[derive(Debug, Clone)]
@@ -125,6 +125,7 @@ pub struct BackgroundImageState {
     image_path: Option<String>,
     transition_id: u64,
     generation: u64,
+    has_loaded_or_pending_file: bool,
 }
 
 impl Default for BackgroundImageState {
@@ -140,6 +141,7 @@ impl BackgroundImageState {
             image_path: None,
             transition_id: 1,
             generation: 0,
+            has_loaded_or_pending_file: false,
         }
     }
 
@@ -168,7 +170,7 @@ impl BackgroundImageState {
         path_is_file: bool,
         has_cached_image: bool,
     ) -> BackgroundChangeAction {
-        if self.image_path == image_path {
+        if self.image_path == image_path && (self.has_loaded_or_pending_file || !path_is_file) {
             return BackgroundChangeAction::NoChange;
         }
 
@@ -177,6 +179,7 @@ impl BackgroundImageState {
 
         match image_path {
             Some(path) if path_is_file => {
+                self.has_loaded_or_pending_file = true;
                 if has_cached_image {
                     self.transition_id = self.transition_id.wrapping_add(1);
                     BackgroundChangeAction::ApplyCachedImage { image_path: path }
@@ -187,7 +190,10 @@ impl BackgroundImageState {
                     }
                 }
             }
-            _ => BackgroundChangeAction::Cleared,
+            _ => {
+                self.has_loaded_or_pending_file = false;
+                BackgroundChangeAction::Cleared
+            }
         }
     }
 }
@@ -198,26 +204,26 @@ mod tests {
 
     #[test]
     fn image_lru_cache_evicts_least_recently_used_beyond_max_capacity() {
-        assert_eq!(MAX_BACKGROUND_IMAGE_CACHE, 12);
+        assert_eq!(MAX_BACKGROUND_IMAGE_CACHE, 24);
         let mut cache = ImageLruCache::default();
 
         for idx in 0..MAX_BACKGROUND_IMAGE_CACHE {
             let evicted = cache.insert(format!("image_{idx}.webp"), idx);
             assert_eq!(evicted, None);
         }
-        assert_eq!(cache.len(), 12);
+        assert_eq!(cache.len(), 24);
 
         // Touch image_0 so image_1 becomes the least recently used entry
         assert_eq!(cache.get("image_0.webp"), Some(&0));
 
         let evicted = cache
-            .insert("image_12.webp".to_string(), 12)
-            .expect("13th insert must evict LRU");
+            .insert("image_24.webp".to_string(), 24)
+            .expect("25th insert must evict LRU");
         assert_eq!(evicted, ("image_1.webp".to_string(), 1));
         assert!(!cache.contains_key("image_1.webp"));
         assert!(cache.contains_key("image_0.webp"));
-        assert!(cache.contains_key("image_12.webp"));
-        assert_eq!(cache.len(), 12);
+        assert!(cache.contains_key("image_24.webp"));
+        assert_eq!(cache.len(), 24);
 
         // Re-inserting existing key updates value and promotes to MRU without evicting
         let reinsert_evicted = cache.insert("image_2.webp".to_string(), 200);
@@ -247,9 +253,9 @@ mod tests {
         assert_eq!(state.transition_id(), 1);
         assert_eq!(state.generation(), 1);
 
-        // Same path again -> NoChange
+        // Same missing path while still missing -> NoChange
         assert_eq!(
-            state.begin_image_change(Some("/missing.webp".into()), true, true),
+            state.begin_image_change(Some("/missing.webp".into()), false, false),
             BackgroundChangeAction::NoChange
         );
 
@@ -263,6 +269,12 @@ mod tests {
         );
         assert_eq!(state.transition_id(), 2);
         assert_eq!(state.generation(), 2);
+
+        // Same active path again -> NoChange
+        assert_eq!(
+            state.begin_image_change(Some("/cached.webp".into()), true, true),
+            BackgroundChangeAction::NoChange
+        );
 
         // Uncached image advances generation, keeps transition_id unchanged until decode finishes
         let uncached = state.begin_image_change(Some("/uncached.webp".into()), true, false);
@@ -285,5 +297,23 @@ mod tests {
         assert_eq!(cleared, BackgroundChangeAction::Cleared);
         assert_eq!(state.image_path(), None);
         assert_eq!(state.generation(), 4);
+    }
+
+    #[test]
+    fn background_image_state_retries_decode_when_previously_missing_file_appears() {
+        let mut state = BackgroundImageState::new();
+        assert_eq!(
+            state.begin_image_change(Some("/bg.webp".into()), false, false),
+            BackgroundChangeAction::Cleared
+        );
+
+        let retry = state.begin_image_change(Some("/bg.webp".into()), true, false);
+        assert_eq!(
+            retry,
+            BackgroundChangeAction::DecodeImage {
+                image_path: "/bg.webp".into(),
+                generation: 2,
+            }
+        );
     }
 }
