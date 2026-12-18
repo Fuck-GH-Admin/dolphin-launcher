@@ -1707,16 +1707,33 @@ fn settings_drawer_shared_prefix_overview_only_allows_per_game_delete_and_blocks
                             assert_eq!(panel.active_category(), SettingsCategory::Prefixes);
                             assert_eq!(
                                 panel.focus_rows(app),
-                                vec![SettingsRow::DeleteGameInPrefix(
-                                    "SHARED".to_string(),
-                                    "genshin".to_string(),
-                                )]
+                                vec![
+                                    SettingsRow::OpenSharedPrefix("SHARED".to_string()),
+                                    SettingsRow::OpenGameInPrefix(
+                                        "SHARED".to_string(),
+                                        "genshin".to_string(),
+                                    ),
+                                    SettingsRow::DeleteGameInPrefix(
+                                        "SHARED".to_string(),
+                                        "genshin".to_string(),
+                                    ),
+                                ]
                             );
                         }
 
-                        // Enter Content and trigger inline delete confirmation
+                        // Enter Content, move down to DeleteGameInPrefix, and trigger inline delete confirmation
                         assert!(shell.handle_gamepad_command(
                             GamepadCommand::Navigate(Direction::Right),
+                            win,
+                            app
+                        ));
+                        assert!(shell.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Down),
+                            win,
+                            app
+                        ));
+                        assert!(shell.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Down),
                             win,
                             app
                         ));

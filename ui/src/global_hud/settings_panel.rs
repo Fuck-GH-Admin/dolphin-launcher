@@ -23,8 +23,9 @@ use dolphin_gamepad::{Direction, GamepadCommand};
 use dolphin_launcher_settings::{
     LauncherSettingsState, XxmiDeletePrompt, after_launch_options,
     delete_dolphin_hud_warning_message, delete_game_in_prefix_warning_message,
-    delete_prefix_warning_message, delete_xxmi_warning_message, format_speed_limit_label,
-    step_download_workers, step_speed_limit_kbps, xxmi_existing_data_reinstall_message,
+    delete_prefix_warning_message, delete_xxmi_package_warning_message,
+    delete_xxmi_warning_message, format_speed_limit_label, step_download_workers,
+    step_speed_limit_kbps, xxmi_existing_data_reinstall_message,
 };
 
 use crate::entities::{LibraryEntity, SessionEntity};
@@ -58,6 +59,8 @@ pub const ABOUT_WEBSITE_URL: &str = "https://dolphinlauncher.vercel.app/";
 pub const ABOUT_GITHUB_URL: &str = "https://github.com/budicuy/dolphin-launcher";
 /// Official Dolphin Proton GitHub repository URL.
 pub const ABOUT_PROTON_REPO_URL: &str = "https://github.com/budicuy/dolphin-proton";
+/// Official Dolphin HUD GitHub repository URL.
+pub const ABOUT_HUD_REPO_URL: &str = "https://github.com/budicuy/dolphin-hud";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ChangelogLine {
@@ -142,6 +145,7 @@ fn format_system_info_for_bug_report(
     launcher_version: &str,
     launcher_commit: &str,
     proton_version: Option<&str>,
+    hud_version: Option<&str>,
 ) -> String {
     let distro = std::fs::read_to_string("/etc/os-release")
         .ok()
@@ -162,9 +166,56 @@ fn format_system_info_for_bug_report(
         format!("v{launcher_version} ({launcher_commit})")
     };
     let proton_line = proton_version.unwrap_or("Not installed");
+    let hud_line = hud_version.unwrap_or("Not installed");
     format!(
-        "Dolphin Launcher: {launcher_line}\nDolphin Proton: {proton_line}\nOS: {distro} ({session_type})"
+        "Dolphin Launcher: {launcher_line}\nDolphin Proton: {proton_line}\nDolphin HUD: {hud_line}\nOS: {distro} ({session_type})"
     )
+}
+
+fn download_size_badge_label(size_bytes: Option<u64>) -> Option<String> {
+    size_bytes.filter(|&b| b > 0).map(format_bytes_compact)
+}
+
+fn render_download_size_badge(size_bytes: Option<u64>, t: &DesignTokens) -> Option<AnyElement> {
+    let label = download_size_badge_label(size_bytes)?;
+    Some(
+        div()
+            .px(t.scale.space_xs())
+            .py(t.scale.space_xxs())
+            .rounded(t.radius.sm)
+            .bg(t.colors.bg_surface_elevated)
+            .border_1()
+            .border_color(t.colors.border_subtle)
+            .flex()
+            .items_center()
+            .gap(t.scale.space_xxs())
+            .child(
+                svg()
+                    .path("icons/download.svg")
+                    .size(t.scale.icon_sm())
+                    .text_color(t.colors.text_secondary),
+            )
+            .child(
+                div()
+                    .text_size(t.typography.xs())
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(t.colors.text_secondary)
+                    .child(label),
+            )
+            .into_any_element(),
+    )
+}
+
+fn resolve_existing_game_prefix_dir(prefix_path: &str, game_id: &str) -> String {
+    let resolved = dolphin_wine_prefix::resolve_game_prefix_data_path(
+        std::path::Path::new(prefix_path),
+        game_id,
+    );
+    if resolved.is_dir() {
+        resolved.to_string_lossy().to_string()
+    } else {
+        prefix_path.to_string()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -302,7 +353,11 @@ pub enum SettingsRow {
     AutoCheckUpdates,
     CheckForUpdates,
     InstallOrRestart,
+    RepairLauncher,
+    OpenSharedPrefix(String),
+    OpenGameInPrefix(String, String),
     DeleteGameInPrefix(String, String),
+    OpenLegacyPrefix(String),
     DeleteLegacyPrefix(String),
     XxmiMasterToggle,
     XxmiCheckUpdates,
@@ -311,6 +366,7 @@ pub enum SettingsRow {
     XxmiUpdatePackage(dolphin_domain::XxmiPackageId),
     XxmiGameToggle(dolphin_domain::XxmiPackageId),
     XxmiOpenModsDir(dolphin_domain::XxmiPackageId),
+    XxmiDeletePackage(dolphin_domain::XxmiPackageId),
     NrmmDownloadOrUpdate,
     NrmmLaunch,
     NrmmAutoLaunchToggle,
@@ -321,6 +377,7 @@ pub enum SettingsRow {
     AboutWebsite,
     AboutGithubRepo,
     AboutDolphinProton,
+    AboutDolphinHud,
 }
 
 impl SettingsRow {
@@ -579,6 +636,11 @@ impl SettingsPanel {
             } else {
                 2
             }
+        } else if matches!(
+            self.state.xxmi_package_delete_prompt(),
+            Some((_, XxmiDeletePrompt::ChooseMode))
+        ) {
+            3
         } else if self.has_inline_confirmation() {
             2
         } else {
@@ -765,7 +827,16 @@ impl SettingsPanel {
                 let mut rows = Vec::new();
                 for pfx in prefixes {
                     if pfx.is_shared {
+                        rows.push(SettingsRow::OpenSharedPrefix(pfx.name.clone()));
+                    }
+                }
+                for pfx in prefixes {
+                    if pfx.is_shared {
                         for install_id in &pfx.used_by_install_ids {
+                            rows.push(SettingsRow::OpenGameInPrefix(
+                                pfx.name.clone(),
+                                install_id.clone(),
+                            ));
                             rows.push(SettingsRow::DeleteGameInPrefix(
                                 pfx.name.clone(),
                                 install_id.clone(),
@@ -775,6 +846,7 @@ impl SettingsPanel {
                 }
                 for pfx in prefixes {
                     if !pfx.is_shared {
+                        rows.push(SettingsRow::OpenLegacyPrefix(pfx.name.clone()));
                         rows.push(SettingsRow::DeleteLegacyPrefix(pfx.name.clone()));
                     }
                 }
@@ -784,6 +856,9 @@ impl SettingsPanel {
                 let sess = self.session.read(cx);
                 let overview = &sess.xxmi;
                 let any_busy = overview.packages.iter().any(|p| p.busy) || overview.nrmm.busy;
+                let delete_disabled = overview.checking_updates
+                    || any_busy
+                    || sess.running_state != RunningState::Idle;
                 let mut rows = vec![SettingsRow::XxmiMasterToggle];
                 if !overview.checking_updates && !any_busy {
                     rows.push(SettingsRow::XxmiCheckUpdates);
@@ -811,26 +886,29 @@ impl SettingsPanel {
                     }
                     rows.push(SettingsRow::NrmmAutoLaunchToggle);
                 }
-                if overview.can_delete_anything()
-                    && !overview.checking_updates
-                    && !any_busy
-                    && sess.running_state == RunningState::Idle
-                {
+                if overview.can_delete_anything() && !delete_disabled {
                     rows.push(SettingsRow::XxmiDelete);
                 }
                 for pkg_id in dolphin_domain::XxmiPackageId::GAME_PACKAGES {
                     let state = overview.package(pkg_id);
                     let installed = state.is_some_and(|p| p.installed);
                     let update_available = state.is_some_and(|p| p.update_available);
+                    let has_old_data = state.is_some_and(|p| p.has_existing_user_data);
                     if !installed {
                         if !any_busy {
                             rows.push(SettingsRow::XxmiDownloadPackage(pkg_id));
+                        }
+                        if has_old_data && !delete_disabled {
+                            rows.push(SettingsRow::XxmiDeletePackage(pkg_id));
                         }
                     } else {
                         rows.push(SettingsRow::XxmiGameToggle(pkg_id));
                         rows.push(SettingsRow::XxmiOpenModsDir(pkg_id));
                         if update_available && !any_busy && !overview.checking_updates {
                             rows.push(SettingsRow::XxmiUpdatePackage(pkg_id));
+                        }
+                        if !delete_disabled {
+                            rows.push(SettingsRow::XxmiDeletePackage(pkg_id));
                         }
                     }
                 }
@@ -849,6 +927,9 @@ impl SettingsPanel {
                 if Self::app_update_install_enabled(app_update) {
                     rows.push(SettingsRow::InstallOrRestart);
                 }
+                if Self::app_update_show_repair(app_update) {
+                    rows.push(SettingsRow::RepairLauncher);
+                }
                 rows
             }
             SettingsCategory::About => vec![
@@ -859,6 +940,7 @@ impl SettingsPanel {
                 SettingsRow::AboutWebsite,
                 SettingsRow::AboutGithubRepo,
                 SettingsRow::AboutDolphinProton,
+                SettingsRow::AboutDolphinHud,
             ],
         }
     }
@@ -1320,6 +1402,31 @@ impl SettingsPanel {
                     self.open_xxmi_mods_dir(game_id.to_string(), cx);
                 }
             }
+            SettingsRow::XxmiDeletePackage(pkg) => {
+                let (installed, has_old_data, can_delete) = {
+                    let sess = self.session.read(cx);
+                    let overview = &sess.xxmi;
+                    let any_busy = overview.packages.iter().any(|p| p.busy) || overview.nrmm.busy;
+                    let state = overview.package(pkg);
+                    let installed = state.is_some_and(|p| p.installed);
+                    let has_old_data = state.is_some_and(|p| p.has_existing_user_data);
+                    let can_delete = !overview.checking_updates
+                        && !any_busy
+                        && sess.running_state == RunningState::Idle
+                        && (installed || has_old_data);
+                    (installed, has_old_data, can_delete)
+                };
+                if can_delete {
+                    if installed {
+                        self.state.request_xxmi_package_delete_menu(pkg);
+                    } else if has_old_data {
+                        self.state
+                            .request_xxmi_package_delete_confirm(pkg, XxmiDeleteMode::CleanRemove);
+                    }
+                    self.inline_prompt_choice = 0;
+                    self.pending_scroll_to_focus = true;
+                }
+            }
             SettingsRow::NrmmDownloadOrUpdate => {
                 self.download_or_update_nrmm(cx);
             }
@@ -1357,10 +1464,59 @@ impl SettingsPanel {
             SettingsRow::InstallOrRestart => {
                 self.install_or_restart_app_update(cx);
             }
+            SettingsRow::RepairLauncher => {
+                self.repair_app_update(cx);
+            }
+            SettingsRow::OpenSharedPrefix(prefix_name) => {
+                if let Some(path) = self
+                    .session
+                    .read(cx)
+                    .prefixes
+                    .iter()
+                    .find(|p| p.name == prefix_name && p.is_shared)
+                    .map(|p| p.path.clone())
+                {
+                    self.open_external_dir(path, cx);
+                }
+            }
+            SettingsRow::OpenGameInPrefix(prefix_name, install_id) => {
+                if let Some(prefix_path) = self
+                    .session
+                    .read(cx)
+                    .prefixes
+                    .iter()
+                    .find(|p| p.name == prefix_name && p.is_shared)
+                    .map(|p| p.path.clone())
+                {
+                    let game_id = self
+                        .library
+                        .read(cx)
+                        .installs
+                        .iter()
+                        .find(|c| c.id == install_id)
+                        .map(|c| c.game_id.clone())
+                        .unwrap_or(install_id);
+                    let dir = resolve_existing_game_prefix_dir(&prefix_path, &game_id);
+                    self.open_external_dir(dir, cx);
+                }
+            }
             SettingsRow::DeleteGameInPrefix(prefix_name, install_id) => {
                 self.state
                     .request_delete_game_in_prefix(prefix_name, install_id);
                 self.inline_prompt_choice = 0;
+                self.pending_scroll_to_focus = true;
+            }
+            SettingsRow::OpenLegacyPrefix(prefix_name) => {
+                if let Some(path) = self
+                    .session
+                    .read(cx)
+                    .prefixes
+                    .iter()
+                    .find(|p| p.name == prefix_name && !p.is_shared)
+                    .map(|p| p.path.clone())
+                {
+                    self.open_external_dir(path, cx);
+                }
             }
             SettingsRow::DeleteLegacyPrefix(prefix_name) => {
                 if let Some(pfx) = self
@@ -1383,12 +1539,28 @@ impl SettingsPanel {
             SettingsRow::AboutWebsite => open_external_url(ABOUT_WEBSITE_URL),
             SettingsRow::AboutGithubRepo => open_external_url(ABOUT_GITHUB_URL),
             SettingsRow::AboutDolphinProton => open_external_url(ABOUT_PROTON_REPO_URL),
+            SettingsRow::AboutDolphinHud => {
+                self.open_external_url_via_backend(ABOUT_HUD_REPO_URL, cx);
+            }
         }
     }
 
     fn cancel_inline_confirmation(&mut self, cx: &mut Context<Self>) -> bool {
         let mut cancelled = false;
         if self.state.step_back_xxmi_delete_prompt() {
+            cancelled = true;
+        } else if let Some((pkg, prompt)) = self.state.xxmi_package_delete_prompt() {
+            let installed = self
+                .session
+                .read(cx)
+                .xxmi
+                .package(pkg)
+                .is_some_and(|p| p.installed);
+            if matches!(prompt, XxmiDeletePrompt::Confirm(_)) && !installed {
+                self.state.cancel_xxmi_package_delete();
+            } else {
+                self.state.step_back_xxmi_package_delete_prompt();
+            }
             cancelled = true;
         } else if self.state.has_any_delete_or_reinstall_prompt() {
             self.state.clear_all_delete_prompts();
@@ -1429,6 +1601,28 @@ impl SettingsPanel {
                 XxmiDeletePrompt::Confirm(mode) => {
                     if self.state.consume_xxmi_delete_confirmation().is_some() {
                         self.delete_xxmi_confirmed(mode, cx);
+                    }
+                }
+            }
+        } else if let Some((_pkg, prompt)) = self.state.xxmi_package_delete_prompt() {
+            match prompt {
+                XxmiDeletePrompt::ChooseMode => {
+                    let mode = match choice {
+                        1 => Some(XxmiDeleteMode::RuntimeOnly),
+                        2 => Some(XxmiDeleteMode::CleanRemove),
+                        _ => None,
+                    };
+                    if let Some(mode) = mode {
+                        self.state.choose_xxmi_package_delete_mode(mode);
+                        self.pending_scroll_to_focus = true;
+                        cx.notify();
+                    }
+                }
+                XxmiDeletePrompt::Confirm(_) => {
+                    if let Some((confirmed_pkg, mode)) =
+                        self.state.take_confirmed_xxmi_package_delete()
+                    {
+                        self.delete_xxmi_package_confirmed(confirmed_pkg, mode, cx);
                     }
                 }
             }
@@ -1956,6 +2150,38 @@ impl SettingsPanel {
         .detach();
     }
 
+    fn delete_xxmi_package_confirmed(
+        &mut self,
+        pkg: dolphin_domain::XxmiPackageId,
+        mode: XxmiDeleteMode,
+        cx: &mut Context<Self>,
+    ) {
+        let backend = Arc::clone(&self.backend);
+        let session = self.session.clone();
+        cx.spawn(
+            async move |_, cx| match backend.delete_xxmi_package(pkg, mode).await {
+                Ok(overview) => {
+                    session.update(cx, |sess, cx| {
+                        sess.set_xxmi(overview);
+                        cx.notify();
+                    });
+                }
+                Err(err) => {
+                    session.update(cx, |sess, cx| {
+                        sess.push_notification(
+                            format!("Failed to delete {} ({})", pkg.display_name(), pkg.short_code()),
+                            true,
+                            Some(err.to_string()),
+                            "ui::settings_xxmi",
+                        );
+                        cx.notify();
+                    });
+                }
+            },
+        )
+        .detach();
+    }
+
     fn open_xxmi_mods_dir(&mut self, game_id: String, cx: &mut Context<Self>) {
         let backend = Arc::clone(&self.backend);
         let session = self.session.clone();
@@ -2341,6 +2567,12 @@ impl SettingsPanel {
                 || status.update_available)
     }
 
+    fn app_update_show_repair(status: &AppUpdateStatus) -> bool {
+        status.managed_install
+            && !Self::app_update_operation_active(status)
+            && status.operation != AppUpdateOperationState::ReadyToRestart
+    }
+
     fn check_app_update(&mut self, cx: &mut Context<Self>) {
         if Self::app_update_operation_active(&self.session.read(cx).app_update) {
             return;
@@ -2428,6 +2660,79 @@ impl SettingsPanel {
         .detach();
     }
 
+    fn repair_app_update(&mut self, cx: &mut Context<Self>) {
+        let status = self.session.read(cx).app_update.clone();
+        if !Self::app_update_show_repair(&status) {
+            return;
+        }
+        let backend = Arc::clone(&self.backend);
+        let session = self.session.clone();
+        cx.spawn(async move |_, cx| match backend.repair_app_update().await {
+            Ok(next_status) => {
+                session.update(cx, |sess, cx| {
+                    sess.app_update = next_status;
+                    cx.notify();
+                });
+            }
+            Err(err) => {
+                session.update(cx, |sess, cx| {
+                    sess.push_notification(
+                        "Failed to repair launcher",
+                        true,
+                        Some(err.to_string()),
+                        "ui::gamepad_settings",
+                    );
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn open_external_dir(&mut self, dir: String, cx: &mut Context<Self>) {
+        let backend = Arc::clone(&self.backend);
+        let session = self.session.clone();
+        cx.spawn(async move |_, cx| {
+            if let Err(err) = backend
+                .open_external(dolphin_domain::ExternalTarget::OpenDir(dir))
+                .await
+            {
+                session.update(cx, |sess, cx| {
+                    sess.push_notification(
+                        "Failed to open folder",
+                        true,
+                        Some(err.to_string()),
+                        "ui::gamepad_settings",
+                    );
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn open_external_url_via_backend(&mut self, url: &'static str, cx: &mut Context<Self>) {
+        let backend = Arc::clone(&self.backend);
+        let session = self.session.clone();
+        cx.spawn(async move |_, cx| {
+            if let Err(err) = backend
+                .open_external(dolphin_domain::ExternalTarget::Url(url.to_string()))
+                .await
+            {
+                session.update(cx, |sess, cx| {
+                    sess.push_notification(
+                        "Failed to open link",
+                        true,
+                        Some(err.to_string()),
+                        "ui::gamepad_settings",
+                    );
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     fn delete_prefix_confirmed(&mut self, prefix_name: String, cx: &mut Context<Self>) {
         self.state.cancel_delete_prefix();
         let backend = Arc::clone(&self.backend);
@@ -2495,6 +2800,55 @@ impl SettingsPanel {
         el.on_prepaint(move |info, _, _| {
             record_focus_bounds(&bounds_map, row.clone(), info.bounds);
         })
+    }
+
+    fn dual_row_container(
+        &self,
+        id: impl Into<ElementId>,
+        primary_row: SettingsRow,
+        secondary_row: Option<SettingsRow>,
+        cx: &App,
+        t: &DesignTokens,
+    ) -> gpui::Stateful<gpui::Div> {
+        let focused = self.is_row_focused(&primary_row, cx)
+            || secondary_row
+                .as_ref()
+                .is_some_and(|r| self.is_row_focused(r, cx));
+        let bounds_map = Rc::clone(&self.focus_bounds);
+        div()
+            .id(id)
+            .w_full()
+            .p(t.scale.space_md())
+            .rounded(t.radius.md)
+            .bg(t.colors.bg_surface)
+            .border_2()
+            .border_color(if focused {
+                t.colors.border_focus
+            } else {
+                t.colors.border_subtle
+            })
+            .on_prepaint(move |info, _, _| {
+                record_focus_bounds(&bounds_map, primary_row.clone(), info.bounds);
+                if let Some(ref sec) = secondary_row {
+                    record_focus_bounds(&bounds_map, sec.clone(), info.bounds);
+                }
+            })
+    }
+
+    fn focus_button_wrap(&self, row: &SettingsRow, t: &DesignTokens, cx: &App) -> gpui::Div {
+        let focused = self.is_row_focused(row, cx);
+        let mut wrap = div()
+            .rounded(t.radius.sm)
+            .border_2()
+            .border_color(if focused {
+                t.colors.border_focus
+            } else {
+                t.colors.transparent
+            });
+        if focused {
+            wrap = wrap.shadow(focus_glow_shadow(t));
+        }
+        wrap
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3249,14 +3603,24 @@ impl SettingsPanel {
                     )
                     .child(
                         div()
-                            .px(t.scale.space_xs())
-                            .py(t.scale.space_xxs())
-                            .rounded(t.radius.sm)
-                            .bg(t.colors.bg_surface_elevated)
-                            .text_size(t.typography.xs())
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(badge_color)
-                            .child(badge_text),
+                            .flex()
+                            .items_center()
+                            .gap(t.scale.space_xs())
+                            .children(render_download_size_badge(
+                                native_proton.latest_download_size_bytes,
+                                t,
+                            ))
+                            .child(
+                                div()
+                                    .px(t.scale.space_xs())
+                                    .py(t.scale.space_xxs())
+                                    .rounded(t.radius.sm)
+                                    .bg(t.colors.bg_surface_elevated)
+                                    .text_size(t.typography.xs())
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(badge_color)
+                                    .child(badge_text),
+                            ),
                     ),
             )
             .child(
@@ -3661,14 +4025,24 @@ impl SettingsPanel {
                     )
                     .child(
                         div()
-                            .px(t.scale.space_xs())
-                            .py(t.scale.space_xxs())
-                            .rounded(t.radius.sm)
-                            .bg(t.colors.bg_surface_elevated)
-                            .text_size(t.typography.xs())
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(badge_color)
-                            .child(badge_text),
+                            .flex()
+                            .items_center()
+                            .gap(t.scale.space_xs())
+                            .children(render_download_size_badge(
+                                hud.latest_download_size_bytes,
+                                t,
+                            ))
+                            .child(
+                                div()
+                                    .px(t.scale.space_xs())
+                                    .py(t.scale.space_xxs())
+                                    .rounded(t.radius.sm)
+                                    .bg(t.colors.bg_surface_elevated)
+                                    .text_size(t.typography.xs())
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(badge_color)
+                                    .child(badge_text),
+                            ),
                     ),
             )
             .child(
@@ -4311,77 +4685,94 @@ impl SettingsPanel {
             let legacy_prefixes: Vec<_> = prefixes.iter().filter(|p| !p.is_shared).collect();
 
             for pfx in &shared_prefixes {
+                let pfx_path_open = pfx.path.clone();
                 items.push(
-                    div()
-                        .id(SharedString::from(format!(
-                            "gp_set_shared_prefix_overview_{}",
-                            pfx.name
-                        )))
-                        .w_full()
-                        .p(t.scale.space_md())
-                        .rounded(t.radius.md)
-                        .bg(t.colors.bg_surface)
-                        .border_1()
-                        .border_color(t.colors.border_subtle)
-                        .flex()
-                        .flex_col()
-                        .gap(t.scale.space_xs())
-                        .child(
-                            div()
-                                .w_full()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(t.scale.space_sm())
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(t.scale.space_xs())
-                                        .child(
-                                            svg()
-                                                .path("icons/layers.svg")
-                                                .size(t.scale.icon_sm())
-                                                .text_color(t.colors.accent_primary),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(t.typography.sm())
-                                                .font_weight(gpui::FontWeight::BOLD)
-                                                .text_color(t.colors.text_primary)
-                                                .child(pfx.name.clone()),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .px(t.scale.space_xs())
-                                        .py(t.scale.space_xxs())
-                                        .rounded(t.radius.sm)
-                                        .bg(t.colors.bg_surface_elevated)
-                                        .text_size(t.typography.xs())
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(t.colors.text_secondary)
-                                        .child(format!(
-                                            "{} Games · {}",
-                                            pfx.used_by_install_ids.len(),
-                                            format_bytes_compact(pfx.size_bytes)
-                                        )),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_size(t.typography.xs())
-                                .text_color(t.colors.text_muted)
-                                .truncate()
-                                .child(pfx.path.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(t.typography.xs())
-                                .text_color(t.colors.text_secondary)
-                                .child("Shared Wine prefix (protected). Delete individual game data below."),
-                        )
-                        .into_any_element(),
+                    self.row_container(
+                        SharedString::from(format!("gp_set_shared_prefix_overview_{}", pfx.name)),
+                        SettingsRow::OpenSharedPrefix(pfx.name.clone()),
+                        cx,
+                        t,
+                    )
+                    .flex()
+                    .flex_col()
+                    .gap(t.scale.space_xs())
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(t.scale.space_sm())
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(t.scale.space_xs())
+                                    .child(
+                                        svg()
+                                            .path("icons/layers.svg")
+                                            .size(t.scale.icon_sm())
+                                            .text_color(t.colors.accent_primary),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(t.typography.sm())
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .text_color(t.colors.text_primary)
+                                            .child(pfx.name.clone()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(t.scale.space_xs())
+                                    .child(
+                                        div()
+                                            .px(t.scale.space_xs())
+                                            .py(t.scale.space_xxs())
+                                            .rounded(t.radius.sm)
+                                            .bg(t.colors.bg_surface_elevated)
+                                            .text_size(t.typography.xs())
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(t.colors.text_secondary)
+                                            .child(format!(
+                                                "{} Games · {}",
+                                                pfx.used_by_install_ids.len(),
+                                                format_bytes_compact(pfx.size_bytes)
+                                            )),
+                                    )
+                                    .child(
+                                        Button::new("Open Folder")
+                                            .id(format!("gp_set_open_shared_pfx_{}", pfx.name))
+                                            .tone(ButtonTone::Secondary)
+                                            .size(ButtonSize::Sm)
+                                            .icon(
+                                                svg()
+                                                    .path("icons/folder.svg")
+                                                    .size(t.scale.icon_sm())
+                                                    .text_color(t.colors.text_primary),
+                                            )
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.open_external_dir(pfx_path_open.clone(), cx);
+                                            })),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(t.typography.xs())
+                            .text_color(t.colors.text_muted)
+                            .truncate()
+                            .child(pfx.path.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(t.typography.xs())
+                            .text_color(t.colors.text_secondary)
+                            .child("Shared Wine prefix (protected). Delete individual game data below."),
+                    )
+                    .into_any_element(),
                 );
             }
 
@@ -4400,11 +4791,14 @@ impl SettingsPanel {
                 for pfx in &shared_prefixes {
                     for install_id in &pfx.used_by_install_ids {
                         has_per_game_rows = true;
-                        let game_name = installs
-                            .iter()
-                            .find(|c| c.id == *install_id)
+                        let matched_card = installs.iter().find(|c| c.id == *install_id);
+                        let game_name = matched_card
                             .map(|c| c.display_name.clone())
                             .unwrap_or_else(|| install_id.clone());
+                        let game_id = matched_card
+                            .map(|c| c.game_id.clone())
+                            .unwrap_or_else(|| install_id.clone());
+                        let open_dir = resolve_existing_game_prefix_dir(&pfx.path, &game_id);
                         let pfx_name = pfx.name.clone();
                         let iid = install_id.clone();
                         let game_size = pfx
@@ -4412,17 +4806,19 @@ impl SettingsPanel {
                             .get(install_id)
                             .copied()
                             .unwrap_or(0);
+                        let open_row =
+                            SettingsRow::OpenGameInPrefix(pfx.name.clone(), install_id.clone());
+                        let delete_row =
+                            SettingsRow::DeleteGameInPrefix(pfx.name.clone(), install_id.clone());
 
                         items.push(
-                            self.row_container(
+                            self.dual_row_container(
                                 SharedString::from(format!(
                                     "gp_set_row_del_game_{}_{}",
                                     pfx.name, install_id
                                 )),
-                                SettingsRow::DeleteGameInPrefix(
-                                    pfx.name.clone(),
-                                    install_id.clone(),
-                                ),
+                                open_row.clone(),
+                                Some(delete_row.clone()),
                                 cx,
                                 t,
                             )
@@ -4456,28 +4852,50 @@ impl SettingsPanel {
                                             .child(format_bytes_compact(game_size)),
                                     )
                                     .child(
-                                        Button::new("Delete Data")
-                                            .id(format!(
-                                                "gp_set_del_game_{}_{}",
-                                                pfx.name, install_id
-                                            ))
-                                            .tone(ButtonTone::Danger)
-                                            .size(ButtonSize::Sm)
-                                            .icon(
-                                                svg()
-                                                    .path("icons/trash.svg")
-                                                    .size(t.scale.icon_sm())
-                                                    .text_color(t.colors.text_on_accent),
-                                            )
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.state.request_delete_game_in_prefix(
-                                                    pfx_name.clone(),
-                                                    iid.clone(),
-                                                );
-                                                this.inline_prompt_choice = 0;
-                                                this.pending_scroll_to_focus = true;
-                                                cx.notify();
-                                            })),
+                                        self.focus_button_wrap(&open_row, t, cx).child(
+                                            Button::new("Open Folder")
+                                                .id(format!(
+                                                    "gp_set_open_game_{}_{}",
+                                                    pfx.name, install_id
+                                                ))
+                                                .tone(ButtonTone::Secondary)
+                                                .size(ButtonSize::Sm)
+                                                .icon(
+                                                    svg()
+                                                        .path("icons/folder.svg")
+                                                        .size(t.scale.icon_sm())
+                                                        .text_color(t.colors.text_primary),
+                                                )
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.open_external_dir(open_dir.clone(), cx);
+                                                })),
+                                        ),
+                                    )
+                                    .child(
+                                        self.focus_button_wrap(&delete_row, t, cx).child(
+                                            Button::new("Delete Data")
+                                                .id(format!(
+                                                    "gp_set_del_game_{}_{}",
+                                                    pfx.name, install_id
+                                                ))
+                                                .tone(ButtonTone::Danger)
+                                                .size(ButtonSize::Sm)
+                                                .icon(
+                                                    svg()
+                                                        .path("icons/trash.svg")
+                                                        .size(t.scale.icon_sm())
+                                                        .text_color(t.colors.text_on_accent),
+                                                )
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.state.request_delete_game_in_prefix(
+                                                        pfx_name.clone(),
+                                                        iid.clone(),
+                                                    );
+                                                    this.inline_prompt_choice = 0;
+                                                    this.pending_scroll_to_focus = true;
+                                                    cx.notify();
+                                                })),
+                                        ),
                                     ),
                             )
                             .into_any_element(),
@@ -4530,10 +4948,14 @@ impl SettingsPanel {
                 );
                 for pfx in legacy_prefixes {
                     let pfx_clone = (*pfx).clone();
+                    let pfx_path_open = pfx.path.clone();
+                    let open_row = SettingsRow::OpenLegacyPrefix(pfx.name.clone());
+                    let delete_row = SettingsRow::DeleteLegacyPrefix(pfx.name.clone());
                     items.push(
-                        self.row_container(
+                        self.dual_row_container(
                             SharedString::from(format!("gp_set_row_legacy_pfx_{}", pfx.name)),
-                            SettingsRow::DeleteLegacyPrefix(pfx.name.clone()),
+                            open_row.clone(),
+                            Some(delete_row.clone()),
                             cx,
                             t,
                         )
@@ -4563,22 +4985,47 @@ impl SettingsPanel {
                                 ),
                         )
                         .child(
-                            Button::new("Delete")
-                                .id(format!("gp_set_del_legacy_pfx_{}", pfx.name))
-                                .tone(ButtonTone::Danger)
-                                .size(ButtonSize::Sm)
-                                .icon(
-                                    svg()
-                                        .path("icons/trash.svg")
-                                        .size(t.scale.icon_sm())
-                                        .text_color(t.colors.text_on_accent),
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(t.scale.space_xs())
+                                .child(
+                                    self.focus_button_wrap(&open_row, t, cx).child(
+                                        Button::new("Open Folder")
+                                            .id(format!("gp_set_open_legacy_pfx_{}", pfx.name))
+                                            .tone(ButtonTone::Secondary)
+                                            .size(ButtonSize::Sm)
+                                            .icon(
+                                                svg()
+                                                    .path("icons/folder.svg")
+                                                    .size(t.scale.icon_sm())
+                                                    .text_color(t.colors.text_primary),
+                                            )
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.open_external_dir(pfx_path_open.clone(), cx);
+                                            })),
+                                    ),
                                 )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.state.request_delete_prefix(pfx_clone.clone());
-                                    this.inline_prompt_choice = 0;
-                                    this.pending_scroll_to_focus = true;
-                                    cx.notify();
-                                })),
+                                .child(
+                                    self.focus_button_wrap(&delete_row, t, cx).child(
+                                        Button::new("Delete")
+                                            .id(format!("gp_set_del_legacy_pfx_{}", pfx.name))
+                                            .tone(ButtonTone::Danger)
+                                            .size(ButtonSize::Sm)
+                                            .icon(
+                                                svg()
+                                                    .path("icons/trash.svg")
+                                                    .size(t.scale.icon_sm())
+                                                    .text_color(t.colors.text_on_accent),
+                                            )
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.state.request_delete_prefix(pfx_clone.clone());
+                                                this.inline_prompt_choice = 0;
+                                                this.pending_scroll_to_focus = true;
+                                                cx.notify();
+                                            })),
+                                    ),
+                                ),
                         )
                         .into_any_element(),
                     );
@@ -4711,14 +5158,24 @@ impl SettingsPanel {
                     )
                     .child(
                         div()
-                            .px(t.scale.space_xs())
-                            .py(t.scale.space_xxs())
-                            .rounded(t.radius.sm)
-                            .bg(t.colors.bg_surface_elevated)
-                            .text_size(t.typography.xs())
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(badge_color)
-                            .child(badge_text),
+                            .flex()
+                            .items_center()
+                            .gap(t.scale.space_xs())
+                            .children(render_download_size_badge(
+                                app_update.latest_download_size_bytes,
+                                t,
+                            ))
+                            .child(
+                                div()
+                                    .px(t.scale.space_xs())
+                                    .py(t.scale.space_xxs())
+                                    .rounded(t.radius.sm)
+                                    .bg(t.colors.bg_surface_elevated)
+                                    .text_size(t.typography.xs())
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(badge_color)
+                                    .child(badge_text),
+                            ),
                     ),
             )
             .child(
@@ -4838,8 +5295,10 @@ impl SettingsPanel {
 
         let install_label = Self::app_update_install_label(&app_update);
         let install_primary = install_enabled;
+        let show_repair = Self::app_update_show_repair(&app_update);
+        let repair_danger = matches!(app_update.operation, AppUpdateOperationState::Failed(_));
 
-        vec![
+        let mut items = vec![
             status_card.into_any_element(),
             self.row_container(
                 "gp_set_row_update_channel",
@@ -4958,15 +5417,78 @@ impl SettingsPanel {
                     })),
             )
             .into_any_element(),
-            self.render_changelog_section(
-                "launcher",
-                &app_update.changelog_history,
-                LAUNCHER_RELEASES_URL,
-                ChangelogScope::Launcher,
-                t,
-                cx,
-            ),
-        ]
+        ];
+
+        if show_repair {
+            items.push(
+                self.row_container(
+                    "gp_set_row_app_repair",
+                    SettingsRow::RepairLauncher,
+                    cx,
+                    t,
+                )
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(t.scale.space_md())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(t.scale.space_xxs())
+                        .child(
+                            div()
+                                .text_size(t.typography.sm())
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(t.colors.text_primary)
+                                .child("Repair Launcher"),
+                        )
+                        .child(
+                            div()
+                                .text_size(t.typography.xs())
+                                .text_color(t.colors.text_muted)
+                                .child("Re-download and verify the current launcher binary and desktop assets"),
+                        ),
+                )
+                .child(
+                    Button::new("Repair")
+                        .id("gp_set_app_repair_btn")
+                        .tone(if repair_danger {
+                            ButtonTone::Danger
+                        } else {
+                            ButtonTone::Secondary
+                        })
+                        .size(ButtonSize::Sm)
+                        .icon(
+                            svg()
+                                .path("icons/sliders.svg")
+                                .size(t.scale.icon_sm())
+                                .text_color(if repair_danger {
+                                    t.colors.text_on_accent
+                                } else {
+                                    t.colors.text_primary
+                                }),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.repair_app_update(cx);
+                        })),
+                )
+                .into_any_element(),
+            );
+        }
+
+        items.push(self.render_changelog_section(
+            "launcher",
+            &app_update.changelog_history,
+            LAUNCHER_RELEASES_URL,
+            ChangelogScope::Launcher,
+            t,
+            cx,
+        ));
+
+        items
     }
 
     fn copy_system_info(&mut self, cx: &mut Context<Self>) {
@@ -4975,6 +5497,7 @@ impl SettingsPanel {
             &sess.app_update.current_version,
             &sess.app_update.current_commit,
             sess.native_proton.version.as_deref(),
+            sess.dolphin_hud.version.as_deref(),
         );
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.system_info_copied = true;
@@ -4988,6 +5511,7 @@ impl SettingsPanel {
         };
         let any_busy = overview.packages.iter().any(|p| p.busy) || overview.nrmm.busy;
         let checking = overview.checking_updates;
+        let delete_disabled = checking || any_busy || running_state != RunningState::Idle;
 
         let libs = overview.libs().cloned();
         let libs_installed = libs.as_ref().is_some_and(|p| p.installed);
@@ -5412,7 +5936,6 @@ impl SettingsPanel {
 
         // 2.8 Single Delete XXMI Control (2-step inline flow: ChooseMode -> Confirm)
         if overview.can_delete_anything() {
-            let delete_disabled = checking || any_busy || running_state != RunningState::Idle;
             let preserved_codes = overview.preserved_user_data_codes();
             let delete_subtitle = if overview.has_any_installed_runtime() {
                 "Remove XXMI runtime (Core Libs, NRMM, game importers) with option to keep or wipe mod data.".to_string()
@@ -5613,10 +6136,13 @@ impl SettingsPanel {
 
             if !installed {
                 let has_old_data = state.is_some_and(|p| p.has_existing_user_data);
+                let del_row = (has_old_data && !delete_disabled)
+                    .then_some(SettingsRow::XxmiDeletePackage(pkg_id));
                 let dl_row = if !any_busy {
-                    self.row_container(
+                    self.dual_row_container(
                         format!("gp_set_row_xxmi_dl_{code}"),
                         SettingsRow::XxmiDownloadPackage(pkg_id),
+                        del_row.clone(),
                         cx,
                         t,
                     )
@@ -5650,6 +6176,59 @@ impl SettingsPanel {
                             .child("Old mod data detected (Mods/, ShaderFixes/, d3dx_user.ini)."),
                     );
                 }
+                let dl_btn = Button::new(if pkg_busy {
+                    "Downloading..."
+                } else {
+                    "Download"
+                })
+                .id(SharedString::from(format!("gp_set_xxmi_dl_btn_{code}")))
+                .tone(ButtonTone::Primary)
+                .size(ButtonSize::Sm)
+                .disabled(any_busy)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.request_or_download_xxmi_package(pkg_id, cx);
+                }));
+                let mut dl_actions = div()
+                    .flex()
+                    .items_center()
+                    .gap(t.scale.space_sm())
+                    .children(self.xxmi_game_toggles.get(&pkg_id).cloned())
+                    .child(if del_row.is_some() {
+                        self.focus_button_wrap(&SettingsRow::XxmiDownloadPackage(pkg_id), t, cx)
+                            .child(dl_btn)
+                            .into_any_element()
+                    } else {
+                        dl_btn.into_any_element()
+                    });
+                if has_old_data {
+                    dl_actions = dl_actions.child(
+                        self.focus_button_wrap(&SettingsRow::XxmiDeletePackage(pkg_id), t, cx)
+                            .child(
+                                Button::new("Delete Data")
+                                    .id(SharedString::from(format!(
+                                        "gp_set_xxmi_del_data_btn_{code}"
+                                    )))
+                                    .tone(ButtonTone::Danger)
+                                    .size(ButtonSize::Sm)
+                                    .disabled(delete_disabled)
+                                    .icon(
+                                        svg()
+                                            .path("icons/trash.svg")
+                                            .size(t.scale.icon_sm())
+                                            .text_color(t.colors.text_on_accent),
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.state.request_xxmi_package_delete_confirm(
+                                            pkg_id,
+                                            XxmiDeleteMode::CleanRemove,
+                                        );
+                                        this.inline_prompt_choice = 0;
+                                        this.pending_scroll_to_focus = true;
+                                        cx.notify();
+                                    })),
+                            ),
+                    );
+                }
                 items.push(
                     dl_row
                         .flex()
@@ -5657,27 +6236,7 @@ impl SettingsPanel {
                         .justify_between()
                         .gap(t.scale.space_md())
                         .child(dl_info)
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(t.scale.space_sm())
-                                .children(self.xxmi_game_toggles.get(&pkg_id).cloned())
-                                .child(
-                                    Button::new(if pkg_busy {
-                                        "Downloading..."
-                                    } else {
-                                        "Download"
-                                    })
-                                    .id(SharedString::from(format!("gp_set_xxmi_dl_btn_{code}")))
-                                    .tone(ButtonTone::Primary)
-                                    .size(ButtonSize::Sm)
-                                    .disabled(any_busy)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.request_or_download_xxmi_package(pkg_id, cx);
-                                    })),
-                                ),
-                        )
+                        .child(dl_actions)
                         .into_any_element(),
                 );
 
@@ -5724,10 +6283,13 @@ impl SettingsPanel {
                 );
 
                 let gid_for_mods = game_id.clone();
+                let del_row = (!delete_disabled)
+                    .then_some(SettingsRow::XxmiDeletePackage(pkg_id));
                 items.push(
-                    self.row_container(
+                    self.dual_row_container(
                         format!("gp_set_row_xxmi_mods_{code}"),
                         SettingsRow::XxmiOpenModsDir(pkg_id),
+                        del_row.clone(),
                         cx,
                         t,
                     )
@@ -5739,7 +6301,7 @@ impl SettingsPanel {
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_secondary)
-                            .child(format!("{code} Mods Folder & Package Update")),
+                            .child(format!("{code} Mods Folder & Package Actions")),
                     )
                     .child(
                         div()
@@ -5747,13 +6309,22 @@ impl SettingsPanel {
                             .items_center()
                             .gap(t.scale.space_xs())
                             .child(
-                                Button::new("Open Mods Folder")
-                                    .id(SharedString::from(format!("gp_set_xxmi_mods_btn_{code}")))
-                                    .tone(ButtonTone::Secondary)
-                                    .size(ButtonSize::Sm)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.open_xxmi_mods_dir(gid_for_mods.clone(), cx);
-                                    })),
+                                self.focus_button_wrap(
+                                    &SettingsRow::XxmiOpenModsDir(pkg_id),
+                                    t,
+                                    cx,
+                                )
+                                .child(
+                                    Button::new("Open Mods Folder")
+                                        .id(SharedString::from(format!(
+                                            "gp_set_xxmi_mods_btn_{code}"
+                                        )))
+                                        .tone(ButtonTone::Secondary)
+                                        .size(ButtonSize::Sm)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.open_xxmi_mods_dir(gid_for_mods.clone(), cx);
+                                        })),
+                                ),
                             )
                             .child(
                                 Button::new(if pkg_busy { "Updating..." } else { "Update" })
@@ -5768,6 +6339,34 @@ impl SettingsPanel {
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.download_or_update_xxmi_package(pkg_id, cx);
                                     })),
+                            )
+                            .child(
+                                self.focus_button_wrap(
+                                    &SettingsRow::XxmiDeletePackage(pkg_id),
+                                    t,
+                                    cx,
+                                )
+                                .child(
+                                    Button::new("Delete")
+                                        .id(SharedString::from(format!(
+                                            "gp_set_xxmi_del_btn_{code}"
+                                        )))
+                                        .tone(ButtonTone::Danger)
+                                        .size(ButtonSize::Sm)
+                                        .disabled(delete_disabled)
+                                        .icon(
+                                            svg()
+                                                .path("icons/trash.svg")
+                                                .size(t.scale.icon_sm())
+                                                .text_color(t.colors.text_on_accent),
+                                        )
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.state.request_xxmi_package_delete_menu(pkg_id);
+                                            this.inline_prompt_choice = 0;
+                                            this.pending_scroll_to_focus = true;
+                                            cx.notify();
+                                        })),
+                                ),
                             ),
                     )
                     .into_any_element(),
@@ -5803,6 +6402,34 @@ impl SettingsPanel {
                         )
                         .into_any_element(),
                     );
+                }
+            }
+
+            if let Some((prompt_pkg, prompt_stage)) = self.state.xxmi_package_delete_prompt()
+                && prompt_pkg == pkg_id
+            {
+                match prompt_stage {
+                    XxmiDeletePrompt::ChooseMode => {
+                        items.push(self.render_xxmi_package_mode_picker_banner(pkg_id, t, cx));
+                    }
+                    XxmiDeletePrompt::Confirm(mode) => {
+                        let (label, accent) = match mode {
+                            XxmiDeleteMode::RuntimeOnly => {
+                                (format!("Yes, Delete {code} Only"), t.colors.warning)
+                            }
+                            XxmiDeleteMode::CleanRemove => {
+                                (format!("Yes, Clean Remove {code}"), t.colors.danger)
+                            }
+                        };
+                        items.push(self.render_confirm_banner(
+                            SharedString::from(format!("gp_set_confirm_del_xxmi_pkg_{code}")),
+                            delete_xxmi_package_warning_message(pkg_id, mode),
+                            label,
+                            accent,
+                            t,
+                            cx,
+                        ));
+                    }
                 }
             }
         }
@@ -6061,6 +6688,18 @@ impl SettingsPanel {
                 t,
                 cx,
             ),
+            self.render_about_link_row(
+                "gp_set_row_about_hud",
+                "gp_set_btn_about_hud",
+                SettingsRow::AboutDolphinHud,
+                "Dolphin HUD",
+                "github.com/budicuy/dolphin-hud",
+                "Open Repo",
+                "icons/monitor.svg",
+                ABOUT_HUD_REPO_URL,
+                t,
+                cx,
+            ),
         ]
     }
 
@@ -6116,9 +6755,13 @@ impl SettingsPanel {
                             .size(t.scale.icon_sm())
                             .text_color(t.colors.text_primary),
                     )
-                    .on_click(move |_, _, _| {
-                        open_external_url(url);
-                    }),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if url == ABOUT_HUD_REPO_URL {
+                            this.open_external_url_via_backend(url, cx);
+                        } else {
+                            open_external_url(url);
+                        }
+                    })),
             )
             .into_any_element()
     }
@@ -6313,11 +6956,112 @@ impl SettingsPanel {
             .into_any_element()
     }
 
+    fn render_xxmi_package_mode_picker_banner(
+        &self,
+        pkg: dolphin_domain::XxmiPackageId,
+        t: &DesignTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let code = pkg.short_code();
+        let name = pkg.display_name();
+        let show_ring = should_show_focus_ring(cx);
+        let choice_wrap = |focused: bool| {
+            let mut w = div().rounded(t.radius.sm).border_2().border_color(if focused {
+                t.colors.border_focus
+            } else {
+                t.colors.transparent
+            });
+            if focused {
+                w = w.shadow(focus_glow_shadow(t));
+            }
+            w
+        };
+
+        let actions = div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(t.scale.space_xs())
+            .child(
+                choice_wrap(show_ring && self.inline_prompt_choice == 0).child(
+                    Button::new("Cancel")
+                        .id(SharedString::from(format!(
+                            "gp_set_xxmi_pkg_mode_cancel_{code}"
+                        )))
+                        .tone(ButtonTone::Ghost)
+                        .size(ButtonSize::Sm)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.cancel_inline_confirmation(cx);
+                        })),
+                ),
+            )
+            .child(
+                choice_wrap(show_ring && self.inline_prompt_choice == 1).child(
+                    Button::new(format!("Delete {code} Only"))
+                        .id(SharedString::from(format!(
+                            "gp_set_xxmi_pkg_mode_runtime_{code}"
+                        )))
+                        .tone(ButtonTone::Secondary)
+                        .size(ButtonSize::Sm)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.state
+                                .choose_xxmi_package_delete_mode(XxmiDeleteMode::RuntimeOnly);
+                            this.inline_prompt_choice = 0;
+                            this.pending_scroll_to_focus = true;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .child(
+                choice_wrap(show_ring && self.inline_prompt_choice == 2).child(
+                    Button::new(format!("Clean Remove {code}"))
+                        .id(SharedString::from(format!(
+                            "gp_set_xxmi_pkg_mode_clean_{code}"
+                        )))
+                        .tone(ButtonTone::Danger)
+                        .size(ButtonSize::Sm)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.state
+                                .choose_xxmi_package_delete_mode(XxmiDeleteMode::CleanRemove);
+                            this.inline_prompt_choice = 0;
+                            this.pending_scroll_to_focus = true;
+                            cx.notify();
+                        })),
+                ),
+            );
+
+        let desc = format!(
+            "Choose how to remove {name} ({code}):\n• Delete {code} Only — Removes importer runtime files and disables {code}; keeps Mods/, ShaderFixes/, and d3dx_user.ini.\n• Clean Remove {code} — Permanently deletes the {code} package directory including Mods/, ShaderFixes/, and d3dx_user.ini, and removes its NRMM path entry."
+        );
+
+        div()
+            .id(SharedString::from(format!(
+                "gp_set_xxmi_pkg_mode_picker_{code}"
+            )))
+            .w_full()
+            .p(t.scale.space_md())
+            .rounded(t.radius.md)
+            .bg(t.colors.bg_surface_elevated)
+            .border_1()
+            .border_color(t.colors.warning)
+            .flex()
+            .flex_col()
+            .gap(t.scale.space_sm())
+            .child(
+                div()
+                    .text_size(t.typography.xs())
+                    .text_color(t.colors.text_secondary)
+                    .child(desc),
+            )
+            .child(actions)
+            .into_any_element()
+    }
+
     fn render_confirm_banner(
         &self,
-        id: &'static str,
+        id: impl Into<ElementId>,
         warning_msg: String,
-        confirm_label: &'static str,
+        confirm_label: impl Into<SharedString>,
         border_accent: gpui::Hsla,
         t: &DesignTokens,
         cx: &mut Context<Self>,
@@ -6709,7 +7453,11 @@ mod tests {
         request_restart_result: Mutex<Result<(), BackendError>>,
         delete_dolphin_hud_calls: Mutex<usize>,
         delete_xxmi_calls: Mutex<Vec<dolphin_domain::XxmiDeleteMode>>,
+        delete_xxmi_package_calls: Mutex<Vec<(dolphin_domain::XxmiPackageId, dolphin_domain::XxmiDeleteMode)>>,
         xxmi_download_options_calls: Mutex<Vec<(dolphin_domain::XxmiPackageId, bool)>>,
+        repair_app_update_calls: Mutex<usize>,
+        repair_app_update_result: Mutex<Result<AppUpdateStatus, BackendError>>,
+        open_external_calls: Mutex<Vec<ExternalTarget>>,
     }
 
     impl MockSettingsBackend {
@@ -6724,8 +7472,35 @@ mod tests {
                 request_restart_result: Mutex::new(Ok(())),
                 delete_dolphin_hud_calls: Mutex::new(0),
                 delete_xxmi_calls: Mutex::new(Vec::new()),
+                delete_xxmi_package_calls: Mutex::new(Vec::new()),
                 xxmi_download_options_calls: Mutex::new(Vec::new()),
+                repair_app_update_calls: Mutex::new(0),
+                repair_app_update_result: Mutex::new(Ok(AppUpdateStatus::default())),
+                open_external_calls: Mutex::new(Vec::new()),
             }
+        }
+
+        fn repair_app_update_count(&self) -> usize {
+            *self
+                .repair_app_update_calls
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+        }
+
+        fn recorded_open_external(&self) -> Vec<ExternalTarget> {
+            self.open_external_calls
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone()
+        }
+
+        fn recorded_delete_xxmi_packages(
+            &self,
+        ) -> Vec<(dolphin_domain::XxmiPackageId, dolphin_domain::XxmiDeleteMode)> {
+            self.delete_xxmi_package_calls
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone()
         }
 
         fn delete_dolphin_hud_count(&self) -> usize {
@@ -6869,8 +7644,12 @@ mod tests {
         }
         fn open_external(
             &self,
-            _target: ExternalTarget,
+            target: ExternalTarget,
         ) -> BackendFuture<Result<(), BackendError>> {
+            self.open_external_calls
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push(target);
             ready(Ok(()))
         }
         fn get_shader_cache_info(
@@ -6938,6 +7717,18 @@ mod tests {
                 .clone();
             ready(res)
         }
+        fn repair_app_update(&self) -> BackendFuture<Result<AppUpdateStatus, BackendError>> {
+            *self
+                .repair_app_update_calls
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) += 1;
+            let res = self
+                .repair_app_update_result
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone();
+            ready(res)
+        }
         fn delete_dolphin_hud(&self) -> BackendFuture<Result<DolphinHudStatus, BackendError>> {
             *self
                 .delete_dolphin_hud_calls
@@ -6953,6 +7744,17 @@ mod tests {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .push(mode);
+            ready(Ok(dolphin_domain::XxmiOverview::default()))
+        }
+        fn delete_xxmi_package(
+            &self,
+            pkg: dolphin_domain::XxmiPackageId,
+            mode: dolphin_domain::XxmiDeleteMode,
+        ) -> BackendFuture<Result<dolphin_domain::XxmiOverview, BackendError>> {
+            self.delete_xxmi_package_calls
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push((pkg, mode));
             ready(Ok(dolphin_domain::XxmiOverview::default()))
         }
         fn download_or_update_xxmi_package_with_options(
@@ -7144,6 +7946,17 @@ mod tests {
                             cx,
                         );
                         assert_eq!(panel.active_zone(), SettingsFocusZone::Content);
+                        // Step from OpenSharedPrefix -> OpenGameInPrefix -> DeleteGameInPrefix
+                        panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Down),
+                            window,
+                            cx,
+                        );
+                        panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Down),
+                            window,
+                            cx,
+                        );
                         panel.handle_gamepad_command(GamepadCommand::Confirm, window, cx);
                         assert!(panel.has_inline_confirmation());
                         assert!(panel.is_capturing_back());
@@ -7220,8 +8033,12 @@ mod tests {
                         assert_eq!(
                             rows,
                             vec![
+                                SettingsRow::OpenSharedPrefix("SHARED".into()),
+                                SettingsRow::OpenGameInPrefix("SHARED".into(), "genshin".into()),
                                 SettingsRow::DeleteGameInPrefix("SHARED".into(), "genshin".into()),
+                                SettingsRow::OpenGameInPrefix("SHARED".into(), "hsr".into()),
                                 SettingsRow::DeleteGameInPrefix("SHARED".into(), "hsr".into()),
+                                SettingsRow::OpenLegacyPrefix("legacy-wuwa".into()),
                                 SettingsRow::DeleteLegacyPrefix("legacy-wuwa".into()),
                             ]
                         );
@@ -7372,6 +8189,16 @@ mod tests {
                         }
                         panel.handle_gamepad_command(
                             GamepadCommand::Navigate(Direction::Right),
+                            window,
+                            cx,
+                        );
+                        panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Down),
+                            window,
+                            cx,
+                        );
+                        panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Down),
                             window,
                             cx,
                         );
@@ -7543,6 +8370,7 @@ mod tests {
                                 SettingsRow::AutoCheckUpdates,
                                 SettingsRow::CheckForUpdates,
                                 SettingsRow::InstallOrRestart,
+                                SettingsRow::RepairLauncher,
                             ]
                         );
 
@@ -8366,6 +9194,480 @@ mod tests {
                             (dolphin_domain::XxmiPackageId::Gimi, false),
                             (dolphin_domain::XxmiPackageId::Gimi, true),
                         ]
+                    );
+                    cx.quit();
+                });
+            })
+            .detach();
+        });
+    }
+
+    #[test]
+    fn size_badge_renders_only_when_download_size_known() {
+        let t = DesignTokens::default();
+        assert!(render_download_size_badge(None, &t).is_none());
+        assert!(render_download_size_badge(Some(0), &t).is_none());
+        assert!(render_download_size_badge(Some(1_150_000), &t).is_some());
+
+        assert_eq!(download_size_badge_label(None), None);
+        assert_eq!(download_size_badge_label(Some(0)), None);
+        assert_eq!(
+            download_size_badge_label(Some(1_150_000)).as_deref(),
+            Some("1.1 MB")
+        );
+        assert_eq!(
+            download_size_badge_label(Some(412 * 1024 * 1024)).as_deref(),
+            Some("412.0 MB")
+        );
+
+        let backend = Arc::new(MockSettingsBackend::new());
+        gpui_platform::headless().run(move |cx: &mut App| {
+            cx.spawn(async move |cx| {
+                cx.update(|cx| {
+                    let (win, session) = open_test_panel(cx, backend, Vec::new(), Vec::new());
+                    session.update(cx, |s, _| {
+                        s.native_proton.latest_download_size_bytes = Some(412 * 1024 * 1024);
+                        s.dolphin_hud.latest_download_size_bytes = Some(1_150_000);
+                        s.app_update.latest_download_size_bytes = Some(0);
+                    });
+                    win.update(cx, |panel, _window, cx| {
+                        let t = *cx.tokens();
+                        let _proton_items = panel.render_proton_category(&t, cx);
+                        let _hud_items = panel.render_dolphin_hud_category(&t, cx);
+                        let _update_items = panel.render_updates_category(&t, cx);
+                    })
+                    .unwrap();
+                    cx.quit();
+                });
+            })
+            .detach();
+        });
+    }
+
+    #[test]
+    fn updates_tab_exposes_repair_launcher_row_when_managed_and_triggers_backend() {
+        assert!(!SettingsPanel::app_update_show_repair(&AppUpdateStatus {
+            managed_install: false,
+            operation: AppUpdateOperationState::Idle,
+            ..Default::default()
+        }));
+        assert!(SettingsPanel::app_update_show_repair(&AppUpdateStatus {
+            managed_install: true,
+            update_available: false,
+            operation: AppUpdateOperationState::Idle,
+            ..Default::default()
+        }));
+        assert!(SettingsPanel::app_update_show_repair(&AppUpdateStatus {
+            managed_install: true,
+            operation: AppUpdateOperationState::Failed("checksum mismatch".into()),
+            ..Default::default()
+        }));
+        assert!(!SettingsPanel::app_update_show_repair(&AppUpdateStatus {
+            managed_install: true,
+            operation: AppUpdateOperationState::ReadyToRestart,
+            ..Default::default()
+        }));
+        assert!(!SettingsPanel::app_update_show_repair(&AppUpdateStatus {
+            managed_install: true,
+            operation: AppUpdateOperationState::Downloading {
+                bytes_downloaded: 10,
+                total_bytes: 100,
+                speed_bps: 10,
+            },
+            ..Default::default()
+        }));
+
+        let backend = Arc::new(MockSettingsBackend::new());
+        *backend.repair_app_update_result.lock().unwrap() = Ok(AppUpdateStatus {
+            managed_install: true,
+            update_available: false,
+            operation: AppUpdateOperationState::ReadyToRestart,
+            ..Default::default()
+        });
+        let backend_c = Arc::clone(&backend);
+
+        gpui_platform::headless().run(move |cx: &mut App| {
+            cx.spawn(async move |cx| {
+                let (win, session) =
+                    cx.update(|cx| open_test_panel(cx, backend_c, Vec::new(), Vec::new()));
+                cx.update(|cx| {
+                    session.update(cx, |sess, _| {
+                        sess.app_update = AppUpdateStatus {
+                            managed_install: true,
+                            update_available: false,
+                            operation: AppUpdateOperationState::Idle,
+                            ..Default::default()
+                        };
+                    });
+                    win.update(cx, |panel, window, cx| {
+                        panel.select_category(SettingsCategory::Updates, cx);
+                        assert!(panel.focus_rows(cx).contains(&SettingsRow::RepairLauncher));
+
+                        panel.active_zone = SettingsFocusZone::Content;
+                        panel.focused_row = Some(SettingsRow::RepairLauncher);
+                        assert!(panel.handle_gamepad_command(GamepadCommand::Confirm, window, cx));
+                    })
+                    .unwrap();
+                });
+
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(20))
+                    .await;
+
+                cx.update(|cx| {
+                    assert_eq!(backend.repair_app_update_count(), 1);
+                    assert_eq!(
+                        session.read(cx).app_update.operation,
+                        AppUpdateOperationState::ReadyToRestart
+                    );
+                    win.update(cx, |panel, _window, cx| {
+                        assert!(!panel.focus_rows(cx).contains(&SettingsRow::RepairLauncher));
+                    })
+                    .unwrap();
+                    cx.quit();
+                });
+            })
+            .detach();
+        });
+    }
+
+    #[test]
+    fn prefixes_tab_exposes_open_folder_rows_and_opens_resolved_dirs() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "dolphin-settings-prefix-open-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let shared_dir = tmp_dir.join("SHARED");
+        let genshin_data = shared_dir
+            .join("pfx/drive_c/users/steamuser/AppData/LocalLow/miHoYo/Genshin Impact");
+        let legacy_dir = tmp_dir.join("legacy-wuwa");
+        std::fs::create_dir_all(&genshin_data).unwrap();
+        std::fs::create_dir_all(&legacy_dir).unwrap();
+
+        let shared_path = shared_dir.to_string_lossy().to_string();
+        let genshin_path = genshin_data.to_string_lossy().to_string();
+        let legacy_path = legacy_dir.to_string_lossy().to_string();
+
+        let backend = Arc::new(MockSettingsBackend::new());
+        let backend_c = Arc::clone(&backend);
+        let shared = PrefixEntryInfo {
+            name: "SHARED".into(),
+            path: shared_path.clone(),
+            size_bytes: 2_048_000,
+            is_shared: true,
+            used_by_install_ids: vec!["genshin".into(), "hsr".into()],
+            per_game_sizes: std::collections::HashMap::new(),
+        };
+        let legacy = PrefixEntryInfo {
+            name: "legacy-wuwa".into(),
+            path: legacy_path.clone(),
+            size_bytes: 512_000,
+            is_shared: false,
+            used_by_install_ids: vec!["wuwa".into()],
+            per_game_sizes: std::collections::HashMap::new(),
+        };
+
+        gpui_platform::headless().run(move |cx: &mut App| {
+            cx.spawn(async move |cx| {
+                let (win, _) = cx.update(|cx| {
+                    open_test_panel(
+                        cx,
+                        backend_c,
+                        vec![shared, legacy],
+                        vec![InstallCard {
+                            id: "genshin".into(),
+                            game_id: "genshin".into(),
+                            display_name: "Genshin Impact".into(),
+                            icon_path: None,
+                            background_image_path: None,
+                            installed_version: "1.0.0".into(),
+                            latest_version: "1.0.0".into(),
+                            sort_order: 0,
+                            is_local_game: false,
+                            has_custom_background: false,
+                            last_played_at: None,
+                        }],
+                    )
+                });
+                cx.update(|cx| {
+                    win.update(cx, |panel, window, cx| {
+                        panel.select_category(SettingsCategory::Prefixes, cx);
+                        assert_eq!(
+                            panel.focus_rows(cx),
+                            vec![
+                                SettingsRow::OpenSharedPrefix("SHARED".into()),
+                                SettingsRow::OpenGameInPrefix("SHARED".into(), "genshin".into()),
+                                SettingsRow::DeleteGameInPrefix("SHARED".into(), "genshin".into()),
+                                SettingsRow::OpenGameInPrefix("SHARED".into(), "hsr".into()),
+                                SettingsRow::DeleteGameInPrefix("SHARED".into(), "hsr".into()),
+                                SettingsRow::OpenLegacyPrefix("legacy-wuwa".into()),
+                                SettingsRow::DeleteLegacyPrefix("legacy-wuwa".into()),
+                            ]
+                        );
+
+                        panel.active_zone = SettingsFocusZone::Content;
+                        for row in [
+                            SettingsRow::OpenSharedPrefix("SHARED".into()),
+                            SettingsRow::OpenGameInPrefix("SHARED".into(), "genshin".into()),
+                            SettingsRow::OpenGameInPrefix("SHARED".into(), "hsr".into()),
+                            SettingsRow::OpenLegacyPrefix("legacy-wuwa".into()),
+                        ] {
+                            panel.focused_row = Some(row);
+                            assert!(panel.handle_gamepad_command(
+                                GamepadCommand::Confirm,
+                                window,
+                                cx
+                            ));
+                        }
+                    })
+                    .unwrap();
+                });
+
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(20))
+                    .await;
+
+                let opened = backend.recorded_open_external();
+                assert_eq!(
+                    opened,
+                    vec![
+                        ExternalTarget::OpenDir(shared_path.clone()),
+                        ExternalTarget::OpenDir(genshin_path),
+                        ExternalTarget::OpenDir(shared_path),
+                        ExternalTarget::OpenDir(legacy_path),
+                    ]
+                );
+
+                let _ = std::fs::remove_dir_all(&tmp_dir);
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+    }
+
+    #[test]
+    fn xxmi_per_game_delete_two_step_prompt_invokes_delete_xxmi_package() {
+        let mock = Arc::new(MockSettingsBackend::new());
+        let mock_check = mock.clone();
+        gpui_platform::headless().run(move |cx: &mut App| {
+            cx.spawn(async move |cx| {
+                cx.update(|cx| {
+                    let (win, session) = open_test_panel(cx, mock, Vec::new(), Vec::new());
+                    session.update(cx, |s, _| {
+                        s.xxmi = dolphin_domain::XxmiOverview {
+                            enabled: true,
+                            nrmm: dolphin_domain::NrmmState::default(),
+                            checking_updates: false,
+                            last_checked_at: None,
+                            packages: dolphin_domain::XxmiPackageId::ALL
+                                .into_iter()
+                                .map(|id| dolphin_domain::XxmiPackageState {
+                                    id,
+                                    game_id: id.game_id().map(str::to_string),
+                                    display_name: id.display_name().to_string(),
+                                    short_code: id.short_code().to_string(),
+                                    repo: id.repo().to_string(),
+                                    installed: id == dolphin_domain::XxmiPackageId::Libs
+                                        || id == dolphin_domain::XxmiPackageId::Gimi,
+                                    installed_version: (id == dolphin_domain::XxmiPackageId::Libs
+                                        || id == dolphin_domain::XxmiPackageId::Gimi)
+                                        .then(|| "1.0.0".into()),
+                                    latest_version: None,
+                                    update_available: false,
+                                    enabled: false,
+                                    busy: false,
+                                    error: None,
+                                    has_existing_user_data: id
+                                        == dolphin_domain::XxmiPackageId::Gimi
+                                        || id == dolphin_domain::XxmiPackageId::Srmi,
+                                })
+                                .collect(),
+                        };
+                    });
+
+                    win.update(cx, |panel, window, cx| {
+                        panel.select_category(SettingsCategory::Xxmi, cx);
+                        let rows = panel.focus_rows(cx);
+                        assert!(rows.contains(&SettingsRow::XxmiDeletePackage(
+                            dolphin_domain::XxmiPackageId::Gimi
+                        )));
+                        assert!(rows.contains(&SettingsRow::XxmiDeletePackage(
+                            dolphin_domain::XxmiPackageId::Srmi
+                        )));
+                        assert!(!rows.contains(&SettingsRow::XxmiDeletePackage(
+                            dolphin_domain::XxmiPackageId::Zzmi
+                        )));
+
+                        // 1. Installed package (GIMI) -> ChooseMode -> Confirm(RuntimeOnly) -> Back -> CleanRemove -> execute
+                        panel.active_zone = SettingsFocusZone::Content;
+                        panel.focused_row = Some(SettingsRow::XxmiDeletePackage(
+                            dolphin_domain::XxmiPackageId::Gimi,
+                        ));
+                        assert!(panel.handle_gamepad_command(GamepadCommand::Confirm, window, cx));
+                        assert_eq!(
+                            panel.state.xxmi_package_delete_prompt(),
+                            Some((
+                                dolphin_domain::XxmiPackageId::Gimi,
+                                dolphin_launcher_settings::XxmiDeletePrompt::ChooseMode
+                            ))
+                        );
+                        assert_eq!(panel.inline_prompt_choice, 0);
+
+                        // Right -> Delete GIMI Only (choice 1) -> Confirm
+                        assert!(panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Right),
+                            window,
+                            cx
+                        ));
+                        assert!(panel.handle_gamepad_command(GamepadCommand::Confirm, window, cx));
+                        assert_eq!(
+                            panel.state.xxmi_package_delete_prompt(),
+                            Some((
+                                dolphin_domain::XxmiPackageId::Gimi,
+                                dolphin_launcher_settings::XxmiDeletePrompt::Confirm(
+                                    dolphin_domain::XxmiDeleteMode::RuntimeOnly
+                                )
+                            ))
+                        );
+                        assert_eq!(panel.inline_prompt_choice, 0);
+
+                        // Back -> returns to ChooseMode
+                        assert!(panel.handle_gamepad_command(GamepadCommand::Back, window, cx));
+                        assert_eq!(
+                            panel.state.xxmi_package_delete_prompt(),
+                            Some((
+                                dolphin_domain::XxmiPackageId::Gimi,
+                                dolphin_launcher_settings::XxmiDeletePrompt::ChooseMode
+                            ))
+                        );
+
+                        // Right x2 -> Clean Remove GIMI -> Confirm -> Right -> Confirm
+                        assert!(panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Right),
+                            window,
+                            cx
+                        ));
+                        assert!(panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Right),
+                            window,
+                            cx
+                        ));
+                        assert!(panel.handle_gamepad_command(GamepadCommand::Confirm, window, cx));
+                        assert!(panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Right),
+                            window,
+                            cx
+                        ));
+                        assert!(panel.handle_gamepad_command(GamepadCommand::Confirm, window, cx));
+                        assert_eq!(panel.state.xxmi_package_delete_prompt(), None);
+
+                        // 2. Uninstalled package with old data (SRMI) -> direct Confirm(CleanRemove)
+                        panel.focused_row = Some(SettingsRow::XxmiDeletePackage(
+                            dolphin_domain::XxmiPackageId::Srmi,
+                        ));
+                        assert!(panel.handle_gamepad_command(GamepadCommand::Confirm, window, cx));
+                        assert_eq!(
+                            panel.state.xxmi_package_delete_prompt(),
+                            Some((
+                                dolphin_domain::XxmiPackageId::Srmi,
+                                dolphin_launcher_settings::XxmiDeletePrompt::Confirm(
+                                    dolphin_domain::XxmiDeleteMode::CleanRemove
+                                )
+                            ))
+                        );
+                        assert_eq!(panel.inline_prompt_choice, 0);
+
+                        // Back closes prompt directly (not ChooseMode) because SRMI is not installed
+                        assert!(panel.handle_gamepad_command(GamepadCommand::Back, window, cx));
+                        assert_eq!(panel.state.xxmi_package_delete_prompt(), None);
+
+                        // Re-open -> Right -> Confirm executes CleanRemove for SRMI
+                        assert!(panel.handle_gamepad_command(GamepadCommand::Confirm, window, cx));
+                        assert!(panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Right),
+                            window,
+                            cx
+                        ));
+                        assert!(panel.handle_gamepad_command(GamepadCommand::Confirm, window, cx));
+                        assert_eq!(panel.state.xxmi_package_delete_prompt(), None);
+                    })
+                    .unwrap();
+                });
+
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(20))
+                    .await;
+                cx.update(|cx| {
+                    assert_eq!(
+                        mock_check.recorded_delete_xxmi_packages(),
+                        vec![
+                            (
+                                dolphin_domain::XxmiPackageId::Gimi,
+                                dolphin_domain::XxmiDeleteMode::CleanRemove
+                            ),
+                            (
+                                dolphin_domain::XxmiPackageId::Srmi,
+                                dolphin_domain::XxmiDeleteMode::CleanRemove
+                            ),
+                        ]
+                    );
+                    cx.quit();
+                });
+            })
+            .detach();
+        });
+    }
+
+    #[test]
+    fn about_tab_includes_dolphin_hud_link_and_system_info() {
+        let report_with_hud = format_system_info_for_bug_report(
+            "0.14.0",
+            "abc1234",
+            Some("10.0-1"),
+            Some("0.9.2"),
+        );
+        assert!(report_with_hud.contains("Dolphin Launcher: v0.14.0 (abc1234)"));
+        assert!(report_with_hud.contains("Dolphin Proton: 10.0-1"));
+        assert!(report_with_hud.contains("Dolphin HUD: 0.9.2"));
+
+        let report_without_hud =
+            format_system_info_for_bug_report("0.14.0", "", None, None);
+        assert!(report_without_hud.contains("Dolphin HUD: Not installed"));
+
+        let backend = Arc::new(MockSettingsBackend::new());
+        let backend_c = Arc::clone(&backend);
+        gpui_platform::headless().run(move |cx: &mut App| {
+            cx.spawn(async move |cx| {
+                cx.update(|cx| {
+                    let (win, _) = open_test_panel(cx, backend_c, Vec::new(), Vec::new());
+                    win.update(cx, |panel, window, cx| {
+                        panel.select_category(SettingsCategory::About, cx);
+                        let rows = panel.focus_rows(cx);
+                        let proton_idx = rows
+                            .iter()
+                            .position(|r| *r == SettingsRow::AboutDolphinProton)
+                            .expect("AboutDolphinProton present");
+                        let hud_idx = rows
+                            .iter()
+                            .position(|r| *r == SettingsRow::AboutDolphinHud)
+                            .expect("AboutDolphinHud present");
+                        assert_eq!(hud_idx, proton_idx + 1);
+
+                        panel.active_zone = SettingsFocusZone::Content;
+                        panel.focused_row = Some(SettingsRow::AboutDolphinHud);
+                        assert!(panel.handle_gamepad_command(GamepadCommand::Confirm, window, cx));
+                    })
+                    .unwrap();
+                });
+
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(20))
+                    .await;
+                cx.update(|cx| {
+                    assert_eq!(
+                        backend.recorded_open_external(),
+                        vec![ExternalTarget::Url(ABOUT_HUD_REPO_URL.to_string())]
                     );
                     cx.quit();
                 });
