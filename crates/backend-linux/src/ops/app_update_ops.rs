@@ -106,6 +106,7 @@ pub(crate) async fn run_background_app_update_sync(inner: Arc<LinuxBackendInner>
             status.release_notes = entry.release_notes;
             status.published_at = entry.published_at;
             status.changelog_history = changelog_history;
+            status.latest_download_size_bytes = entry.download_size_bytes.filter(|&s| s > 0);
             status.update_available = entry.update_available;
             status.is_channel_switch = entry.is_channel_switch;
             status.operation = AppUpdateOperationState::Idle;
@@ -153,6 +154,7 @@ pub(crate) async fn run_background_app_update_sync(inner: Arc<LinuxBackendInner>
                 .then(|| manifest.release_notes.clone());
             let published_at = (!manifest.published_at.trim().is_empty())
                 .then(|| manifest.published_at.clone());
+            let download_size_bytes = (manifest.size_bytes > 0).then_some(manifest.size_bytes);
 
             let now_after = StartupSyncCache::now_epoch_secs();
             inner.update_sync_cache(|cache| {
@@ -168,6 +170,7 @@ pub(crate) async fn run_background_app_update_sync(inner: Arc<LinuxBackendInner>
                         published_at: published_at.clone(),
                         update_available: eval.update_available,
                         is_channel_switch: eval.is_channel_switch,
+                        download_size_bytes,
                     },
                 );
             });
@@ -198,6 +201,7 @@ pub(crate) async fn run_background_app_update_sync(inner: Arc<LinuxBackendInner>
             status.is_channel_switch = eval.is_channel_switch;
             status.release_notes = release_notes;
             status.published_at = published_at;
+            status.latest_download_size_bytes = download_size_bytes;
             status.changelog_history = changelog_history;
             status.operation = AppUpdateOperationState::Idle;
             emit_app_update_status(&inner, status);
@@ -262,6 +266,8 @@ impl LinuxBackend {
                         .then(|| manifest.release_notes.clone());
                     let published_at = (!manifest.published_at.trim().is_empty())
                         .then(|| manifest.published_at.clone());
+                    let download_size_bytes =
+                        (manifest.size_bytes > 0).then_some(manifest.size_bytes);
 
                     if changelog_history.is_empty() {
                         changelog_history = crate::ops::changelog_cache::synthesize_fallback_entry(
@@ -286,6 +292,7 @@ impl LinuxBackend {
                                 published_at: published_at.clone(),
                                 update_available: eval.update_available,
                                 is_channel_switch: eval.is_channel_switch,
+                                download_size_bytes,
                             },
                         );
                     });
@@ -297,6 +304,7 @@ impl LinuxBackend {
                     status.is_channel_switch = eval.is_channel_switch;
                     status.release_notes = release_notes;
                     status.published_at = published_at;
+                    status.latest_download_size_bytes = download_size_bytes;
                     status.changelog_history = changelog_history;
                     status.operation = AppUpdateOperationState::Idle;
                     emit_app_update_status(&inner, status.clone());
@@ -371,6 +379,8 @@ impl LinuxBackend {
                 }
             };
 
+            let download_size_bytes = (manifest.size_bytes > 0).then_some(manifest.size_bytes);
+            status.latest_download_size_bytes = download_size_bytes;
             let layout = InstallLayout::resolve_from_env();
             let inner_progress = std::sync::Arc::clone(&inner);
             let mut progress_status = status.clone();
@@ -385,6 +395,88 @@ impl LinuxBackend {
                     status.latest_version = Some(manifest.version.clone());
                     status.latest_commit = (!manifest.commit_sha.trim().is_empty())
                         .then(|| manifest.commit_sha.clone());
+                    status.latest_download_size_bytes = download_size_bytes;
+                    status.update_available = false;
+                    status.is_channel_switch = false;
+                    status.operation = AppUpdateOperationState::ReadyToRestart;
+                    emit_app_update_status(&inner, status.clone());
+                    Ok(status)
+                }
+                Err(err) => {
+                    status.operation = AppUpdateOperationState::Failed(err.to_string());
+                    emit_app_update_status(&inner, status);
+                    Err(err)
+                }
+            }
+        })
+    }
+
+    pub(crate) fn repair_app_update_impl(
+        &self,
+    ) -> BackendFuture<Result<AppUpdateStatus, BackendError>> {
+        self.bridge(move |inner| async move {
+            let _guard = AtomicFlagGuard::try_acquire(&inner.app_update_op_in_progress)
+                .ok_or_else(|| {
+                    BackendError::Validation(
+                        "An app update operation is already in progress".to_string(),
+                    )
+                })?;
+
+            let mut status = inner
+                .app_update_status
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone();
+
+            if !status.managed_install {
+                let reason = status
+                    .unmanaged_reason
+                    .clone()
+                    .unwrap_or_else(|| "Installation is managed externally".to_string());
+                return Err(BackendError::Validation(reason));
+            }
+
+            if status.operation == AppUpdateOperationState::ReadyToRestart {
+                return Ok(status);
+            }
+
+            let channel = current_update_channel(&inner);
+            status.channel = channel;
+            status.operation = AppUpdateOperationState::Checking;
+            emit_app_update_status(&inner, status.clone());
+
+            let manifest = match fetch_manifest(&inner.http, channel).await {
+                Ok(m) => {
+                    *inner
+                        .cached_app_manifest
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner()) = Some(m.clone());
+                    m
+                }
+                Err(err) => {
+                    status.operation = AppUpdateOperationState::Failed(err.to_string());
+                    emit_app_update_status(&inner, status);
+                    return Err(err);
+                }
+            };
+
+            let download_size_bytes = (manifest.size_bytes > 0).then_some(manifest.size_bytes);
+            status.latest_version = Some(manifest.version.clone());
+            status.latest_commit = (!manifest.commit_sha.trim().is_empty())
+                .then(|| manifest.commit_sha.clone());
+            status.latest_download_size_bytes = download_size_bytes;
+
+            let layout = InstallLayout::resolve_from_env();
+            let inner_progress = std::sync::Arc::clone(&inner);
+            let mut progress_status = status.clone();
+
+            match download_and_apply_update(&inner.http, &manifest, &layout, move |op| {
+                progress_status.operation = op;
+                emit_app_update_status(&inner_progress, progress_status.clone());
+            })
+            .await
+            {
+                Ok(()) => {
                     status.update_available = false;
                     status.is_channel_switch = false;
                     status.operation = AppUpdateOperationState::ReadyToRestart;

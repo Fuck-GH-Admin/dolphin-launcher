@@ -360,6 +360,7 @@ pub struct AppUpdateStatus {
     pub release_notes: Option<String>,
     pub published_at: Option<String>,
     pub changelog_history: Vec<ReleaseChangelogEntry>,
+    pub latest_download_size_bytes: Option<u64>,
     pub managed_install: bool,
     pub unmanaged_reason: Option<String>,
     pub operation: AppUpdateOperationState,
@@ -473,6 +474,7 @@ pub struct NativeProtonStatus {
     pub update_available: bool,
     pub release_notes: Option<String>,
     pub changelog_history: Vec<ReleaseChangelogEntry>,
+    pub latest_download_size_bytes: Option<u64>,
     pub externally_managed: bool,
     pub operation: ProtonOperationState,
 }
@@ -514,6 +516,7 @@ pub struct DolphinHudStatus {
     pub update_available: bool,
     pub release_notes: Option<String>,
     pub changelog_history: Vec<ReleaseChangelogEntry>,
+    pub latest_download_size_bytes: Option<u64>,
     pub operation: DolphinHudOperationState,
 }
 

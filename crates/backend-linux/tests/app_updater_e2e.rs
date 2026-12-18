@@ -253,6 +253,7 @@ async fn check_and_install_app_update_emits_lifecycle_events_and_swaps_binary() 
     let layout = setup_managed_install(&tmp);
     let new_binary = b"#!/bin/sh\necho new-dolphin-99.0.0\n";
     let (archive_bytes, sha256) = build_mock_release_tar_gz(new_binary);
+    let archive_len = archive_bytes.len() as u64;
     let manifest_url =
         start_mock_update_server("stable", "99.0.0", "deadbeef1234", archive_bytes, sha256).await;
 
@@ -270,6 +271,7 @@ async fn check_and_install_app_update_emits_lifecycle_events_and_swaps_binary() 
     let checked = backend.check_app_update().await.unwrap();
     assert!(checked.update_available);
     assert_eq!(checked.latest_version.as_deref(), Some("99.0.0"));
+    assert_eq!(checked.latest_download_size_bytes, Some(archive_len));
 
     let installed = backend.install_app_update().await.unwrap();
     assert_eq!(installed.operation, AppUpdateOperationState::ReadyToRestart);
@@ -647,6 +649,7 @@ async fn background_app_update_uses_15m_cache_blocks_when_running_and_manual_byp
             published_at: Some("2026-11-29T00:00:00Z".to_string()),
             update_available: true,
             is_channel_switch: false,
+            download_size_bytes: None,
         },
     );
     cache_exp.save().unwrap();
@@ -749,4 +752,76 @@ async fn background_app_update_does_not_overwrite_ready_to_restart_or_active_ope
         snap.app_update.operation,
         AppUpdateOperationState::ReadyToRestart
     );
+}
+
+#[tokio::test]
+async fn repair_app_update_reinstalls_when_already_up_to_date() {
+    let _lock = ENV_LOCK.lock().await;
+    let tmp = tempdir().unwrap();
+    let layout = setup_managed_install(&tmp);
+    let build = dolphin_self_updater::BuildInfo::current();
+    let repaired_binary = b"#!/bin/sh\necho repaired-dolphin-binary\n";
+    let (archive_bytes, sha256) = build_mock_release_tar_gz(repaired_binary);
+    let expected_size = archive_bytes.len() as u64;
+    let (manifest_url, hits) = start_counting_mock_update_server(
+        build.channel,
+        build.version,
+        build.commit,
+        archive_bytes,
+        sha256,
+    )
+    .await;
+
+    let _env = EnvGuard::set(&[
+        ("XDG_DATA_HOME", Some(layout.data_home.to_str().unwrap())),
+        ("HOME", Some(tmp.path().to_str().unwrap())),
+        ("FLATPAK_ID", None),
+        ("DOLPHIN_SELF_UPDATE_ALLOW_CUSTOM_PATH", Some("1")),
+        ("DOLPHIN_UPDATE_MANIFEST_URL", Some(&manifest_url)),
+    ]);
+
+    let backend = LinuxBackend::with_config(create_test_config(&tmp)).unwrap();
+    backend
+        .update_global_settings(GlobalSettingsPatch {
+            update_channel: Some(
+                UpdateChannel::from_str_lossy(build.channel).unwrap_or(UpdateChannel::Beta),
+            ),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let checked = backend.check_app_update().await.unwrap();
+    assert!(
+        !checked.update_available,
+        "test requires already up-to-date state"
+    );
+    assert_eq!(checked.latest_download_size_bytes, Some(expected_size));
+    let hits_after_check = hits.load(std::sync::atomic::Ordering::SeqCst);
+
+    let repaired = backend.repair_app_update().await.unwrap();
+    assert_eq!(repaired.operation, AppUpdateOperationState::ReadyToRestart);
+    assert!(!repaired.update_available);
+    assert_eq!(repaired.latest_download_size_bytes, Some(expected_size));
+    assert_eq!(fs::read(&layout.active_binary).unwrap(), repaired_binary);
+    assert!(
+        hits.load(std::sync::atomic::Ordering::SeqCst) > hits_after_check,
+        "repair_app_update must fetch a fresh manifest"
+    );
+}
+
+#[tokio::test]
+async fn repair_app_update_rejects_unmanaged_install() {
+    let _lock = ENV_LOCK.lock().await;
+    let tmp = tempdir().unwrap();
+    let _env = EnvGuard::set(&[
+        ("XDG_DATA_HOME", Some(tmp.path().join("xdg-data").to_str().unwrap())),
+        ("HOME", Some(tmp.path().to_str().unwrap())),
+        ("FLATPAK_ID", Some("org.example.DolphinLauncher")),
+        ("DOLPHIN_SELF_UPDATE_ALLOW_CUSTOM_PATH", None),
+    ]);
+
+    let backend = LinuxBackend::with_config(create_test_config(&tmp)).unwrap();
+    let err = backend.repair_app_update().await.unwrap_err();
+    assert!(matches!(err, BackendError::Validation(_)));
 }

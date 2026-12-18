@@ -798,3 +798,55 @@ async fn periodic_proton_check_respects_15m_ttl_blocks_when_running_and_skips_un
         );
     }
 }
+
+#[tokio::test]
+async fn check_proton_update_populates_download_size_and_persists_across_cache_hit() {
+    let _lock = ENV_LOCK.lock().await;
+    let version = "dolphin-proton-11.0-20261218";
+    let (archive, sha) = build_mock_proton_tar_zst(version);
+    let expected_size = archive.len() as u64;
+    let server = start_mock_proton_server(version, archive, Some(sha)).await;
+
+    let tmp = tempdir().unwrap();
+    let config = create_test_config(&tmp);
+    let current = config.dirs.runners_dir().join("Dolphin-Proton/current");
+    create_local_proton_fixture(&current, "dolphin-proton-11.0-20261201");
+
+    let manifest_url = format!("{}/latest.json", server.base_url);
+    let _env = EnvGuard::set(&[
+        ("DOLPHIN_PROTON_MANIFEST_URL", Some(&manifest_url)),
+        ("DOLPHIN_PROTON_PATH", None),
+        ("DOLPHIN_PROTON_NO_AUTO_DOWNLOAD", Some("1")),
+    ]);
+
+    let backend = LinuxBackend::with_config(config.clone()).unwrap();
+    backend
+        .update_global_settings(GlobalSettingsPatch {
+            setup_completed: Some(true),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let checked = backend.check_proton_update().await.unwrap();
+    assert_eq!(checked.latest_download_size_bytes, Some(expected_size));
+    drop(backend);
+
+    // Reload backend within 15m TTL -> startup sync hits cache and still restores download size
+    let backend2 = LinuxBackend::with_config(config).unwrap();
+    let rx2 = backend2.subscribe_events();
+    let _ = backend2.bootstrap().await.unwrap();
+
+    let mut restored_size = None;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while tokio::time::Instant::now() < deadline {
+        if let Ok(Ok(BackendEvent::NativeProtonUpdated(st))) =
+            tokio::time::timeout(Duration::from_millis(250), rx2.recv()).await
+        {
+            restored_size = st.latest_download_size_bytes;
+            break;
+        }
+    }
+    assert_eq!(restored_size, Some(expected_size));
+    assert_eq!(server.manifest_hits.load(Ordering::SeqCst), 1);
+}

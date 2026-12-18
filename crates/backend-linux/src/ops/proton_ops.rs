@@ -588,12 +588,14 @@ pub(crate) async fn run_check_proton_update(
 
     match manifest_res {
         Ok(manifest) => {
+            let download_size_bytes = (manifest.size_bytes > 0).then_some(manifest.size_bytes);
             let now_s = StartupSyncCache::now_epoch_secs();
             inner.update_sync_cache(|sync_cache| {
-                sync_cache.mark_proton_synced(
+                sync_cache.mark_proton_synced_with_size(
                     now_s,
                     Some(manifest.version.clone()),
                     Some(manifest.release_notes.clone()),
+                    download_size_bytes,
                 );
             });
 
@@ -611,6 +613,7 @@ pub(crate) async fn run_check_proton_update(
                 compute_update_available(&final_status, &manifest.version);
             final_status.latest_version = Some(manifest.version);
             final_status.release_notes = Some(manifest.release_notes);
+            final_status.latest_download_size_bytes = download_size_bytes;
             final_status.changelog_history = changelog_history;
             final_status.operation = ProtonOperationState::Idle;
             emit_proton_status(inner, final_status.clone());
@@ -694,9 +697,11 @@ pub(crate) async fn run_proton_install(
         let _ = std::fs::remove_file(&part_path);
     }
 
+    let download_size_bytes = (manifest.size_bytes > 0).then_some(manifest.size_bytes);
     let mut base_with_latest = previous.clone();
     base_with_latest.latest_version = Some(manifest.version.clone());
     base_with_latest.release_notes = Some(manifest.release_notes.clone());
+    base_with_latest.latest_download_size_bytes = download_size_bytes;
 
     if let Err(msg) = download_with_resume(&inner, &base_with_latest, &manifest, &part_path).await
     {
@@ -750,10 +755,11 @@ pub(crate) async fn run_proton_install(
 
     let now_s = StartupSyncCache::now_epoch_secs();
     inner.update_sync_cache(|sync_cache| {
-        sync_cache.mark_proton_synced(
+        sync_cache.mark_proton_synced_with_size(
             now_s,
             Some(manifest.version.clone()),
             Some(manifest.release_notes.clone()),
+            download_size_bytes,
         );
     });
 
@@ -764,6 +770,7 @@ pub(crate) async fn run_proton_install(
     );
     final_status.latest_version = Some(manifest.version.clone());
     final_status.release_notes = Some(manifest.release_notes);
+    final_status.latest_download_size_bytes = download_size_bytes;
     final_status.update_available = false;
     final_status.operation = ProtonOperationState::Idle;
 
@@ -822,14 +829,16 @@ pub(crate) async fn run_startup_proton_sync(inner: Arc<LinuxBackendInner>) {
         }
         ProtonHealth::Healthy => {
             let now_s = StartupSyncCache::now_epoch_secs();
-            let (should_sync, cached_ver, cached_notes) = inner.read_sync_cache(|sync_cache| {
-                let (v, n) = sync_cache.cached_proton_latest();
-                (
-                    sync_cache.should_sync_proton(now_s),
-                    v.map(str::to_string),
-                    n.map(str::to_string),
-                )
-            });
+            let (should_sync, cached_ver, cached_notes, cached_size) =
+                inner.read_sync_cache(|sync_cache| {
+                    let (v, n) = sync_cache.cached_proton_latest();
+                    (
+                        sync_cache.should_sync_proton(now_s),
+                        v.map(str::to_string),
+                        n.map(str::to_string),
+                        sync_cache.cached_proton_download_size_bytes(),
+                    )
+                });
 
             if should_sync {
                 if no_auto || !is_backend_idle(&inner) {
@@ -843,13 +852,16 @@ pub(crate) async fn run_startup_proton_sync(inner: Arc<LinuxBackendInner>) {
                     return;
                 }
                 if let Ok(manifest) = fetch_manifest_with_retry(&inner.http).await {
+                    let download_size_bytes =
+                        (manifest.size_bytes > 0).then_some(manifest.size_bytes);
                     let update_avail = compute_update_available(&local, &manifest.version);
                     let now_after = StartupSyncCache::now_epoch_secs();
                     let should_log = inner.update_sync_cache(|sync_cache| {
-                        sync_cache.mark_proton_synced(
+                        sync_cache.mark_proton_synced_with_size(
                             now_after,
                             Some(manifest.version.clone()),
                             Some(manifest.release_notes.clone()),
+                            download_size_bytes,
                         );
                         if update_avail && sync_cache.should_notify_proton_update(&manifest.version)
                         {
@@ -890,6 +902,7 @@ pub(crate) async fn run_startup_proton_sync(inner: Arc<LinuxBackendInner>) {
                     let mut updated = local;
                     updated.latest_version = Some(manifest.version);
                     updated.release_notes = Some(manifest.release_notes);
+                    updated.latest_download_size_bytes = download_size_bytes;
                     updated.changelog_history = changelog_history;
                     updated.update_available = update_avail;
                     emit_proton_status(&inner, updated);
@@ -919,6 +932,7 @@ pub(crate) async fn run_startup_proton_sync(inner: Arc<LinuxBackendInner>) {
                     updated.update_available = compute_update_available(&updated, &latest);
                     updated.latest_version = Some(latest);
                     updated.release_notes = cached_notes;
+                    updated.latest_download_size_bytes = cached_size;
                 }
                 updated.changelog_history = changelog_history;
                 emit_proton_status(&inner, updated);
@@ -968,19 +982,22 @@ pub(crate) async fn run_periodic_proton_update_check(inner: Arc<LinuxBackendInne
     }
 
     if let Ok(manifest) = fetch_manifest_with_retry(&inner.http).await {
+        let download_size_bytes = (manifest.size_bytes > 0).then_some(manifest.size_bytes);
         let update_avail = compute_update_available(&local, &manifest.version);
         let now_after = StartupSyncCache::now_epoch_secs();
         inner.update_sync_cache(|sync_cache| {
-            sync_cache.mark_proton_synced(
+            sync_cache.mark_proton_synced_with_size(
                 now_after,
                 Some(manifest.version.clone()),
                 Some(manifest.release_notes.clone()),
+                download_size_bytes,
             );
         });
 
         let mut updated = local;
         updated.latest_version = Some(manifest.version);
         updated.release_notes = Some(manifest.release_notes);
+        updated.latest_download_size_bytes = download_size_bytes;
         updated.update_available = update_avail;
         updated.operation = ProtonOperationState::Idle;
         emit_proton_status(&inner, updated);
