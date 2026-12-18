@@ -46,7 +46,7 @@ dolphin-launcher --uninstall
 
 ## Supported Games
 
-Dolphin Launcher includes 10 built-in games with native download, update, repair, and existing-install import support:
+Dolphin Launcher includes 14 built-in games with native download, update, repair, and existing-install import support:
 
 - Genshin Impact
 - Honkai: Star Rail
@@ -58,6 +58,10 @@ Dolphin Launcher includes 10 built-in games with native download, update, repair
 - Neverness to Everness
 - Silver Palace
 - Aniimo
+- Petit Planet
+- Arknights
+- Stella Sora
+- Girls' Frontline 2: Exilium
 
 You can also add other Windows games manually via **Add Local Game** (experimental: some games may not run because Dolphin Proton trims many components outside the supported titles).
 

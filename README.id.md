@@ -46,7 +46,7 @@ dolphin-launcher --uninstall
 
 ## Game yang Didukung
 
-Dolphin Launcher mendukung 10 game bawaan untuk unduh, update, repair, maupun impor dari instalasi yang sudah ada:
+Dolphin Launcher mendukung 14 game bawaan untuk unduh, update, repair, maupun impor dari instalasi yang sudah ada:
 
 - Genshin Impact
 - Honkai: Star Rail
@@ -58,6 +58,10 @@ Dolphin Launcher mendukung 10 game bawaan untuk unduh, update, repair, maupun im
 - Neverness to Everness
 - Silver Palace
 - Aniimo
+- Petit Planet
+- Arknights
+- Stella Sora
+- Girls' Frontline 2: Exilium
 
 Di luar daftar di atas, kamu bisa menambahkan game Windows lain melalui fitur **Add Local Game** (eksperimental: beberapa game mungkin tidak berjalan karena banyak fitur di Dolphin Proton yang dipangkas di luar game yang didukung).
 
