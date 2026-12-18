@@ -362,19 +362,30 @@ impl LinuxBackend {
                 // (a2) Cache-aware manifest, background image media, and latest_version sync
                 let now_s = fast_startup::StartupSyncCache::now_epoch_secs();
                 let mut specs_to_sync = Vec::new();
-                let mut synced_media_ids: Vec<String> = Vec::new();
+                let mut synced_media_entries: Vec<(String, String)> = Vec::new();
                 let mut prune_media_ids: Vec<String> = Vec::new();
 
                 inner_bg.read_sync_cache(|sync_cache| {
                     for spec in inner_bg.manifest_registry.all() {
+                        let endpoint_key = spec
+                            .media_endpoint_url
+                            .as_deref()
+                            .or(spec.media_image_url.as_deref())
+                            .unwrap_or("");
                         let has_cached_image = inner_bg
                             .media_cache
                             .read_cached(&spec.game_id)
                             .image_path
                             .is_some();
-                        if sync_cache.should_sync_media(&spec.game_id, has_cached_image, now_s) {
+                        if sync_cache.should_sync_media_for_endpoint(
+                            &spec.game_id,
+                            endpoint_key,
+                            has_cached_image,
+                            now_s,
+                        ) {
                             specs_to_sync.push(spec.clone());
-                            synced_media_ids.push(spec.game_id.clone());
+                            synced_media_entries
+                                .push((spec.game_id.clone(), endpoint_key.to_string()));
                         } else if has_cached_image {
                             prune_media_ids.push(spec.game_id.clone());
                         }
@@ -391,10 +402,14 @@ impl LinuxBackend {
                     }));
                 }
 
-                if !synced_media_ids.is_empty() {
+                if !synced_media_entries.is_empty() {
                     inner_bg.update_sync_cache(|sync_cache| {
-                        for game_id in &synced_media_ids {
-                            sync_cache.mark_media_synced(game_id, now_s);
+                        for (game_id, endpoint_key) in &synced_media_entries {
+                            sync_cache.mark_media_synced_with_endpoint(
+                                game_id,
+                                endpoint_key,
+                                now_s,
+                            );
                         }
                     });
                 }

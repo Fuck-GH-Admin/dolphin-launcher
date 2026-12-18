@@ -46,6 +46,8 @@ pub struct StartupSyncState {
     #[serde(default)]
     pub media_sync_epoch_s: HashMap<String, u64>,
     #[serde(default)]
+    pub media_sync_endpoint: HashMap<String, String>,
+    #[serde(default)]
     pub last_proton_check_unix: u64,
     #[serde(default)]
     pub cached_proton_latest_version: Option<String>,
@@ -132,6 +134,39 @@ impl StartupSyncCache {
         self.state
             .media_sync_epoch_s
             .insert(game_id.to_string(), now_s);
+    }
+
+    /// Returns `true` if `game_id` should re-sync its media because the configured manifest
+    /// endpoint changed, the cached image is missing, or the TTL expired.
+    pub fn should_sync_media_for_endpoint(
+        &self,
+        game_id: &str,
+        endpoint_key: &str,
+        has_cached_image: bool,
+        now_s: u64,
+    ) -> bool {
+        if self
+            .state
+            .media_sync_endpoint
+            .get(game_id)
+            .map(String::as_str)
+            != Some(endpoint_key)
+        {
+            return true;
+        }
+        self.should_sync_media(game_id, has_cached_image, now_s)
+    }
+
+    pub fn mark_media_synced_with_endpoint(
+        &mut self,
+        game_id: &str,
+        endpoint_key: &str,
+        now_s: u64,
+    ) {
+        self.mark_media_synced(game_id, now_s);
+        self.state
+            .media_sync_endpoint
+            .insert(game_id.to_string(), endpoint_key.to_string());
     }
 
     /// Returns `true` if Dolphin Proton update check is missing or older than [`UPDATE_CHECK_CACHE_TTL_SECS`].
