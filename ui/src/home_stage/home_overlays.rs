@@ -443,6 +443,11 @@ impl HomeOverlaysView {
             "Not Installed".to_string()
         };
 
+        let publisher = catalog_entry
+            .and_then(|g| g.overview.publisher.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
         let version_text = div()
             .text_size(t.typography.xs())
             .font_family(t.typography.font_mono)
@@ -453,8 +458,26 @@ impl HomeOverlaysView {
         let mut header_meta = div()
             .flex()
             .items_center()
-            .gap(t.scale.space_xs())
-            .child(version_text);
+            .gap(t.scale.space_xs());
+
+        if let Some(pub_name) = publisher {
+            header_meta = header_meta
+                .child(
+                    div()
+                        .text_size(t.typography.xs())
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(t.colors.text_secondary)
+                        .child(pub_name.to_string()),
+                )
+                .child(
+                    div()
+                        .text_size(t.typography.xs())
+                        .text_color(t.colors.text_muted)
+                        .child("\u{00b7}"),
+                );
+        }
+
+        header_meta = header_meta.child(version_text);
 
         if action_state.total_bytes > 0 || is_installed {
             let (size_bytes, size_icon) = if action_state.total_bytes > 0 {
