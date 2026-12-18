@@ -8,7 +8,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     AppContext, Context, ElementId, Entity, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement,
-    Styled, Window, div,
+    Styled, Window, div, svg,
 };
 use dolphin_backend_api::LauncherBackend;
 use dolphin_domain::{InstallId, MainView};
@@ -79,8 +79,6 @@ impl Sidebar {
                 move |_, cx| {
                     let t = *cx.tokens();
                     let is_active = nav_for_lib_btn.read(cx).main_view == MainView::Library;
-                    let cell_size = t.scale.pixels(7.0);
-                    let cell_gap = t.scale.pixels(3.0);
                     let cell_color = if is_active {
                         t.colors.accent_primary
                     } else {
@@ -112,24 +110,10 @@ impl Sidebar {
                             });
                     }
 
-                    let grid_icon = div()
-                        .flex()
-                        .flex_col()
-                        .gap(cell_gap)
-                        .child(
-                            div()
-                                .flex()
-                                .gap(cell_gap)
-                                .child(div().size(cell_size).rounded(t.radius.xs).bg(cell_color))
-                                .child(div().size(cell_size).rounded(t.radius.xs).bg(cell_color)),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .gap(cell_gap)
-                                .child(div().size(cell_size).rounded(t.radius.xs).bg(cell_color))
-                                .child(div().size(cell_size).rounded(t.radius.xs).bg(cell_color)),
-                        );
+                    let grid_icon = svg()
+                        .path("icons/layout-grid.svg")
+                        .size(t.scale.icon_md())
+                        .text_color(cell_color);
 
                     let nav_click = nav_for_lib_btn.clone();
                     let lib_click = lib_for_lib_btn.clone();

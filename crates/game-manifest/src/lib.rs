@@ -315,10 +315,7 @@ pub fn builtin_game_manifests() -> Vec<GameManifestSpec> {
             version_marker_file: None,
             latest_version: None,
             pack_index_urls: Vec::new(),
-            media_image_url: Some(
-                "https://zspms-alicdn-gamestarter.kurogame.net/launcher/clientUpload/pwzxiysqkrm93ow6h4.webp"
-                    .to_string(),
-            ),
+            media_image_url: None,
             overview: GameOverviewMetadata {
                 publisher: Some("Kuro Games".to_string()),
                 release_date: Some("2021-07-16".to_string()),
