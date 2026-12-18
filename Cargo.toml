@@ -143,3 +143,6 @@ incremental = false
 inherits = "release"
 lto = "fat"
 codegen-units = 1
+
+[patch.crates-io]
+gpui_ce_linux = { path = "vendor/gpui_ce_linux" }
