@@ -35,7 +35,6 @@ pub enum DownloadFocusTarget {
     ExeOverrideToggle,
     ExePathText,
     ExePathBrowse,
-    OpenPrefixFolder,
     SkipHashToggle,
     VerifyOnImportToggle,
     PreflightRetry,
@@ -492,7 +491,6 @@ impl DownloadGameModal {
             DownloadFocusTarget::ExistingInstallToggle,
             DownloadFocusTarget::InstallDirText,
             DownloadFocusTarget::InstallDirBrowse,
-            DownloadFocusTarget::OpenPrefixFolder,
         ];
         if existing {
             targets.push(DownloadFocusTarget::VerifyOnImportToggle);
@@ -555,7 +553,6 @@ impl DownloadGameModal {
             DownloadFocusTarget::InstallDirText
             | DownloadFocusTarget::ExePathText
             | DownloadFocusTarget::ExeOverrideToggle
-            | DownloadFocusTarget::OpenPrefixFolder
             | DownloadFocusTarget::PreflightRetry
             | DownloadFocusTarget::OptionalPack(_) => {
                 self.focus_handle.focus(window, cx);
@@ -694,14 +691,6 @@ impl DownloadGameModal {
                         self.executable_path_input
                             .update(cx, |pi, cx| pi.browse(cx));
                     }
-                    DownloadFocusTarget::OpenPrefixFolder => {
-                        crate::play_ui_sfx(cx, UiSfxKind::Confirm);
-                        let dir = resolve_default_prefix_path(
-                            &self.session.read(cx).global_settings.default_prefix_dir,
-                        );
-                        let _ = std::fs::create_dir_all(&dir);
-                        let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
-                    }
                     DownloadFocusTarget::SkipHashToggle => {
                         crate::play_ui_sfx(cx, UiSfxKind::Confirm);
                         self.skip_hash_toggle.update(cx, |t, cx| {
@@ -791,7 +780,6 @@ mod tests {
             DownloadFocusTarget::ExeOverrideToggle,
             DownloadFocusTarget::ExePathText,
             DownloadFocusTarget::ExePathBrowse,
-            DownloadFocusTarget::OpenPrefixFolder,
             DownloadFocusTarget::SkipHashToggle,
             DownloadFocusTarget::VerifyOnImportToggle,
             DownloadFocusTarget::PreflightRetry,
@@ -799,7 +787,7 @@ mod tests {
             DownloadFocusTarget::Cancel,
             DownloadFocusTarget::Submit,
         ];
-        assert_eq!(targets.len(), 13);
+        assert_eq!(targets.len(), 12);
     }
 }
 

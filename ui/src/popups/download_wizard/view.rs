@@ -104,66 +104,7 @@ impl Render for DownloadGameModal {
 
         body = body.child(install_path_row);
 
-        // 3. Prefix Path (read-only shared prefix)
-        let shared_prefix_display = dolphin_download_wizard::resolve_default_prefix_path(
-            &self.session.read(cx).global_settings.default_prefix_dir,
-        );
-        let shared_prefix_for_btn = shared_prefix_display.clone();
-        let prefix_path_row = div()
-            .flex()
-            .flex_col()
-            .gap(t.scale.space_xxs())
-            .child(
-                div()
-                    .text_size(t.typography.xs())
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(t.colors.text_secondary)
-                    .child("Wine / Proton Prefix Directory (Managed in Settings)"),
-            )
-            .child(
-                div()
-                    .p(t.scale.space_sm())
-                    .bg(t.colors.bg_surface)
-                    .border_1()
-                    .border_color(t.colors.border_subtle)
-                    .rounded(t.radius.md)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(t.scale.space_sm())
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(t.typography.xs())
-                            .text_color(t.colors.text_primary)
-                            .child(shared_prefix_display),
-                    )
-                    .child(
-                        div()
-                            .rounded(t.radius.md)
-                            .border_1()
-                            .border_color(if is_gp_focused(DownloadFocusTarget::OpenPrefixFolder) {
-                                t.colors.border_focus
-                            } else {
-                                t.colors.transparent
-                            })
-                            .child(
-                                Button::secondary("Open Folder")
-                                    .id("dl_wizard_open_prefix_btn")
-                                    .size(ButtonSize::Sm)
-                                    .tone(ButtonTone::Primary)
-                                    .on_click(move |_, _, _cx| {
-                                        let dir = shared_prefix_for_btn.clone();
-                                        let _ = std::fs::create_dir_all(&dir);
-                                        let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
-                                    }),
-                            ),
-                    ),
-            );
-
-        body = body.child(prefix_path_row);
-
-        // 4. Verify Toggle (when existing_install is true)
+        // 3. Verify Toggle (when existing_install is true)
         if existing_install {
             body = body.child(
                 div()
@@ -757,34 +698,67 @@ impl Render for DownloadGameModal {
                     .child(submit_btn),
             );
 
-        let title = if self.game_id.is_empty() {
-            "Install Game".to_string()
+        let (game_title, bg_path, icon_path, version_opt, dl_size_bytes) = if self.game_id.is_empty()
+        {
+            ("Install Game".to_string(), None, None, None, 0u64)
         } else {
-            let catalog_entry = self
-                .library
-                .read(cx)
-                .catalog
-                .iter()
-                .find(|entry| entry.id == self.game_id);
-            let game_title = catalog_entry
+            let lib = self.library.read(cx);
+            let catalog_entry = lib.catalog.iter().find(|entry| entry.id == self.game_id);
+            let title_str = catalog_entry
                 .map(|entry| entry.title.as_str())
                 .filter(|title| !title.is_empty())
-                .unwrap_or(&self.game_id);
+                .unwrap_or(&self.game_id)
+                .to_string();
+            let bg = catalog_entry
+                .and_then(|entry| entry.background_image_path.clone())
+                .filter(|p| !p.trim().is_empty());
+            let icon = catalog_entry
+                .and_then(|entry| entry.icon_url.clone())
+                .filter(|p| !p.trim().is_empty());
             let version = self
                 .preflight
                 .as_ref()
                 .map(|info| info.latest_version.as_str())
-                .filter(|v| !v.is_empty())
+                .filter(|v| !v.is_empty() && *v != "0.0.0")
                 .or_else(|| {
                     catalog_entry
                         .map(|entry| entry.latest_version.as_str())
-                        .filter(|v| !v.is_empty())
-                });
-            match version {
-                Some(v) => format!("Install {game_title} - {v}"),
-                None => format!("Install {game_title}"),
-            }
+                        .filter(|v| !v.is_empty() && *v != "0.0.0")
+                })
+                .map(str::to_string);
+            let dl_bytes = if self.effective_download_bytes() > 0 {
+                self.effective_download_bytes()
+            } else {
+                catalog_entry.map(|e| e.download_size_bytes).unwrap_or(0)
+            };
+            (title_str, bg, icon, version, dl_bytes)
         };
+
+        let mut header_meta: Vec<(String, bool)> = vec![(
+            if existing_install {
+                "Import Existing".to_string()
+            } else {
+                "Install".to_string()
+            },
+            false,
+        )];
+        if let Some(ver) = version_opt {
+            header_meta.push((
+                dolphin_home_stage::overlays::format_install_version_badge(&ver),
+                true,
+            ));
+        }
+        if !existing_install && dl_size_bytes > 0 {
+            header_meta.push((dolphin_app_state::format_bytes(dl_size_bytes), true));
+        }
+
+        let hero_header = crate::popups::render_modal_hero_header(
+            bg_path.as_deref(),
+            icon_path.as_deref(),
+            &game_title,
+            &header_meta,
+            &t,
+        );
 
         let entity_for_close = cx.entity().clone();
         let entity_for_backdrop = cx.entity().clone();
@@ -797,7 +771,8 @@ impl Render for DownloadGameModal {
             .w_full()
             .child(body);
 
-        let frame = PopupFrame::new(title, scrollable_body)
+        let frame = PopupFrame::new(game_title, scrollable_body)
+            .custom_header(hero_header)
             .footer(footer)
             .max_width(t.scale.modal_max_width())
             .on_close(move |_window, cx| {

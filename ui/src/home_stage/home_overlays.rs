@@ -46,6 +46,7 @@ pub enum ClassicActionTarget {
     GameSettings,
     CheckUpdate,
     HideToTray,
+    Import,
     Primary,
 }
 
@@ -230,6 +231,9 @@ impl HomeOverlaysView {
             targets.push(ClassicActionTarget::Primary);
             return targets;
         }
+        if lib.active_catalog_entry().is_some() {
+            return vec![ClassicActionTarget::Import, ClassicActionTarget::Primary];
+        }
         vec![ClassicActionTarget::Primary]
     }
 
@@ -280,6 +284,17 @@ impl HomeOverlaysView {
             ClassicActionTarget::CheckUpdate => self.trigger_check_update(cx),
             ClassicActionTarget::HideToTray => {
                 trigger_hide_to_tray(&self.session, cx);
+                true
+            }
+            ClassicActionTarget::Import => {
+                let Some(cat) = self.library.read(cx).active_catalog_entry().cloned() else {
+                    return false;
+                };
+                crate::play_ui_sfx(cx, UiSfxKind::Confirm);
+                NavigationEntity::update_and_notify(&self.navigation, cx, |nav| {
+                    nav.request_download_import_mode();
+                    nav.open_popup(ActivePopup::DownloadGame { game_id: cat.id });
+                });
                 true
             }
             ClassicActionTarget::Primary => self.trigger_primary_action(cx),
@@ -1227,30 +1242,81 @@ impl Render for HomeOverlaysView {
                 )
                 .into_any_element()
             } else {
+                let nav_import = self.navigation.clone();
+                let gid_import = cat_entry.id.clone();
+                let import_btn = div()
+                    .id("classic_catalog_import_btn")
+                    .h(t.scale.control_height_lg())
+                    .px(t.scale.space_lg())
+                    .bg(t.colors.bg_hud_pill)
+                    .border_1()
+                    .border_color(t.colors.border_strong)
+                    .rounded(t.radius.md)
+                    .cursor_pointer()
+                    .hover(|s| {
+                        s.bg(t.colors.bg_surface_hover)
+                            .border_color(t.colors.accent_primary)
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(t.scale.space_xs())
+                    .on_click(move |_, _, cx| {
+                        crate::play_ui_sfx(cx, UiSfxKind::Confirm);
+                        let gid = gid_import.clone();
+                        NavigationEntity::update_and_notify(&nav_import, cx, |nav| {
+                            nav.request_download_import_mode();
+                            nav.open_popup(ActivePopup::DownloadGame { game_id: gid });
+                        });
+                    })
+                    .child(
+                        svg()
+                            .path("icons/folder.svg")
+                            .size(t.scale.icon_sm())
+                            .text_color(t.colors.text_primary),
+                    )
+                    .child(
+                        div()
+                            .text_size(t.typography.body())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(t.colors.text_primary)
+                            .child("Import"),
+                    );
+
                 let nav_dl = self.navigation.clone();
                 let gid_dl = cat_entry.id.clone();
-                self.action_focus_wrap(
-                    ClassicActionTarget::Primary,
-                    &t,
-                    cx,
-                    render_primary_action_button(
-                        None,
-                        "Download",
-                        ButtonTone::Blue,
-                        None,
-                        false,
-                        PrimaryActionButtonVariant::Classic { full_width: false },
-                        move |_, cx| {
-                            crate::play_ui_sfx(cx, UiSfxKind::Confirm);
-                            let gid = gid_dl.clone();
-                            NavigationEntity::update_and_notify(&nav_dl, cx, |nav| {
-                                nav.open_popup(ActivePopup::DownloadGame { game_id: gid });
-                            });
-                        },
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.scale.space_sm())
+                    .child(self.action_focus_wrap(
+                        ClassicActionTarget::Import,
                         &t,
-                    ),
-                )
-                .into_any_element()
+                        cx,
+                        import_btn,
+                    ))
+                    .child(self.action_focus_wrap(
+                        ClassicActionTarget::Primary,
+                        &t,
+                        cx,
+                        render_primary_action_button(
+                            None,
+                            "Download",
+                            ButtonTone::Blue,
+                            None,
+                            false,
+                            PrimaryActionButtonVariant::Classic { full_width: false },
+                            move |_, cx| {
+                                crate::play_ui_sfx(cx, UiSfxKind::Confirm);
+                                let gid = gid_dl.clone();
+                                NavigationEntity::update_and_notify(&nav_dl, cx, |nav| {
+                                    nav.open_popup(ActivePopup::DownloadGame { game_id: gid });
+                                });
+                            },
+                            &t,
+                        ),
+                    ))
+                    .into_any_element()
             };
 
             let bottom_row = div()

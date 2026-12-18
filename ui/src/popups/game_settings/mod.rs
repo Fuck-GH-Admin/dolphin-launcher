@@ -1032,14 +1032,63 @@ impl Render for GameSettingsModal {
             let entity_frame_close = cx.entity().clone();
             let entity_backdrop_close = cx.entity().clone();
 
-            let modal_title = if !installed_version.is_empty()
-                && !installed_version.eq_ignore_ascii_case("unknown")
-            {
-                format!("Game Settings - {} - {}", display_name, installed_version)
-            } else {
-                format!("Game Settings - {}", display_name)
+            let (bg_path, icon_path, disk_size_bytes) = {
+                let lib = self.library.read(cx);
+                let card = lib.installs.iter().find(|c| c.id == self.ctrl.install_id);
+                let details = lib.details.get(&self.ctrl.install_id);
+                let gid = details
+                    .map(|d| d.game_id.as_str())
+                    .or_else(|| card.map(|c| c.game_id.as_str()));
+                let cat = gid.and_then(|id| lib.catalog.iter().find(|g| g.id == id));
+
+                let bg = card
+                    .and_then(|c| c.background_image_path.clone())
+                    .filter(|p| !p.trim().is_empty())
+                    .or_else(|| {
+                        details
+                            .and_then(|d| d.background_image_path.clone())
+                            .filter(|p| !p.trim().is_empty())
+                    })
+                    .or_else(|| {
+                        cat.and_then(|g| g.background_image_path.clone())
+                            .filter(|p| !p.trim().is_empty())
+                    });
+                let icon = dolphin_app_state::pick_game_icon_path([
+                    card.and_then(|c| c.icon_path.as_deref()),
+                    details.and_then(|d| d.icon_url.as_deref()),
+                    cat.and_then(|g| g.icon_url.as_deref()),
+                ])
+                .map(str::to_string);
+                let bytes = details.map(|d| d.installed_size_bytes).unwrap_or(0);
+                (bg, icon, bytes)
             };
-            let frame = PopupFrame::new(modal_title, body)
+
+            let mut header_meta: Vec<(String, bool)> = vec![("Game Settings".to_string(), false)];
+            if !installed_version.is_empty()
+                && !installed_version.eq_ignore_ascii_case("unknown")
+                && installed_version != "0.0.0"
+            {
+                let ver_text = if installed_version.eq_ignore_ascii_case("local") {
+                    "Local".to_string()
+                } else {
+                    dolphin_home_stage::overlays::format_install_version_badge(&installed_version)
+                };
+                header_meta.push((ver_text, true));
+            }
+            if disk_size_bytes > 0 {
+                header_meta.push((dolphin_app_state::format_gb(disk_size_bytes), true));
+            }
+
+            let hero_header = crate::popups::render_modal_hero_header(
+                bg_path.as_deref(),
+                icon_path.as_deref(),
+                &display_name,
+                &header_meta,
+                &t,
+            );
+
+            let frame = PopupFrame::new(display_name.clone(), body)
+                .custom_header(hero_header)
                 .body_scroll(self.body_scroll.clone())
                 .footer(footer)
                 .max_width(t.scale.modal_wide_max_width())

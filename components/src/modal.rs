@@ -119,6 +119,7 @@ impl RenderOnce for ModalBackdrop {
 #[derive(IntoElement)]
 pub struct PopupFrame {
     title: SharedString,
+    custom_header: Option<AnyElement>,
     body: AnyElement,
     footer: Option<AnyElement>,
     on_close: Option<ModalCloseHandler>,
@@ -131,12 +132,20 @@ impl PopupFrame {
     pub fn new(title: impl Into<SharedString>, body: impl IntoElement) -> Self {
         Self {
             title: title.into(),
+            custom_header: None,
             body: body.into_any_element(),
             footer: None,
             on_close: None,
             max_width: None,
             body_scroll: None,
         }
+    }
+
+    /// Replaces the default plain title bar with a custom header element (e.g. hero banner).
+    /// When `on_close` is also set, the close button is rendered cleanly in the top-right corner.
+    pub fn custom_header(mut self, header: impl IntoElement) -> Self {
+        self.custom_header = Some(header.into_any_element());
+        self
     }
 
     /// Attaches an external `ScrollHandle` to the scrollable body container.
@@ -169,45 +178,83 @@ impl RenderOnce for PopupFrame {
         let t = cx.tokens();
         let max_w = self.max_width.unwrap_or(t.scale.modal_max_width());
 
-        let mut header = div()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .justify_between()
-            .h(t.scale.modal_header_height())
-            .px(t.scale.space_lg())
-            .border_b_1()
-            .border_color(t.colors.border_divider)
-            .child(
-                div()
-                    .font_family(t.typography.font_sans)
-                    .text_size(t.typography.title())
-                    .text_color(t.colors.text_primary)
-                    .child(self.title),
-            );
+        let header = if let Some(custom_header) = self.custom_header {
+            let mut wrapper = div()
+                .relative()
+                .w_full()
+                .flex_shrink_0()
+                .child(custom_header);
+            if let Some(on_close) = self.on_close {
+                wrapper = wrapper.child(
+                    div()
+                        .absolute()
+                        .top(t.scale.space_md())
+                        .right(t.scale.space_md())
+                        .child(
+                            div()
+                                .id("popup_frame_close_btn")
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size(t.scale.control_height_sm())
+                                .rounded(t.radius.sm)
+                                .cursor_pointer()
+                                .hover(|s| s.bg(t.colors.bg_surface_hover))
+                                .on_click(move |_, window, cx| {
+                                    on_close(window, cx);
+                                })
+                                .child(
+                                    svg()
+                                        .path("icons/x.svg")
+                                        .size(t.scale.icon_sm())
+                                        .text_color(t.colors.text_primary),
+                                ),
+                        ),
+                );
+            }
+            wrapper
+        } else {
+            let mut header = div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .justify_between()
+                .h(t.scale.modal_header_height())
+                .px(t.scale.space_lg())
+                .border_b_1()
+                .border_color(t.colors.border_divider)
+                .child(
+                    div()
+                        .font_family(t.typography.font_sans)
+                        .text_size(t.typography.title())
+                        .text_color(t.colors.text_primary)
+                        .child(self.title),
+                );
 
-        if let Some(on_close) = self.on_close {
-            header = header.child(
-                div()
-                    .id("popup_frame_close_btn")
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(t.scale.control_height_sm())
-                    .rounded(t.radius.sm)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(t.colors.bg_surface_hover))
-                    .on_click(move |_, window, cx| {
-                        on_close(window, cx);
-                    })
-                    .child(
-                        svg()
-                            .path("icons/x.svg")
-                            .size(t.scale.icon_sm())
-                            .text_color(t.colors.text_secondary),
-                    ),
-            );
-        }
+            if let Some(on_close) = self.on_close {
+                header = header.child(
+                    div()
+                        .id("popup_frame_close_btn")
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(t.scale.control_height_sm())
+                        .rounded(t.radius.sm)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(t.colors.bg_surface_hover))
+                        .on_click(move |_, window, cx| {
+                            on_close(window, cx);
+                        })
+                        .child(
+                            svg()
+                                .path("icons/x.svg")
+                                .size(t.scale.icon_sm())
+                                .text_color(t.colors.text_secondary),
+                        ),
+                );
+            }
+            header
+        };
 
         let mut body_container = div()
             .id("popup_frame_body")

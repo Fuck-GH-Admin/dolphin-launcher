@@ -11,6 +11,7 @@ pub struct NavigationEntity {
     pending_open_steamgriddb_settings: bool,
     pending_open_dolphin_hud_settings: bool,
     pending_open_hud_preview_lightbox: bool,
+    pending_download_import_mode: bool,
 }
 
 impl Deref for NavigationEntity {
@@ -78,6 +79,16 @@ impl NavigationEntity {
     /// Consumes the pending Dolphin HUD preview lightbox request (one-shot).
     pub fn take_open_hud_preview_lightbox(&mut self) -> bool {
         std::mem::take(&mut self.pending_open_hud_preview_lightbox)
+    }
+
+    /// Marks the next `DownloadGame` popup open to start in Import Existing Installation mode.
+    pub fn request_download_import_mode(&mut self) {
+        self.pending_download_import_mode = true;
+    }
+
+    /// Consumes the pending Import Existing Installation mode flag (one-shot).
+    pub fn take_download_import_mode(&mut self) -> bool {
+        std::mem::take(&mut self.pending_download_import_mode)
     }
 }
 

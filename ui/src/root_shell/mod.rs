@@ -466,8 +466,13 @@ impl RootShell {
                         let def_install = sess.global_settings.default_install_dir.clone();
                         let def_prefix = sess.global_settings.default_prefix_dir.clone();
                         let gid = game_id.clone();
+                        let import_mode =
+                            nav_entity.update(cx, |n, _| n.take_download_import_mode());
                         dl_modal_for_nav.update(cx, |modal, cx| {
                             modal.set_game(gid, &def_install, &def_prefix, cx);
+                            if import_mode {
+                                modal.set_existing_install_mode(true, cx);
+                            }
                         });
                     }
                     ActivePopup::GameSettings {
