@@ -1684,8 +1684,8 @@ impl Render for RootShell {
                     .left(t.scale.sidebar_width())
                     .right_0()
                     .bottom_0()
-                    .opacity(anim_opacity)
-                    .mt(gpui::Pixels::from(translate_y))
+                    .when(anim_opacity < 0.999, |d| d.opacity(anim_opacity))
+                    .when(translate_y > 0.01, |d| d.mt(gpui::Pixels::from(translate_y)))
                     .child(self.library_view.clone()),
             );
         }

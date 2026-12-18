@@ -2261,23 +2261,25 @@ impl Render for GamepadShell {
                 }
             };
             let show_guide = sess.global_settings.show_navigation_guide;
-            root = root.child(
-                div()
-                    .id("gamepad-library-overlay")
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .bottom(if show_guide {
-                        t.scale.gamepad_guide_bar_height()
-                    } else {
-                        gpui::Pixels::ZERO
-                    })
-                    .bg(t.colors.bg_canvas)
-                    .opacity(anim_opacity)
-                    .mt(gpui::Pixels::from(translate_y))
-                    .child(self.library_view.clone()),
-            );
+            let mut lib_overlay = div()
+                .id("gamepad-library-overlay")
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bottom(if show_guide {
+                    t.scale.gamepad_guide_bar_height()
+                } else {
+                    gpui::Pixels::ZERO
+                })
+                .bg(t.colors.bg_canvas);
+            if anim_opacity < 0.999 {
+                lib_overlay = lib_overlay.opacity(anim_opacity);
+            }
+            if translate_y > 0.01 {
+                lib_overlay = lib_overlay.mt(gpui::Pixels::from(translate_y));
+            }
+            root = root.child(lib_overlay.child(self.library_view.clone()));
         }
 
         if self.owns_local_hud {
