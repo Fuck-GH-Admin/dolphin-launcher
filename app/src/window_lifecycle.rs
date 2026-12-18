@@ -18,6 +18,7 @@ use dolphin_gamepad::{GamepadFocusGate, GamepadServiceEvent};
 use dolphin_system_tray::{
     AfterLaunchController, AfterLaunchEffect, ENV_SKIP_TRAY_SESSION_TOKEN, EXIT_HIDE_TO_TRAY,
     EXIT_RESTART_FOR_UPDATE, all_active_tokens_skipped, join_session_tokens,
+    resolve_initial_skip_token,
 };
 use dolphin_ui::entities::{LibraryEntity, NavigationEntity, QueueUiEntity, SessionEntity};
 use dolphin_ui::root_shell::RootShell;
@@ -140,7 +141,7 @@ pub fn init_after_launch_coordinator(
     deps: LauncherWindowDeps,
     cx: &mut App,
 ) -> gpui::Result<WindowHandle<RootShell>> {
-    let skip_token = std::env::var(ENV_SKIP_TRAY_SESSION_TOKEN)
+    let env_skip_token = std::env::var(ENV_SKIP_TRAY_SESSION_TOKEN)
         .ok()
         .filter(|s| !s.is_empty());
     let dirs = LinuxDirs::resolve_from_env();
@@ -155,6 +156,11 @@ pub fn init_after_launch_coordinator(
     let initial_active_token = (initial_running_state == RunningState::Running)
         .then(|| join_session_tokens(&load_all_live_sessions(&sessions_dir, &legacy_session_file)))
         .flatten();
+    let skip_token = resolve_initial_skip_token(
+        env_skip_token,
+        initial_running_state,
+        initial_active_token.clone(),
+    );
 
     let mut initial_controller = AfterLaunchController::new_with_skip_token(true, skip_token);
     let initial_effect = initial_controller.sync_session_with_options(

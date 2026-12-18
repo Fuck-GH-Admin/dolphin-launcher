@@ -315,6 +315,7 @@ exit 0
             ("WINEDLLOVERRIDES".to_string(), "d3d11=n,b".to_string()),
         ],
         exit_after_launch: false,
+        terminate_on_drop: true,
         tracked_child_exe: None,
     };
 
@@ -404,6 +405,7 @@ exit 0
         args: vec!["--fail".to_string()],
         env_pairs: vec![],
         exit_after_launch: false,
+        terminate_on_drop: true,
         tracked_child_exe: None,
     };
 
@@ -486,6 +488,7 @@ async fn test_spawn_and_track_game_exit_after_launch_true() {
         args: vec![],
         env_pairs: vec![],
         exit_after_launch: true,
+        terminate_on_drop: false,
         tracked_child_exe: None,
     };
 
@@ -548,6 +551,7 @@ async fn test_terminate_running_process_session() {
         args: Vec::new(),
         env_pairs: Vec::new(),
         exit_after_launch: false,
+        terminate_on_drop: true,
         tracked_child_exe: None,
     };
 
@@ -654,6 +658,7 @@ async fn test_drop_running_session_terminates_process_group() {
         args: vec![],
         env_pairs: vec![],
         exit_after_launch: false,
+        terminate_on_drop: true,
         tracked_child_exe: None,
     };
 
@@ -705,6 +710,7 @@ async fn test_detached_exit_after_launch_survives_terminate_if_attached() {
         args: vec![],
         env_pairs: vec![],
         exit_after_launch: true,
+        terminate_on_drop: false,
         tracked_child_exe: None,
     };
 
@@ -779,6 +785,7 @@ done
             marker_file.to_string_lossy().to_string(),
         )],
         exit_after_launch: false,
+        terminate_on_drop: true,
         tracked_child_exe: None,
     };
 
@@ -936,6 +943,7 @@ echo "stderr diagnostic line" >&2
             fd_marker.to_string_lossy().to_string(),
         )],
         exit_after_launch: false,
+        terminate_on_drop: true,
         tracked_child_exe: None,
     };
 
@@ -974,6 +982,7 @@ echo "stderr diagnostic line" >&2
         args: vec![],
         env_pairs: vec![],
         exit_after_launch: false,
+        terminate_on_drop: true,
         tracked_child_exe: None,
     };
     let events = Arc::new(Mutex::new(Vec::<BackendEvent>::new()));
@@ -1035,6 +1044,7 @@ exit 0
         args: vec![],
         env_pairs: vec![],
         exit_after_launch: false,
+        terminate_on_drop: true,
         tracked_child_exe: None,
     };
 
@@ -1212,6 +1222,7 @@ exit 0
         ],
         env_pairs: vec![],
         exit_after_launch: false,
+        terminate_on_drop: true,
         tracked_child_exe: Some("HTGame.exe".to_string()),
     };
 
@@ -1299,6 +1310,7 @@ exit 0
         args: vec![],
         env_pairs: vec![],
         exit_after_launch: false,
+        terminate_on_drop: true,
         tracked_child_exe: None,
     };
     let session = spawn_and_track_game(
@@ -1331,6 +1343,7 @@ exit 0
             per_game_shader_dir.to_string_lossy().to_string(),
         )],
         exit_after_launch: false,
+        terminate_on_drop: true,
         tracked_child_exe: None,
     };
     let session = spawn_and_track_game(
@@ -1497,6 +1510,7 @@ async fn test_spawn_propagates_dolphin_hud_direct_env_without_wrapper() {
         shader_cache_path: None,
         tracked_child_exe: None,
         exit_after_launch: false,
+        terminate_on_drop: true,
     };
 
     let _session = spawn_and_track_game(
@@ -1522,5 +1536,150 @@ async fn test_spawn_propagates_dolphin_hud_direct_env_without_wrapper() {
     assert!(
         dumped.contains("VK_ADD_IMPLICIT_LAYER_PATH=/managed/current\n"),
         "dumped:\n{dumped}"
+    );
+}
+
+#[tokio::test]
+async fn test_drop_non_terminating_session_preserves_game_and_session_file_for_spawn_and_attach() {
+    let tmp = TempDir::new().expect("tempdir");
+    let base = tmp.path();
+
+    let proton_path = base.join("runners").join("Dolphin-Proton").join("current");
+    create_mock_dolphin_proton(&proton_path, "1.0", "#!/bin/sh\ntrap '' TERM\nsetsid sleep 30 &\nwait\n");
+
+    let game_dir = base.join("game_root");
+    fs::create_dir_all(&game_dir).unwrap();
+    let game_exe = game_dir.join("game.exe");
+    fs::write(&game_exe, b"dummy").unwrap();
+
+    let wineprefix = base.join("my_prefix");
+    fs::create_dir_all(&wineprefix).unwrap();
+
+    let plan = LaunchPlan {
+        executable: game_exe,
+        working_dir: game_dir,
+        wineprefix,
+        shader_cache_path: None,
+        proton_path,
+        args: vec![],
+        env_pairs: vec![],
+        exit_after_launch: false,
+        terminate_on_drop: false,
+        tracked_child_exe: None,
+    };
+
+    let session_file = base.join("active-session.json");
+    let log_file = base.join("game-session.log");
+    let session = spawn_and_track_game_to_log(
+        "test-tray-detach".to_string(),
+        session_file.clone(),
+        log_file,
+        plan,
+        ConnectivityStatus::Online,
+        |_| {},
+    )
+    .expect("spawn_and_track_game_to_log");
+
+    assert!(session.is_attached());
+    assert!(!session.should_terminate_on_drop());
+
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    let info = PersistedSessionInfo::load_from_file(&session_file).expect("session_info on disk");
+    assert!(is_session_alive(&info));
+
+    // Dropping spawned session with terminate_on_drop=false must keep game & file intact.
+    drop(session);
+    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    assert!(
+        is_session_alive(&info),
+        "spawned session with terminate_on_drop=false must stay alive on drop"
+    );
+    assert!(
+        session_file.exists(),
+        "spawned session with terminate_on_drop=false must preserve session file on drop"
+    );
+
+    // Re-attaching persisted session with terminate_on_drop=false and dropping must ALSO keep game & file intact.
+    let reattached = dolphin_game_launcher::attach_persisted_session_with_options(
+        info.clone(),
+        session_file.clone(),
+        ConnectivityStatus::Online,
+        false,
+        |_| {},
+    );
+    assert!(reattached.is_attached());
+    assert!(!reattached.should_terminate_on_drop());
+    drop(reattached);
+    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    assert!(
+        is_session_alive(&info),
+        "attached persisted session with terminate_on_drop=false must stay alive on drop"
+    );
+    assert!(
+        session_file.exists(),
+        "attached persisted session with terminate_on_drop=false must preserve session file on drop"
+    );
+
+    // Explicit terminate() still kills game and removes session file.
+    let mut final_session = dolphin_game_launcher::attach_persisted_session_with_options(
+        info.clone(),
+        session_file.clone(),
+        ConnectivityStatus::Online,
+        false,
+        |_| {},
+    );
+    final_session.terminate();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(!is_session_alive(&info));
+    assert!(!session_file.exists());
+}
+
+#[tokio::test]
+async fn test_drop_attached_persisted_session_with_terminate_on_drop_kills_game_and_removes_file() {
+    let tmp = TempDir::new().expect("tempdir");
+    let base = tmp.path();
+    let session_file = base.join("active-session.json");
+    let token = "hx-test-attach-terminate-on-drop".to_string();
+
+    let mut child = std::process::Command::new("sh")
+        .args(["-c", "trap '' TERM; setsid sleep 30 & wait"])
+        .env("DOLPHIN_SESSION_ID", &token)
+        .env("WINEPREFIX", base.join("pfx"))
+        .spawn()
+        .expect("spawn dummy child");
+
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+
+    let info = PersistedSessionInfo {
+        install_id: "hsr".to_string(),
+        session_token: token,
+        pgid: Some(child.id()),
+        wineprefix: base.join("pfx"),
+        proton_path: PathBuf::new(),
+        executable: PathBuf::from("/tmp/StarRail.exe"),
+        tracked_child_exe: None,
+    };
+    info.save_to_file(&session_file);
+    assert!(is_session_alive(&info));
+
+    let attached = dolphin_game_launcher::attach_persisted_session_with_options(
+        info.clone(),
+        session_file.clone(),
+        ConnectivityStatus::Online,
+        true,
+        |_| {},
+    );
+    assert!(attached.should_terminate_on_drop());
+    drop(attached);
+
+    let _ = child.wait();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(
+        !is_session_alive(&info),
+        "attached persisted session with terminate_on_drop=true must terminate on drop"
+    );
+    assert!(
+        !session_file.exists(),
+        "attached persisted session with terminate_on_drop=true must remove session file on drop"
     );
 }

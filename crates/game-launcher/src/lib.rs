@@ -518,6 +518,22 @@ impl LauncherService {
         attach_persisted_session(info, session_file, connectivity, on_event)
     }
 
+    pub fn attach_persisted_with_options(
+        info: PersistedSessionInfo,
+        session_file: PathBuf,
+        connectivity: ConnectivityStatus,
+        terminate_on_drop: bool,
+        on_event: impl Fn(BackendEvent) + Send + Sync + 'static,
+    ) -> RunningProcessSession {
+        attach_persisted_session_with_options(
+            info,
+            session_file,
+            connectivity,
+            terminate_on_drop,
+            on_event,
+        )
+    }
+
     pub fn is_session_alive(info: &PersistedSessionInfo) -> bool {
         is_session_alive(info)
     }
@@ -542,6 +558,7 @@ pub struct LaunchPlan {
     pub args: Vec<String>,
     pub env_pairs: Vec<(String, String)>,
     pub exit_after_launch: bool,
+    pub terminate_on_drop: bool,
     pub tracked_child_exe: Option<String>,
 }
 
@@ -684,6 +701,7 @@ pub fn prepare_launch_plan(
         args,
         env_pairs,
         exit_after_launch,
+        terminate_on_drop: !exit_after_launch,
         tracked_child_exe: None,
     })
 }
@@ -1278,6 +1296,7 @@ pub fn terminate_session_processes(info: &PersistedSessionInfo) {
 pub struct RunningProcessSession {
     pub handle: tokio::task::JoinHandle<()>,
     kill_tx: Option<tokio::sync::oneshot::Sender<bool>>,
+    terminate_on_drop: bool,
     terminated_flag: Arc<AtomicBool>,
     session_info: Option<PersistedSessionInfo>,
     session_file: Option<PathBuf>,
@@ -1299,6 +1318,13 @@ impl RunningProcessSession {
 
     pub fn is_attached(&self) -> bool {
         self.kill_tx.is_some()
+    }
+
+    /// Returns `true` when this session should be terminated if the launcher backend or session
+    /// handle is dropped (e.g. `KeepOpen` mode), and `false` for detached/tray-surviving sessions
+    /// (`SystemTray` and `ExitLauncher` modes).
+    pub fn should_terminate_on_drop(&self) -> bool {
+        self.terminate_on_drop && self.kill_tx.is_some()
     }
 
     /// Terminates the running game process tree cleanly with explicit control over `wineserver -k`
@@ -1341,10 +1367,24 @@ impl RunningProcessSession {
 }
 
 /// Attaches a monitor to a session recovered from disk after a launcher restart.
+///
+/// Defaults to `terminate_on_drop = false` so recovered sessions survive launcher exit unless the
+/// caller explicitly opts in via [`attach_persisted_session_with_options`].
 pub fn attach_persisted_session(
     info: PersistedSessionInfo,
     session_file: PathBuf,
     connectivity: ConnectivityStatus,
+    on_event: impl Fn(BackendEvent) + Send + Sync + 'static,
+) -> RunningProcessSession {
+    attach_persisted_session_with_options(info, session_file, connectivity, false, on_event)
+}
+
+/// Attaches a monitor to a session recovered from disk with explicit drop-termination policy.
+pub fn attach_persisted_session_with_options(
+    info: PersistedSessionInfo,
+    session_file: PathBuf,
+    connectivity: ConnectivityStatus,
+    terminate_on_drop: bool,
     on_event: impl Fn(BackendEvent) + Send + Sync + 'static,
 ) -> RunningProcessSession {
     let (kill_tx, mut kill_rx) = tokio::sync::oneshot::channel::<bool>();
@@ -1359,17 +1399,34 @@ pub fn attach_persisted_session(
         loop {
             tokio::select! {
                 kill_res = &mut kill_rx => {
-                    if let Ok(kill_wineserver) = kill_res {
-                        let info_kill = info_clone.clone();
-                        let _ = tokio::task::spawn_blocking(move || {
-                            terminate_session_processes_with_options(&info_kill, kill_wineserver);
-                        })
-                        .await;
+                    match kill_res {
+                        Ok(kill_wineserver) => {
+                            let info_kill = info_clone.clone();
+                            let _ = tokio::task::spawn_blocking(move || {
+                                terminate_session_processes_with_options(&info_kill, kill_wineserver);
+                            })
+                            .await;
+                            PersistedSessionInfo::remove_file_if_token(
+                                &file_clone,
+                                &info_clone.session_token,
+                            );
+                        }
+                        Err(_) if terminate_on_drop => {
+                            let info_kill = info_clone.clone();
+                            let _ = tokio::task::spawn_blocking(move || {
+                                terminate_session_processes_with_options(&info_kill, false);
+                            })
+                            .await;
+                            PersistedSessionInfo::remove_file_if_token(
+                                &file_clone,
+                                &info_clone.session_token,
+                            );
+                        }
+                        Err(_) => {
+                            // Detached on drop (e.g. SystemTray launcher close):
+                            // keep game alive and preserve PersistedSessionInfo on disk.
+                        }
                     }
-                    PersistedSessionInfo::remove_file_if_token(
-                        &file_clone,
-                        &info_clone.session_token,
-                    );
                     return;
                 }
                 _ = tokio::time::sleep(Duration::from_secs(1)) => {
@@ -1415,6 +1472,7 @@ pub fn attach_persisted_session(
     RunningProcessSession {
         handle,
         kill_tx: Some(kill_tx),
+        terminate_on_drop,
         terminated_flag: Arc::new(AtomicBool::new(false)),
         session_info: Some(info),
         session_file: Some(session_file),
@@ -1585,6 +1643,7 @@ fn spawn_and_track_game_inner(
                 Ok(RunningProcessSession {
                     handle: tokio::spawn(async {}),
                     kill_tx: None,
+                    terminate_on_drop: false,
                     terminated_flag: Arc::new(AtomicBool::new(false)),
                     session_info: Some(info),
                     session_file: Some(session_file),
@@ -1667,6 +1726,7 @@ fn spawn_and_track_game_inner(
             tracked_child_exe: plan.tracked_child_exe.clone(),
         };
         session_info.save_to_file(&session_file);
+        let terminate_on_drop = plan.terminate_on_drop;
         let session_file_for_task = session_file.clone();
         let info_for_kill = session_info.clone();
         let (kill_tx, mut kill_rx) = tokio::sync::oneshot::channel::<bool>();
@@ -1715,15 +1775,33 @@ fn spawn_and_track_game_inner(
                 tokio::select! {
                     res = child.wait() => break (res, false, false),
                     kill_res = &mut kill_rx => {
-                        let kill_wineserver = kill_res.unwrap_or(false);
-                        let _ = child.start_kill();
-                        let info_kill = info_for_kill.clone();
-                        let _ = tokio::task::spawn_blocking(move || {
-                            terminate_session_processes_with_options(&info_kill, kill_wineserver);
-                        })
-                        .await;
-                        let res = child.wait().await;
-                        break (res, true, false);
+                        match kill_res {
+                            Ok(kill_wineserver) => {
+                                let _ = child.start_kill();
+                                let info_kill = info_for_kill.clone();
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    terminate_session_processes_with_options(&info_kill, kill_wineserver);
+                                })
+                                .await;
+                                let res = child.wait().await;
+                                break (res, true, false);
+                            }
+                            Err(_) if terminate_on_drop => {
+                                let _ = child.start_kill();
+                                let info_kill = info_for_kill.clone();
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    terminate_session_processes_with_options(&info_kill, false);
+                                })
+                                .await;
+                                let res = child.wait().await;
+                                break (res, true, false);
+                            }
+                            Err(_) => {
+                                // Detached on drop (e.g. SystemTray launcher close):
+                                // keep game alive and preserve PersistedSessionInfo on disk.
+                                return;
+                            }
+                        }
                     }
                     _ = child_poll_interval.tick(), if child_monitor.is_some() => {
                         let check_info = info_for_kill.clone();
@@ -1836,6 +1914,7 @@ fn spawn_and_track_game_inner(
         Ok(RunningProcessSession {
             handle,
             kill_tx: Some(kill_tx),
+            terminate_on_drop,
             terminated_flag,
             session_info: Some(session_info),
             session_file: Some(session_file),
