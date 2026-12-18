@@ -1584,8 +1584,8 @@ impl Render for LibraryView {
                     .absolute()
                     .inset_0()
                     .size_full()
-                    .backdrop_blur(t.scale.pixels(12.0))
-                    .bg(t.colors.bg_canvas.opacity(0.52)),
+                    .backdrop_blur(t.scale.pixels(4.0))
+                    .bg(t.colors.bg_canvas.opacity(0.18)),
             )
             // Layer 2: Foreground Library header & scrollable content
             .child(
