@@ -103,6 +103,14 @@ pub fn carousel_card_rect(card_idx: usize, focused_idx: usize, t: &DesignTokens)
     carousel_card_rect_in_viewport(card_idx, focused_idx, t.scale.window_min_height_px, t)
 }
 
+/// Computes continuous `[0.0, 1.0]` focus weight for card `idx` relative to a continuous
+/// `virtual_focused_idx` (Steam Big Picture style smooth grow/shrink while dragging).
+pub fn carousel_card_focus_weight(idx: usize, virtual_focused_idx: f32) -> f32 {
+    let linear = (1.0 - (idx as f32 - virtual_focused_idx).abs()).clamp(0.0, 1.0);
+    // Smoothstep easing so cards ease into/out of full size without sharp corners
+    linear * linear * (3.0 - 2.0 * linear)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn render_home_carousel(
     items: &[CarouselCardItem],
@@ -114,6 +122,8 @@ pub fn render_home_carousel(
     morph_gen: usize,
     drag_offset_px: f32,
     is_dragging: bool,
+    snap_from_offset: Option<f32>,
+    snap_from_virtual_idx: Option<f32>,
     on_select_card: impl Fn(usize, &mut gpui::Window, &mut gpui::App) + Clone + 'static,
     on_drag_start: impl Fn(&MouseDownEvent, &mut gpui::Window, &mut gpui::App) + 'static,
     on_scroll_wheel: impl Fn(&ScrollWheelEvent, &mut gpui::Window, &mut gpui::App) + 'static,
@@ -126,15 +136,20 @@ pub fn render_home_carousel(
     let unfocused_h = f32::from(t.scale.gamepad_card_height());
     let focused_w = f32::from(t.scale.gamepad_card_focused_width());
     let focused_h = f32::from(t.scale.gamepad_card_focused_height());
+    let step_px = carousel_step_px(t).max(1.0);
 
     let morph_active = detail_morph_phase != CardMorphPhase::Closed;
     let active_drag = is_dragging || drag_offset_px.abs() > 0.5;
-    let prev_track_offset = carousel_track_offset(prev_focused_index, t);
+    let prev_track_offset = snap_from_offset.unwrap_or_else(|| carousel_track_offset(prev_focused_index, t));
     let next_track_offset = carousel_track_offset(focused_index, t);
     let track_should_slide = !morph_active
         && !active_drag
         && focus_anim_gen > 0
         && (prev_track_offset - next_track_offset).abs() > 0.5;
+
+    let max_idx_f = items.len().saturating_sub(1) as f32;
+    let virtual_drag_idx = (focused_index as f32 - drag_offset_px / step_px).clamp(0.0, max_idx_f);
+    let start_virtual_idx = snap_from_virtual_idx.unwrap_or(prev_focused_index as f32);
 
     let card_shadow_idle = vec![BoxShadow {
         color: t.colors.bg_overlay_dim.into(),
@@ -158,17 +173,33 @@ pub fn render_home_carousel(
         })
         .children(items.iter().enumerate().map(|(idx, item)| {
             let is_focused = idx == focused_index;
-            let was_focused = idx == prev_focused_index;
             let on_select = on_select_card.clone();
 
-            let from_w = if was_focused { focused_w } else { unfocused_w };
-            let to_w = if is_focused { focused_w } else { unfocused_w };
-            let from_h = if was_focused { focused_h } else { unfocused_h };
-            let to_h = if is_focused { focused_h } else { unfocused_h };
-            let should_animate =
-                !morph_active && focus_anim_gen > 0 && (is_focused != was_focused);
+            let (from_weight, to_weight) = if active_drag {
+                let w = carousel_card_focus_weight(idx, virtual_drag_idx);
+                (w, w)
+            } else {
+                (
+                    carousel_card_focus_weight(idx, start_virtual_idx),
+                    if is_focused { 1.0 } else { 0.0 },
+                )
+            };
 
-            let icon_size = if is_focused {
+            let from_w = unfocused_w + (focused_w - unfocused_w) * from_weight;
+            let to_w = unfocused_w + (focused_w - unfocused_w) * to_weight;
+            let from_h = unfocused_h + (focused_h - unfocused_h) * from_weight;
+            let to_h = unfocused_h + (focused_h - unfocused_h) * to_weight;
+            let should_animate = !morph_active
+                && !active_drag
+                && focus_anim_gen > 0
+                && (from_weight - to_weight).abs() > 0.01;
+
+            let visual_focused = if active_drag {
+                to_weight >= 0.5
+            } else {
+                is_focused
+            };
+            let icon_size = if visual_focused {
                 t.scale.gamepad_card_icon_focused()
             } else {
                 t.scale.gamepad_card_icon()
@@ -193,7 +224,7 @@ pub fn render_home_carousel(
                 .overflow_hidden()
                 .bg(t.colors.bg_gamepad_card)
                 .border_2()
-                .border_color(if is_focused {
+                .border_color(if visual_focused {
                     if item.is_installed {
                         t.colors.border_gamepad_card_focus
                     } else {
@@ -243,11 +274,11 @@ pub fn render_home_carousel(
                         ))
                         .child(
                             div()
-                                .when(is_focused, |d| {
+                                .when(visual_focused, |d| {
                                     d.text_size(t.typography.body())
                                         .font_weight(gpui::FontWeight::BOLD)
                                 })
-                                .when(!is_focused, |d| {
+                                .when(!visual_focused, |d| {
                                     d.text_size(t.typography.sm())
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                 })
@@ -515,6 +546,8 @@ use dolphin_gamepad_ui_ctrl::CardMorphPhase;
             0,
             0.0,
             false,
+            None,
+            None,
             |_, _, _| {},
             |_, _, _| {},
             |_, _, _| {},
@@ -530,10 +563,23 @@ use dolphin_gamepad_ui_ctrl::CardMorphPhase;
             0,
             0.0,
             false,
+            None,
+            None,
             |_, _, _| {},
             |_, _, _| {},
             |_, _, _| {},
             &t,
         );
+    }
+
+    #[test]
+    fn carousel_card_focus_weight_interpolates_continuously_between_adjacent_cards() {
+        assert!((carousel_card_focus_weight(0, 0.0) - 1.0).abs() < 1e-5);
+        assert!((carousel_card_focus_weight(1, 0.0) - 0.0).abs() < 1e-5);
+        // Halfway between card 0 and card 1 gives equal 0.5 smoothstep weight
+        assert!((carousel_card_focus_weight(0, 0.5) - 0.5).abs() < 1e-5);
+        assert!((carousel_card_focus_weight(1, 0.5) - 0.5).abs() < 1e-5);
+        // Distant cards stay at 0.0
+        assert!((carousel_card_focus_weight(3, 0.5) - 0.0).abs() < 1e-5);
     }
 }

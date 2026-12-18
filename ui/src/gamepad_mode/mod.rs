@@ -58,7 +58,8 @@ use self::detail_view::{
 };
 use self::guide_bar::render_controller_guide_bar;
 use self::home_carousel::{
-    CarouselCardItem, carousel_card_rect_in_viewport, carousel_step_px, render_home_carousel,
+    CarouselCardItem, carousel_card_rect_in_viewport, carousel_step_px, carousel_track_offset,
+    render_home_carousel,
 };
 use self::overview_tab::OverviewViewModel;
 use self::poster_cache::{PosterCache, build_poster_cache_key, load_poster_blocking};
@@ -259,6 +260,8 @@ pub struct GamepadShell {
     carousel_drag_start_x: Option<f32>,
     carousel_drag_offset_px: f32,
     carousel_drag_moved: bool,
+    carousel_snap_from_offset: Option<f32>,
+    carousel_snap_from_virtual_idx: Option<f32>,
     morph_gen: usize,
     morph_timer_task: Option<Task<()>>,
     overview_scroll: ScrollHandle,
@@ -528,6 +531,8 @@ impl GamepadShell {
             carousel_drag_start_x: None,
             carousel_drag_offset_px: 0.0,
             carousel_drag_moved: false,
+            carousel_snap_from_offset: None,
+            carousel_snap_from_virtual_idx: None,
             morph_gen: 0,
             morph_timer_task: None,
             overview_scroll,
@@ -696,6 +701,8 @@ impl GamepadShell {
     fn note_focus_changed(&mut self, prev: usize, next: usize) {
         if prev != next {
             self.prev_focused_index = prev;
+            self.carousel_snap_from_offset = None;
+            self.carousel_snap_from_virtual_idx = None;
             self.focus_anim_gen = self.focus_anim_gen.wrapping_add(1);
         }
     }
@@ -730,6 +737,8 @@ impl GamepadShell {
         self.carousel_drag_start_x = Some(f32::from(ev.position.x));
         self.carousel_drag_offset_px = 0.0;
         self.carousel_drag_moved = false;
+        self.carousel_snap_from_offset = None;
+        self.carousel_snap_from_virtual_idx = None;
         cx.notify();
     }
 
@@ -766,11 +775,25 @@ impl GamepadShell {
             return;
         }
         self.carousel_drag_offset_px = 0.0;
-        let step_px = carousel_step_px(&cx.tokens());
+        let t = *cx.tokens();
+        let step_px = carousel_step_px(&t).max(1.0);
         let card_count = build_card_refs(self.library.read(cx)).len();
         let focused = self.controller.focused_index();
+        let release_track_offset = carousel_track_offset(focused, &t) - offset;
+        let release_virtual_idx = (focused as f32 - offset / step_px)
+            .clamp(0.0, card_count.saturating_sub(1) as f32);
         let target_idx = resolve_carousel_drop_index(offset, focused, card_count, step_px);
-        let _ = self.apply_carousel_focus_index(target_idx, cx);
+
+        let changed = self.apply_carousel_focus_index(target_idx, cx);
+        // Always animate track & card scale smoothly from the exact release point (never jump back!)
+        if offset.abs() > 0.5 {
+            self.carousel_snap_from_offset = Some(release_track_offset);
+            self.carousel_snap_from_virtual_idx = Some(release_virtual_idx);
+            if !changed {
+                self.prev_focused_index = focused;
+                self.focus_anim_gen = self.focus_anim_gen.wrapping_add(1);
+            }
+        }
         cx.notify();
     }
 
@@ -2066,6 +2089,8 @@ impl Render for GamepadShell {
         let carousel_scroll_entity = cx.entity().clone();
         let carousel_drag_offset_px = self.carousel_drag_offset_px;
         let carousel_is_dragging = self.carousel_drag_start_x.is_some();
+        let carousel_snap_from_offset = self.carousel_snap_from_offset;
+        let carousel_snap_from_virtual_idx = self.carousel_snap_from_virtual_idx;
 
         let morph_hidden_card_idx = if detail_active {
             Some(focused_index)
@@ -2100,6 +2125,8 @@ impl Render for GamepadShell {
                 self.morph_gen,
                 carousel_drag_offset_px,
                 carousel_is_dragging,
+                carousel_snap_from_offset,
+                carousel_snap_from_virtual_idx,
                 move |idx, window, cx| {
                     carousel_entity.update(cx, |this, cx| {
                         if this.carousel_drag_moved {

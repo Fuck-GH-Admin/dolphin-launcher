@@ -5,10 +5,10 @@ use dolphin_components::LocaleExt;
 use dolphin_components::tokens::{DesignTokens, csd};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Animation, AnimationExt, AnyElement, Bounds, ColorExt, CursorStyle, Decorations, Edges,
-    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point,
-    RenderOnce, ResizeEdge, ResizeRegion, StatefulInteractiveElement, Styled, Tiling, Window,
-    WindowControls, div, ease_out_quint, svg,
+    Animation, AnimationExt, AnyElement, Bounds, ColorExt, CursorStyle, Decorations, DispatchPhase,
+    Edges, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels,
+    Point, RenderOnce, ResizeEdge, ResizeRegion, StatefulInteractiveElement, Styled, Tiling,
+    TouchDragEvent, TouchPhase, Window, WindowControls, canvas, div, ease_out_quint, svg,
 };
 
 #[derive(gpui::IntoElement)]
@@ -217,6 +217,24 @@ pub fn render_top_drag_strip(
             .into_any_element()
     });
 
+    let touch_move_layer = canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _cx| {
+            window.on_mouse_event(move |event: &TouchDragEvent, phase, window, _cx| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                if event.phase == TouchPhase::Started && bounds.contains(&event.position) {
+                    window.prevent_default();
+                    window.start_window_move();
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full();
+
     Some(
         div()
             .id("csd_top_drag_strip")
@@ -231,6 +249,7 @@ pub fn render_top_drag_strip(
             .child(
                 div()
                     .id("csd_top_drag_hotspot")
+                    .relative()
                     .w(csd::drag_hotspot_width(t))
                     .h_full()
                     .overflow_hidden()
@@ -258,6 +277,7 @@ pub fn render_top_drag_strip(
                             }
                         },
                     )
+                    .child(touch_move_layer)
                     .children(animated_hint),
             )
             .into_any_element(),
