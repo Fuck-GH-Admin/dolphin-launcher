@@ -443,39 +443,18 @@ impl HomeOverlaysView {
             "Not Installed".to_string()
         };
 
-        let version_pill = div()
-            .px(t.scale.space_sm())
-            .py(t.scale.space_xxs())
-            .bg(t.colors.bg_hud_pill)
-            .border_1()
-            .border_color(t.colors.border_subtle)
-            .rounded(t.radius.full)
+        let version_text = div()
             .text_size(t.typography.xs())
             .font_family(t.typography.font_mono)
-            .text_color(t.colors.text_primary)
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(t.colors.text_secondary)
             .child(version_label);
 
         let mut header_meta = div()
             .flex()
             .items_center()
-            .gap(t.scale.space_sm())
-            .child(version_pill);
-
-        if has_update {
-            header_meta = header_meta.child(
-                div()
-                    .px(t.scale.space_sm())
-                    .py(t.scale.space_xxs())
-                    .bg(t.colors.bg_hud_pill)
-                    .border_1()
-                    .border_color(t.colors.action_update)
-                    .rounded(t.radius.full)
-                    .text_size(t.typography.xs())
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(t.colors.action_update)
-                    .child(format!("Update v{latest_ver} ready")),
-            );
-        }
+            .gap(t.scale.space_xs())
+            .child(version_text);
 
         if action_state.total_bytes > 0 || is_installed {
             let (size_bytes, size_icon) = if action_state.total_bytes > 0 {
@@ -488,33 +467,52 @@ impl HomeOverlaysView {
                 (installed_bytes, "icons/folder.svg")
             };
             if size_bytes > 0 {
-                header_meta = header_meta.child(
-                    div()
-                        .id("game_info_download_size_pill")
-                        .px(t.scale.space_sm())
-                        .py(t.scale.space_xxs())
-                        .bg(t.colors.bg_hud_pill)
-                        .border_1()
-                        .border_color(t.colors.border_subtle)
-                        .rounded(t.radius.full)
-                        .flex()
-                        .items_center()
-                        .gap(t.scale.space_xxs())
-                        .child(
-                            svg()
-                                .path(size_icon)
-                                .size(t.scale.icon_sm())
-                                .text_color(t.colors.accent_primary),
-                        )
-                        .child(
-                            div()
-                                .text_size(t.typography.xs())
-                                .font_family(t.typography.font_mono)
-                                .text_color(t.colors.text_secondary)
-                                .child(format_gb(size_bytes)),
-                        ),
-                );
+                header_meta = header_meta
+                    .child(
+                        div()
+                            .text_size(t.typography.xs())
+                            .text_color(t.colors.text_muted)
+                            .child("\u{00b7}"),
+                    )
+                    .child(
+                        div()
+                            .id("game_info_download_size_pill")
+                            .flex()
+                            .items_center()
+                            .gap(t.scale.space_xxs())
+                            .child(
+                                svg()
+                                    .path(size_icon)
+                                    .size(t.typography.xs())
+                                    .text_color(t.colors.text_muted),
+                            )
+                            .child(
+                                div()
+                                    .text_size(t.typography.xs())
+                                    .font_family(t.typography.font_mono)
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(t.colors.text_secondary)
+                                    .child(format_gb(size_bytes)),
+                            ),
+                    );
             }
+        }
+
+        if has_update {
+            header_meta = header_meta
+                .child(
+                    div()
+                        .text_size(t.typography.xs())
+                        .text_color(t.colors.text_muted)
+                        .child("\u{00b7}"),
+                )
+                .child(
+                    div()
+                        .text_size(t.typography.xs())
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(t.colors.action_update)
+                        .child(format!("Update v{latest_ver} ready")),
+                );
         }
 
         div()
@@ -540,10 +538,12 @@ impl HomeOverlaysView {
                         div()
                             .flex()
                             .flex_col()
+                            .justify_center()
                             .gap(t.scale.space_xxs())
                             .child(
                                 div()
                                     .text_size(t.typography.hero())
+                                    .line_height(gpui::relative(1.05))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(t.colors.text_primary)
                                     .child(title),
