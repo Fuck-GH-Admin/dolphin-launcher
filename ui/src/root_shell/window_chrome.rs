@@ -133,7 +133,8 @@ pub fn resize_edge_cursor(edge: ResizeEdge) -> CursorStyle {
     }
 }
 
-/// Renders the transparent top drag strip (move, double-click maximize/restore, right-click window menu).
+/// Renders the transparent top drag strip (move, double-click maximize/restore, right-click window menu)
+/// with a subtle centered grab handle pill so users can immediately spot the drag region.
 pub fn render_top_drag_strip(geom: WindowChromeGeometry, t: &DesignTokens) -> Option<AnyElement> {
     if !geom.use_client_chrome {
         return None;
@@ -145,11 +146,17 @@ pub fn render_top_drag_strip(geom: WindowChromeGeometry, t: &DesignTokens) -> Op
     Some(
         div()
             .id("csd_top_drag_strip")
+            .group("csd_drag")
             .absolute()
             .top_0()
             .left_0()
             .right_0()
             .h(csd::drag_bar_height(t))
+            .cursor(CursorStyle::OpenHand)
+            .flex()
+            .justify_center()
+            .items_start()
+            .pt(csd::drag_pill_top(t))
             .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
                 if ev.click_count >= 2 {
@@ -168,6 +175,16 @@ pub fn render_top_drag_strip(geom: WindowChromeGeometry, t: &DesignTokens) -> Op
                         window.show_window_menu(ev.position);
                     }
                 },
+            )
+            .child(
+                div()
+                    .id("csd_top_drag_pill")
+                    .w(csd::drag_pill_width(t))
+                    .h(csd::drag_pill_height(t))
+                    .rounded(t.radius.full)
+                    .bg(t.colors.text_primary)
+                    .opacity(0.28)
+                    .group_hover("csd_drag", |s| s.opacity(0.72)),
             )
             .into_any_element(),
     )
