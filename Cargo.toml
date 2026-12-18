@@ -31,6 +31,7 @@ members = [
     "crates/gamepad-ui-ctrl",
     "crates/video-player",
     "crates/self-updater",
+    "crates/i18n",
     "components",
     "ui",
     "app",
@@ -72,6 +73,7 @@ dolphin-ui-sfx = { path = "crates/ui-sfx" }
 dolphin-gamepad-ui-ctrl = { path = "crates/gamepad-ui-ctrl" }
 dolphin-video-player = { path = "crates/video-player" }
 dolphin-self-updater = { path = "crates/self-updater" }
+dolphin-i18n = { path = "crates/i18n" }
 dolphin-components = { path = "components" }
 dolphin-ui = { path = "ui" }
 gpui = { package = "gpui-ce", version = "0.3.0" }
