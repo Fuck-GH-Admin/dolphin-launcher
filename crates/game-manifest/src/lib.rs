@@ -200,7 +200,7 @@ pub fn builtin_game_manifests() -> Vec<GameManifestSpec> {
                 .to_string(),
             secondary_endpoint_url: Some(KURO_WUWA_DYNAMIC_INDEX_URL.to_string()),
             media_endpoint_url: Some(
-                "https://prod-alicdn-gamestarter.kurogame.com/launcher/launcher/50004_obOHXFrFanqsaIEOmuKroCcbZkQRBC7c/G153/index.json"
+                "https://prod-alicdn-gamestarter.kurogame.com/launcher/game/50004_P7xcUZnEr1AXIGON25E6KjpOgTlVrg6e/G153/official/index.json"
                     .to_string(),
             ),
             extra_id: Some("50004_obOHXFrFanqsaIEOmuKroCcbZkQRBC7c".to_string()),
@@ -304,7 +304,7 @@ pub fn builtin_game_manifests() -> Vec<GameManifestSpec> {
                 .to_string(),
             secondary_endpoint_url: None,
             media_endpoint_url: Some(
-                "https://prod-alicdn-gamestarter.kurogame.com/launcher/launcher/50015_LWdk9D2Ep9mpJmqBZZkcPBU2YNraEWBQ/G143/index.json"
+                "https://prod-alicdn-gamestarter.kurogame.com/launcher/game/50004_P7xcUZnEr1AXIGON25E6KjpOgTlVrg6e/G143/en/index.json"
                     .to_string(),
             ),
             extra_id: Some("50015_LWdk9D2Ep9mpJmqBZZkcPBU2YNraEWBQ".to_string()),

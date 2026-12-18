@@ -79,6 +79,14 @@ struct KuroRawResourceItem {
 struct KuroLauncherIndex {
     #[serde(default, rename = "functionCode")]
     function_code: Option<KuroFunctionCode>,
+    #[serde(default)]
+    config: Option<KuroLauncherConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+struct KuroLauncherConfig {
+    #[serde(default, rename = "functionCode")]
+    function_code: Option<KuroFunctionCode>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -844,9 +852,15 @@ pub async fn fetch_kuro_media(
         }
     };
     let Some(bg_hash) = idx
-        .function_code
+        .config
+        .and_then(|c| c.function_code)
         .and_then(|fc| fc.background)
         .filter(|h| !h.trim().is_empty())
+        .or_else(|| {
+            idx.function_code
+                .and_then(|fc| fc.background)
+                .filter(|h| !h.trim().is_empty())
+        })
     else {
         return Ok(MediaAssetInfo {
             image_url: spec.media_image_url.clone(),
@@ -854,23 +868,31 @@ pub async fn fetch_kuro_media(
         });
     };
 
-    let base_prefix = launcher_idx_url
-        .split("/launcher/")
-        .next()
-        .unwrap_or("https://prod-alicdn-gamestarter.kurogame.com");
-    let Some(app_token) = spec
-        .extra_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    else {
-        return Ok(MediaAssetInfo {
-            image_url: spec.media_image_url.clone(),
-            icon_url: None,
-        });
+    let bg_url = if launcher_idx_url.contains("/launcher/game/") {
+        let dir_prefix = launcher_idx_url
+            .strip_suffix("/index.json")
+            .unwrap_or(launcher_idx_url)
+            .trim_end_matches('/');
+        format!("{dir_prefix}/background/{bg_hash}/en.json")
+    } else {
+        let base_prefix = launcher_idx_url
+            .split("/launcher/")
+            .next()
+            .unwrap_or("https://prod-alicdn-gamestarter.kurogame.com");
+        let Some(app_token) = spec
+            .extra_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return Ok(MediaAssetInfo {
+                image_url: spec.media_image_url.clone(),
+                icon_url: None,
+            });
+        };
+        let gid = &spec.global_app_id;
+        format!("{base_prefix}/launcher/{app_token}/{gid}/background/{bg_hash}/en.json")
     };
-    let gid = &spec.global_app_id;
-    let bg_url = format!("{base_prefix}/launcher/{app_token}/{gid}/background/{bg_hash}/en.json");
 
     let bg: KuroBackgroundJson = fetch_json_maybe_gzip(http, &bg_url).await?;
     let image_url = bg
