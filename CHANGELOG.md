@@ -6,6 +6,41 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-19
+
+### Added
+- **Multi-language UI (`English` & `Bahasa Indonesia`):** Added `crates/i18n` with live language switching in **Settings → General & UI** across Desktop Mode, Gamepad Mode, Setup Screen, Library, Settings, and modals (leaving game titles, descriptions, and technical terms untranslated).
+- **UI Scale & Font Size sliders (`50%`–`200%`):** Added persistent stepped sliders in **Settings → General & UI** with live display scaling across all typography, spacing, controls, and cards without restart (including touch drag support).
+- **Linux touchscreen support (`Wayland` & `X11/XWayland`):** Added `wl_touch` and `XI_Touch*` support via patched `gpui_ce_linux` for native tap, touch scroll, slider scrubbing, carousel swipe, and **Drag to Move** window dragging on handheld devices (ROG Ally, Steam Deck, Legion Go).
+- **Gamepad Mode carousel grab & swipe:** Added mouse grab-drag, touchscreen swipe, and wheel scrolling with Steam-style continuous card scaling on drag and smooth release snap.
+- **Setup Screen keyboard, controller & Guide Bar:** Added full keyboard (`↑/↓/←/→`, `Tab`, `Enter`, `Esc`) and controller navigation defaulting to **Continue**, plus a contextual bottom Navigation Guide Bar.
+- **Frameless native window controls:** Replaced the OS titlebar with built-in minimalist Minimize, Maximize/Restore, and Close buttons, 8-way edge/corner resizing, an auto-hiding glass-blur **Drag to Move** top hint, and adaptive behavior across GNOME, KDE, Hyprland, Niri, and X11.
+- **Desktop Overview tab & Gamepad Detail Back button:** Added the **Overview** tab to Classic Mode **Game Settings** and a minimalist `← Back` button to Gamepad Mode Detail View.
+- **Library layout modes (`Grid`, `Table`, `List`):** Added persistent **Grid**, **Table**, and **List** layouts with blurred setup-wall background and shared slide-fade open/close animations across Desktop and Gamepad modes.
+- **Classic Mode Import button & live Not Installed metadata:** Added an **Import** button next to **Download** for uninstalled games in Classic Mode and displayed live publisher, version, and download size inline.
+- **Download size badges (`Settings`):** Display live download sizes next to status badges in **Dolphin HUD**, **Dolphin Proton**, and **Launcher Updates**.
+- **Launcher repair (`Settings → Launcher Updates`):** Added a **Repair Launcher** action to re-download, SHA256-verify, and re-apply the current launcher binary and desktop assets even when up to date.
+- **Prefix folder shortcuts (`Settings → Prefix Management`):** Added **Open Folder** buttons for the Shared Prefix, per-game prefix data rows, and legacy prefixes.
+- **Per-game XXMI delete (`Settings → XXMI Mods`):** Added per-game **Delete** controls for GIMI, SRMI, ZZMI, WWMI, HIMI, and EFMI with **Delete Only** (keeps `Mods/`, `ShaderFixes/`, `d3dx_user.ini`) and **Clean Remove** modes.
+- **Launcher Logo toggle (`Settings → General & UI`):** Added a toggle to hide or show the top-left horizontal Dolphin Launcher logo in Classic and Gamepad modes.
+- **Dolphin HUD in About (`Settings → About`):** Added the `budicuy/dolphin-hud` repository link and included Dolphin HUD version in **Copy System Info**.
+
+### Changed
+- **Home brand logo sizing:** Slightly reduced the top-left horizontal Dolphin Launcher logo (`352×132` → `304×114`) for cleaner framing in Classic and Gamepad modes.
+- **Modal hero headers & cleaner Download modal:** Replaced plain titlebars in **Game Settings** and **Download / Install** modals with blended game artwork banners, icons, and compact metadata; removed the redundant Wine/Proton Prefix row from the Download modal.
+- **Classic Mode header, Overview layout & Library icon:** Simplified the Classic Mode game header into a single icon-aligned inline metadata row (publisher, version, size), stacked **Language & Audio Support** cards vertically in **Overview**, and replaced the sidebar Library dots with a clean `layout-grid` SVG icon.
+- **Launcher icon:** Updated app icons, fallback logo, and System Tray icon to the new circular white-background Dolphin emblem.
+
+### Fixed
+- **Gamescope / SteamOS controller focus latch:** Allowed controller input on Gamescope startup before initial window activation while still blocking background input when Steam Overlay or Quick Access Menu takes focus.
+- **Gamepad Detail View Back button:** Pinned the `← Back` button and slightly deeper top scrim above the scrollable Detail View sheet in brighter primary text so it stays visible while scrolling.
+- **Kuro Games dynamic hero artwork & poster refresh:** Updated **Wuthering Waves** and **Punishing: Gray Raven** to the Kuro unified launcher v2 background API, auto-invalidated startup media TTL when manifest endpoints change, and keyed Gamepad poster cache by file size + `mtime` so carousel cards refresh immediately.
+- **Library card rounded clipping:** Applied inner corner radius directly to Library card artwork and gradient overlays to prevent square image overflow.
+- **System Tray close behavior:** Closing the launcher window (`X`) or clicking **Quit** in the System Tray while a game is running no longer terminates the game, and reopening the launcher manually opens the window directly in `Running` state.
+- **Classic Mode keyboard focus:** Fixed keyboard navigation stopping until a mouse click after switching from Gamepad Mode back to Classic Mode.
+- **Dolphin HUD preview lightbox (`Compatibility` tab):** Fixed controller **B** (`Back`) failing to close the HUD preview lightbox opened from per-game Compatibility settings.
+- **HomeStage background switching:** Eliminated inconsistent delays when switching games via optimistic install selection, a 24-slot decoded image LRU cache, and sequential background prewarming.
+
 ## [0.14.0] - 2026-12-17
 
 ### Added
