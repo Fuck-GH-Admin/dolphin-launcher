@@ -271,7 +271,7 @@ pub fn render_overview_tab(
                         ),
                 ),
         )
-        // Section 2: Language & Audio Support (2-column split cards with crisp pill chips)
+        // Section 2: Language & Audio Support (single vertical column of full-width cards)
         .child(
             div()
                 .w_full()
@@ -289,7 +289,7 @@ pub fn render_overview_tab(
                     div()
                         .w_full()
                         .flex()
-                        .items_stretch()
+                        .flex_col()
                         .gap(t.scale.space_md())
                         .child(render_language_card(
                             "icons/globe.svg",
@@ -415,8 +415,7 @@ fn render_language_card(
     t: &DesignTokens,
 ) -> AnyElement {
     div()
-        .when(!accented, |d| d.flex_1())
-        .when(accented, |d| d.w(t.scale.gamepad_overview_audio_card_width()))
+        .w_full()
         .min_w_0()
         .p(t.scale.space_md())
         .rounded(t.radius.lg)

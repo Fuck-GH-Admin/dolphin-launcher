@@ -360,20 +360,14 @@ pub fn render_detail_view(
                     .child(
                         div()
                             .id("gamepad-detail-back-btn")
-                            .px(t.scale.space_md())
+                            .px(t.scale.space_xs())
                             .py(t.scale.space_xs())
-                            .rounded(t.radius.full)
-                            .bg(t.colors.bg_hud_pill)
-                            .border_1()
-                            .border_color(t.colors.border_subtle)
-                            .hover(|s| {
-                                s.bg(t.colors.bg_surface_hover)
-                                    .border_color(t.colors.accent_primary)
-                            })
                             .cursor_pointer()
                             .flex()
                             .items_center()
                             .gap(t.scale.space_xs())
+                            .text_color(t.colors.text_secondary)
+                            .hover(|s| s.text_color(t.colors.text_primary))
                             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
                                 cx.stop_propagation();
                             })
@@ -382,16 +376,15 @@ pub fn render_detail_view(
                                 on_back(window, cx);
                             })
                             .child(
-                                svg()
-                                    .path("icons/chevron-left.svg")
-                                    .size(t.scale.icon_sm())
-                                    .text_color(t.colors.text_primary),
+                                div()
+                                    .text_size(t.typography.sm())
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child("\u{2190}"),
                             )
                             .child(
                                 div()
                                     .text_size(t.typography.sm())
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(t.colors.text_primary)
                                     .child("Back"),
                             ),
                     ),
