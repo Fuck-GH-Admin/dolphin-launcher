@@ -15,7 +15,7 @@
 
 # Dolphin Launcher
 
-Dolphin Launcher is a native desktop game launcher for Linux written in Rust and [GPUI](https://www.gpui.rs/). It lets you download, update, repair, and run Windows PC games directly through [Dolphin Proton](https://github.com/budicuy/dolphin-proton) without installing each game's official launcher.
+Dolphin Launcher is a native desktop game launcher for Linux written in Rust and [GPUI](https://www.gpui.rs/). It lets you download, update, repair, and run Windows PC games directly through Dolphin Launcher without installing each game's official launcher.
 
 | Classic Mode | Gamepad Mode |
 | :---: | :---: |
