@@ -30,6 +30,7 @@ pub enum ActivePopup {
 /// Tabs within the Linux GameSettings modal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GameSettingTab {
+    Overview,
     #[default]
     Launch,
     Compat,

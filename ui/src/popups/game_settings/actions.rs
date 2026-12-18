@@ -619,6 +619,16 @@ impl GameSettingsModal {
             rows.push(vec![SettingsFocusTarget::Tab(self.ctrl.active_tab)]);
         }
         match self.ctrl.active_tab {
+            GameSettingTab::Overview => {
+                let (_, _, vm) = self.build_overview_view_model(cx);
+                if !vm.official_links.is_empty() {
+                    rows.push(
+                        (0..vm.official_links.len())
+                            .map(SettingsFocusTarget::OverviewLink)
+                            .collect(),
+                    );
+                }
+            }
             GameSettingTab::Launch => {
                 let game_id = self.active_game_id(cx);
                 if game_id.eq_ignore_ascii_case("wuwa") {
@@ -1144,6 +1154,15 @@ impl GameSettingsModal {
                 let handle = self.env_vars_input.read(cx).focus_handle(cx);
                 handle.focus(window, cx);
                 cx.notify();
+            }
+            SettingsFocusTarget::OverviewLink(idx) => {
+                let (_, _, vm) = self.build_overview_view_model(cx);
+                if let Some(link) = vm.official_links.get(idx)
+                    && let Some(safe_url) =
+                        crate::gamepad_mode::overview_tab::validate_official_link_url(&link.url)
+                {
+                    let _ = std::process::Command::new("xdg-open").arg(safe_url).spawn();
+                }
             }
             SettingsFocusTarget::WuwaQuality(idx) => {
                 if let Some(&tier) = dolphin_domain::WuwaQualityTier::ALL.get(idx) {

@@ -2036,6 +2036,7 @@ impl Render for GamepadShell {
                         );
 
                         let import_gid_installed = install.game_id.clone();
+                        let back_entity = cx.entity();
 
                         root = root.child(render_detail_view(
                             DetailViewProps {
@@ -2066,6 +2067,15 @@ impl Render for GamepadShell {
                                 overview_scroll: &self.overview_scroll,
                                 game_settings_modal: &self.game_settings_modal,
                                 show_guide_bar: sess.global_settings.show_navigation_guide,
+                            },
+                            move |window, cx| {
+                                back_entity.update(cx, |this, cx| {
+                                    this.handle_gamepad_command(
+                                        GamepadCommand::Back,
+                                        window,
+                                        cx,
+                                    );
+                                });
                             },
                             move |_, cx| {
                                 cta_entity.update(cx, |this, cx| {
@@ -2159,6 +2169,7 @@ impl Render for GamepadShell {
                             &resolved.size_label,
                         );
                         let import_gid = game.id.clone();
+                        let back_entity = cx.entity();
 
                         root = root.child(render_detail_view(
                             DetailViewProps {
@@ -2189,6 +2200,15 @@ impl Render for GamepadShell {
                                 overview_scroll: &self.overview_scroll,
                                 game_settings_modal: &self.game_settings_modal,
                                 show_guide_bar: sess.global_settings.show_navigation_guide,
+                            },
+                            move |window, cx| {
+                                back_entity.update(cx, |this, cx| {
+                                    this.handle_gamepad_command(
+                                        GamepadCommand::Back,
+                                        window,
+                                        cx,
+                                    );
+                                });
                             },
                             move |_, cx| {
                                 cta_entity.update(cx, |this, cx| {
@@ -2312,15 +2332,15 @@ impl Render for GamepadShell {
     }
 }
 
-struct ResolvedDetailVersionAndSize {
-    version_label: String,
-    overview_installed_version: String,
-    size_label: String,
+pub(crate) struct ResolvedDetailVersionAndSize {
+    pub(crate) version_label: String,
+    pub(crate) overview_installed_version: String,
+    pub(crate) size_label: String,
 }
 
 /// Resolves the detail header `VERSION`, Overview `INSTALLED VERSION`, and `INSTALL SIZE`
 /// consistently across both Catalog and Installed card branches.
-fn resolve_detail_version_and_size(
+pub(crate) fn resolve_detail_version_and_size(
     is_installed: bool,
     is_local_game: bool,
     installed_version: &str,

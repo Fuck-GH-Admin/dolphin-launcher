@@ -10,7 +10,8 @@ use dolphin_domain::{
 };
 
 /// Complete canonical list of visible Linux GameSettings tabs.
-pub const GAME_SETTING_TABS: [GameSettingTab; 6] = [
+pub const GAME_SETTING_TABS: [GameSettingTab; 7] = [
+    GameSettingTab::Overview,
     GameSettingTab::Launch,
     GameSettingTab::Compat,
     GameSettingTab::Shader,
@@ -22,6 +23,7 @@ pub const GAME_SETTING_TABS: [GameSettingTab; 6] = [
 /// Returns the display label for a [`GameSettingTab`].
 pub fn game_setting_tab_label(tab: GameSettingTab) -> &'static str {
     match tab {
+        GameSettingTab::Overview => "Overview",
         GameSettingTab::Launch => "Launch",
         GameSettingTab::Compat => "Compatibility",
         GameSettingTab::Shader => "Shader",
@@ -449,13 +451,15 @@ mod tests {
 
     #[test]
     fn game_setting_tabs_completeness() {
-        assert_eq!(GAME_SETTING_TABS.len(), 6);
-        assert_eq!(GAME_SETTING_TABS[0], GameSettingTab::Launch);
-        assert_eq!(GAME_SETTING_TABS[1], GameSettingTab::Compat);
-        assert_eq!(GAME_SETTING_TABS[2], GameSettingTab::Shader);
-        assert_eq!(GAME_SETTING_TABS[3], GameSettingTab::Manage);
-        assert_eq!(GAME_SETTING_TABS[4], GameSettingTab::Appearance);
-        assert_eq!(GAME_SETTING_TABS[5], GameSettingTab::Uninstall);
+        assert_eq!(GAME_SETTING_TABS.len(), 7);
+        assert_eq!(GAME_SETTING_TABS[0], GameSettingTab::Overview);
+        assert_eq!(GAME_SETTING_TABS[1], GameSettingTab::Launch);
+        assert_eq!(GAME_SETTING_TABS[2], GameSettingTab::Compat);
+        assert_eq!(GAME_SETTING_TABS[3], GameSettingTab::Shader);
+        assert_eq!(GAME_SETTING_TABS[4], GameSettingTab::Manage);
+        assert_eq!(GAME_SETTING_TABS[5], GameSettingTab::Appearance);
+        assert_eq!(GAME_SETTING_TABS[6], GameSettingTab::Uninstall);
+        assert_eq!(game_setting_tab_label(GameSettingTab::Overview), "Overview");
         assert!(GAME_SETTING_TABS.contains(&GameSettingTab::Compat));
         assert_eq!(game_setting_tab_label(GameSettingTab::Shader), "Shader");
         assert_eq!(
@@ -464,6 +468,7 @@ mod tests {
         );
 
         for tab in [
+            GameSettingTab::Overview,
             GameSettingTab::Launch,
             GameSettingTab::Compat,
             GameSettingTab::Shader,
@@ -475,8 +480,8 @@ mod tests {
             assert!(!game_setting_tab_label(tab).is_empty());
         }
 
-        assert_eq!(next_tab_index(0, true), 5);
-        assert_eq!(next_tab_index(5, false), 0);
+        assert_eq!(next_tab_index(0, true), 6);
+        assert_eq!(next_tab_index(6, false), 0);
     }
 
     #[test]
@@ -564,6 +569,7 @@ mod tests {
         assert!(!ctrl.is_loading_packs);
         assert_eq!(ctrl.step_tab(false), GameSettingTab::Appearance);
         assert_eq!(ctrl.step_tab(false), GameSettingTab::Uninstall);
+        assert_eq!(ctrl.step_tab(false), GameSettingTab::Overview);
         assert_eq!(ctrl.step_tab(false), GameSettingTab::Launch);
     }
 

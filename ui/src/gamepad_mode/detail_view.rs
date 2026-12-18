@@ -86,6 +86,7 @@ pub struct DetailViewProps<'a> {
 #[allow(clippy::too_many_arguments)]
 pub fn render_detail_view(
     props: DetailViewProps<'_>,
+    on_back: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     on_primary_cta: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     on_check_update: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     on_import_game: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
@@ -346,6 +347,56 @@ pub fn render_detail_view(
         .child(hero_parallax_el)
         // Gentle top scrim only so top-right status chips stay crisp without darkening artwork
         .child(top_scrim_el)
+        // Floating top-left Back button when Detail View is open
+        .when(props.phase == CardMorphPhase::Open, |this| {
+            this.child(
+                div()
+                    .id("gamepad-detail-back-btn-wrap")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .pl(t.scale.space_xl())
+                    .pt(t.scale.space_md())
+                    .child(
+                        div()
+                            .id("gamepad-detail-back-btn")
+                            .px(t.scale.space_md())
+                            .py(t.scale.space_xs())
+                            .rounded(t.radius.full)
+                            .bg(t.colors.bg_hud_pill)
+                            .border_1()
+                            .border_color(t.colors.border_subtle)
+                            .hover(|s| {
+                                s.bg(t.colors.bg_surface_hover)
+                                    .border_color(t.colors.accent_primary)
+                            })
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(t.scale.space_xs())
+                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation();
+                            })
+                            .on_click(move |_, window, cx| {
+                                cx.stop_propagation();
+                                on_back(window, cx);
+                            })
+                            .child(
+                                svg()
+                                    .path("icons/chevron-left.svg")
+                                    .size(t.scale.icon_sm())
+                                    .text_color(t.colors.text_primary),
+                            )
+                            .child(
+                                div()
+                                    .text_size(t.typography.sm())
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(t.colors.text_primary)
+                                    .child("Back"),
+                            ),
+                    ),
+            )
+        })
         // Smooth bottom gradient blending cleanly into the solid obsidian Detail Sheet
         .child(
             div()

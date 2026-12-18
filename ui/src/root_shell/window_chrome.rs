@@ -214,25 +214,6 @@ pub fn render_top_drag_strip(
             .flex()
             .justify_center()
             .items_start()
-            .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                if ev.click_count >= 2 {
-                    if allow_maximize {
-                        window.zoom_window();
-                    }
-                } else {
-                    window.start_window_move();
-                }
-            })
-            .on_mouse_down(
-                MouseButton::Right,
-                move |ev: &MouseDownEvent, window, cx| {
-                    if allow_menu {
-                        cx.stop_propagation();
-                        window.show_window_menu(ev.position);
-                    }
-                },
-            )
             .child(
                 div()
                     .id("csd_top_drag_hotspot")
@@ -244,6 +225,25 @@ pub fn render_top_drag_strip(
                     .justify_center()
                     .items_start()
                     .on_hover(on_hotspot_hover)
+                    .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        if ev.click_count >= 2 {
+                            if allow_maximize {
+                                window.zoom_window();
+                            }
+                        } else {
+                            window.start_window_move();
+                        }
+                    })
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        move |ev: &MouseDownEvent, window, cx| {
+                            if allow_menu {
+                                cx.stop_propagation();
+                                window.show_window_menu(ev.position);
+                            }
+                        },
+                    )
                     .children(animated_hint),
             )
             .into_any_element(),

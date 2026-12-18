@@ -43,6 +43,8 @@ pub enum EmbeddedNavOutcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsFocusTarget {
     Tab(GameSettingTab),
+    // Overview tab (Classic Desktop Mode)
+    OverviewLink(usize),
     // Launch tab
     ExecutableText,
     ExecutableBrowse,
@@ -101,16 +103,18 @@ impl std::hash::Hash for SettingsFocusTarget {
         match self {
             Self::Tab(tab) => {
                 let idx: u8 = match tab {
-                    GameSettingTab::Launch => 0,
-                    GameSettingTab::Compat => 1,
-                    GameSettingTab::Shader => 2,
-                    GameSettingTab::Manage => 3,
-                    GameSettingTab::Appearance => 4,
-                    GameSettingTab::Uninstall => 5,
+                    GameSettingTab::Overview => 0,
+                    GameSettingTab::Launch => 1,
+                    GameSettingTab::Compat => 2,
+                    GameSettingTab::Shader => 3,
+                    GameSettingTab::Manage => 4,
+                    GameSettingTab::Appearance => 5,
+                    GameSettingTab::Uninstall => 6,
                 };
                 idx.hash(state);
             }
-            Self::WuwaQuality(i)
+            Self::OverviewLink(i)
+            | Self::WuwaQuality(i)
             | Self::PackInstall(i)
             | Self::PackRepair(i)
             | Self::PackRemove(i)
@@ -131,7 +135,7 @@ pub struct GameSettingsModal {
     pub(crate) library: Entity<LibraryEntity>,
     pub(crate) ctrl: GameSettingsController,
     pub(crate) focus_handle: FocusHandle,
-    pub(crate) tab_focus_handles: [FocusHandle; 6],
+    pub(crate) tab_focus_handles: [FocusHandle; 7],
     pub(crate) dolphin_hud_toggle_focus: FocusHandle,
     #[allow(dead_code)]
     pub(crate) mangohud_toggle_focus: FocusHandle,
@@ -748,6 +752,7 @@ impl GameSettingsModal {
     pub fn cycle_focus(&mut self, reverse: bool, window: &mut Window, cx: &mut Context<Self>) {
         let mut handles: Vec<FocusHandle> = self.tab_focus_handles.to_vec();
         let tab_controls: Vec<FocusHandle> = match self.ctrl.active_tab {
+            GameSettingTab::Overview => vec![],
             GameSettingTab::Launch => vec![
                 self.launch_args_input.read(cx).focus_handle(cx),
                 self.env_vars_input.read(cx).focus_handle(cx),
@@ -953,6 +958,7 @@ impl Render for GameSettingsModal {
 
         // 2. Active Tab Content
         let tab_content = match active_tab {
+            GameSettingTab::Overview => self.render_overview_tab_in_modal(&t, cx),
             GameSettingTab::Launch => self.render_launch_tab(&t, window, cx).into_any_element(),
             GameSettingTab::Compat => self.render_compat_tab(&t, window, cx).into_any_element(),
             GameSettingTab::Shader => self.render_shader_tab(&t, window, cx).into_any_element(),
@@ -1523,6 +1529,92 @@ fn make_info_tooltip(
 }
 
 impl GameSettingsModal {
+    /// Builds `(title, description, OverviewViewModel)` for the currently synced install,
+    /// reusing the exact same metadata and version/size resolution as Gamepad Mode Detail View.
+    pub(crate) fn build_overview_view_model(
+        &self,
+        cx: &App,
+    ) -> (String, String, crate::gamepad_mode::overview_tab::OverviewViewModel) {
+        use crate::gamepad_mode::overview_tab::OverviewViewModel;
+
+        let lib = self.library.read(cx);
+        let install_id = &self.ctrl.install_id;
+        let card = lib.installs.iter().find(|c| c.id == *install_id);
+        let details = lib.details.get(install_id);
+        let game_id = details
+            .map(|d| d.game_id.as_str())
+            .or_else(|| card.map(|c| c.game_id.as_str()));
+        let catalog = game_id.and_then(|gid| lib.catalog.iter().find(|g| g.id == gid));
+
+        let title = card
+            .map(|c| c.display_name.clone())
+            .or_else(|| catalog.map(|g| g.title.clone()))
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| install_id.clone());
+
+        let is_local_game = card.map(|c| c.is_local_game).unwrap_or(false);
+        let installed_version = card
+            .map(|c| c.installed_version.as_str())
+            .or_else(|| details.map(|d| d.version.as_str()))
+            .unwrap_or("");
+        let latest_version = card.map(|c| c.latest_version.as_str());
+        let is_installed = is_local_game || installed_version.trim() != "0.0.0";
+        let disk_size_bytes = details.map(|d| d.installed_size_bytes).unwrap_or(0);
+
+        let resolved = crate::gamepad_mode::resolve_detail_version_and_size(
+            is_installed,
+            is_local_game,
+            installed_version,
+            latest_version,
+            disk_size_bytes,
+            catalog.map(|g| g.installed_size_bytes).unwrap_or(0),
+            catalog.map(|g| g.download_size_bytes).unwrap_or(0),
+        );
+
+        let vm = if is_local_game {
+            OverviewViewModel::for_local_game(installed_version, &resolved.size_label)
+        } else {
+            OverviewViewModel::from_metadata(
+                catalog.map(|g| &g.overview),
+                &resolved.overview_installed_version,
+                &resolved.size_label,
+            )
+        };
+
+        let description = if is_local_game && catalog.is_none() {
+            "Added as a Local Game in Dolphin Launcher.".to_string()
+        } else {
+            catalog
+                .map(|g| g.description.clone())
+                .unwrap_or_default()
+        };
+
+        (title, description, vm)
+    }
+
+    pub(crate) fn render_overview_tab_in_modal(
+        &self,
+        t: &DesignTokens,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let (title, description, vm) = self.build_overview_view_model(cx);
+        let focused_link_idx = if crate::gamepad::should_show_focus_ring(cx) {
+            match self.gamepad_focus {
+                Some(SettingsFocusTarget::OverviewLink(idx)) => Some(idx),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        crate::gamepad_mode::overview_tab::render_overview_tab(
+            &title,
+            &description,
+            &vm,
+            focused_link_idx,
+            t,
+        )
+    }
+
     /// Attaches an external scroll handle (the unified Detail View scroll container)
     /// when running in embedded mode so gamepad/keyboard focus scrolling moves the whole page.
     pub fn set_external_scroll(&mut self, scroll: ScrollHandle) {
@@ -1643,6 +1735,7 @@ impl GameSettingsModal {
             vec![SettingsFocusTarget::Tab(ctrl.active_tab)]
         };
         match ctrl.active_tab {
+            GameSettingTab::Overview => {}
             GameSettingTab::Launch => {
                 targets.push(SettingsFocusTarget::LaunchArgs);
                 targets.push(SettingsFocusTarget::EnvVars);
@@ -1710,7 +1803,7 @@ mod tests {
     use dolphin_domain::OptionalPackageInfo;
 
     #[test]
-    fn gamepad_tab_switching_cycles_all_six_tabs_and_resets_edit_state() {
+    fn gamepad_tab_switching_cycles_all_seven_tabs_and_resets_edit_state() {
         let mut ctrl = GameSettingsController::default();
         let mut edit_state = TwoStageEditState::default();
         edit_state.enter();
@@ -1726,8 +1819,9 @@ mod tests {
         assert_eq!(ctrl.step_tab(false), GameSettingTab::Manage);
         assert_eq!(ctrl.step_tab(false), GameSettingTab::Appearance);
         assert_eq!(ctrl.step_tab(false), GameSettingTab::Uninstall);
+        assert_eq!(ctrl.step_tab(false), GameSettingTab::Overview);
         assert_eq!(ctrl.step_tab(false), GameSettingTab::Launch);
-        assert_eq!(ctrl.step_tab(true), GameSettingTab::Uninstall);
+        assert_eq!(ctrl.step_tab(true), GameSettingTab::Overview);
     }
 
     #[test]
