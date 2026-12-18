@@ -15,10 +15,38 @@ pub use types::{
     Direction, GamepadAxis, GamepadButton, GamepadCommand, GamepadServiceEvent, InputMode,
 };
 
+pub fn detect_gamescope_session_from_env(
+    gamescope_wayland_display: Option<&str>,
+    steam_gamepad_ui: Option<&str>,
+    xdg_current_desktop: Option<&str>,
+) -> bool {
+    let has_gamescope_display =
+        gamescope_wayland_display.is_some_and(|value| !value.trim().is_empty());
+    let has_steam_gamepad_ui = steam_gamepad_ui.is_some_and(|value| value.trim() == "1");
+    let has_gamescope_desktop = xdg_current_desktop
+        .is_some_and(|value| value.to_ascii_lowercase().contains("gamescope"));
+
+    has_gamescope_display || has_steam_gamepad_ui || has_gamescope_desktop
+}
+
+pub fn is_gamescope_session() -> bool {
+    let gamescope_wayland_display = std::env::var("GAMESCOPE_WAYLAND_DISPLAY").ok();
+    let steam_gamepad_ui = std::env::var("STEAM_GAMEPADUI").ok();
+    let xdg_current_desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
+
+    detect_gamescope_session_from_env(
+        gamescope_wayland_display.as_deref(),
+        steam_gamepad_ui.as_deref(),
+        xdg_current_desktop.as_deref(),
+    )
+}
+
 #[derive(Debug)]
 pub struct GamepadFocusGate {
     window_active: AtomicBool,
     game_focus_active: AtomicBool,
+    allow_before_first_activation: AtomicBool,
+    seen_window_active: AtomicBool,
 }
 
 impl GamepadFocusGate {
@@ -26,10 +54,20 @@ impl GamepadFocusGate {
         Self {
             window_active: AtomicBool::new(window_active),
             game_focus_active: AtomicBool::new(game_focus_active),
+            allow_before_first_activation: AtomicBool::new(false),
+            seen_window_active: AtomicBool::new(false),
         }
     }
 
+    pub fn set_allow_before_first_activation(&self, allow: bool) {
+        self.allow_before_first_activation
+            .store(allow, Ordering::Release);
+    }
+
     pub fn set_window_active(&self, active: bool) {
+        if active {
+            self.seen_window_active.store(true, Ordering::Release);
+        }
         self.window_active.store(active, Ordering::Release);
     }
 
@@ -38,8 +76,10 @@ impl GamepadFocusGate {
     }
 
     pub fn is_input_allowed(&self) -> bool {
-        self.window_active.load(Ordering::Acquire)
-            && !self.game_focus_active.load(Ordering::Acquire)
+        let startup_latch = self.allow_before_first_activation.load(Ordering::Acquire)
+            && !self.seen_window_active.load(Ordering::Acquire);
+        let win_ok = self.window_active.load(Ordering::Acquire) || startup_latch;
+        win_ok && !self.game_focus_active.load(Ordering::Acquire)
     }
 }
 
@@ -125,5 +165,76 @@ mod tests {
         let (handle, rx, _gate) = GamepadService::start(GamepadConfig::default());
         assert_eq!(rx.capacity(), Some(64));
         drop(handle);
+    }
+
+    #[test]
+    fn detect_gamescope_session_from_env_matches_steamos_and_gamescope_vars() {
+        assert!(!detect_gamescope_session_from_env(None, None, None));
+        assert!(!detect_gamescope_session_from_env(
+            Some("   "),
+            Some("0"),
+            Some("KDE")
+        ));
+        assert!(detect_gamescope_session_from_env(
+            Some("gamescope-0"),
+            None,
+            None
+        ));
+        assert!(detect_gamescope_session_from_env(
+            None,
+            Some(" 1 "),
+            None
+        ));
+        assert!(detect_gamescope_session_from_env(
+            None,
+            None,
+            Some("GameScope")
+        ));
+        assert!(detect_gamescope_session_from_env(
+            None,
+            None,
+            Some("steam:gamescope")
+        ));
+    }
+
+    #[test]
+    fn focus_gate_gamescope_startup_latch_allows_initial_inactive_but_blocks_after_activation_loss()
+    {
+        // Sequence 1: GamepadFocusGate::new(false, false)
+        let gate = GamepadFocusGate::new(false, false);
+        assert!(!gate.is_input_allowed());
+
+        gate.set_allow_before_first_activation(true);
+        assert!(gate.is_input_allowed());
+
+        gate.set_game_focus_active(true);
+        assert!(!gate.is_input_allowed());
+
+        gate.set_game_focus_active(false);
+        assert!(gate.is_input_allowed());
+
+        gate.set_window_active(true);
+        assert!(gate.is_input_allowed());
+
+        gate.set_window_active(false);
+        assert!(!gate.is_input_allowed());
+
+        // Sequence 2: GamepadService::start initializes with new(true, false)
+        let service_gate = GamepadFocusGate::new(true, false);
+        service_gate.set_allow_before_first_activation(true);
+        service_gate.set_window_active(false);
+        assert!(service_gate.is_input_allowed());
+
+        service_gate.set_game_focus_active(true);
+        assert!(!service_gate.is_input_allowed());
+
+        service_gate.set_game_focus_active(false);
+        assert!(service_gate.is_input_allowed());
+
+        service_gate.set_window_active(true);
+        assert!(service_gate.is_input_allowed());
+
+        service_gate.set_window_active(false);
+        assert!(!service_gate.is_input_allowed());
     }
 }
