@@ -173,19 +173,17 @@ pub fn render_top_drag_strip(
             .items_center()
             .gap(t.scale.space_xs())
             .child(
-                div()
-                    .id("csd_top_drag_pill")
-                    .w(csd::drag_pill_width(t))
-                    .h(csd::drag_pill_height(t))
-                    .rounded(t.radius.full)
-                    .bg(t.colors.text_secondary),
+                svg()
+                    .path("icons/grip-horizontal.svg")
+                    .size(t.scale.icon_sm())
+                    .text_color(t.colors.text_secondary),
             )
             .child(
                 div()
                     .text_size(t.typography.xs())
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(t.colors.text_secondary)
-                    .child("Drag to move"),
+                    .child("Drag to Move"),
             )
             .with_animation(
                 ("csd_drag_hint_slide", pill_anim_gen),
