@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext, Bounds, Entity, Focusable, Task, TitlebarOptions, WindowBounds, WindowHandle,
-    WindowOptions, size,
+    App, AppContext, Bounds, Entity, Focusable, Task, TitlebarOptions,
+    WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, size,
 };
 use dolphin_backend_api::LauncherBackend;
 use dolphin_backend_linux::{LinuxDirs, load_all_live_sessions};
@@ -84,8 +84,10 @@ fn open_launcher_window(
         window_min_size: Some(window_size),
         titlebar: Some(TitlebarOptions {
             title: Some("Dolphin Launcher".into()),
+            appears_transparent: true,
             ..Default::default()
         }),
+        window_decorations: Some(WindowDecorations::Client),
         app_id: Some("dolphin-launcher".to_string()),
         ..Default::default()
     };
@@ -100,6 +102,7 @@ fn open_launcher_window(
 
     let allow_startup_video = !dolphin_system_tray::is_tray_reopen();
     let handle = cx.open_window(window_options, move |window, cx| {
+        window.set_background_appearance(WindowBackgroundAppearance::Transparent);
         let root_view = cx.new(|cx| {
             RootShell::new_with_startup_policy(
                 backend,
@@ -122,7 +125,26 @@ fn open_launcher_window(
     })?;
 
     let shared_for_close = Rc::clone(shared);
-    let _ = handle.update(cx, |_, window, cx| {
+    let shared_for_csd_close = Rc::clone(shared);
+    let session_for_csd_close = deps.session.clone();
+    let _ = handle.update(cx, |root_shell, window, cx| {
+        root_shell.set_on_close_window(
+            Rc::new(move |window, cx| {
+                if let Some(logger) = session_for_csd_close.read(cx).file_logger() {
+                    logger.flush();
+                }
+                let should_quit = {
+                    let mut st = shared_for_csd_close.borrow_mut();
+                    st.window = None;
+                    st.controller.on_manual_window_close()
+                };
+                window.remove_window();
+                if should_quit {
+                    cx.quit();
+                }
+            }),
+            cx,
+        );
         window.on_window_should_close(cx, move |_, cx| {
             let mut st = shared_for_close.borrow_mut();
             st.window = None;

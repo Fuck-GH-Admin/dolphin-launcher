@@ -1075,6 +1075,67 @@ pub fn focus_glow_shadow(t: &DesignTokens) -> Vec<gpui::BoxShadow> {
     ]
 }
 
+/// Client-side window decoration geometry constants (Wayland & X11 CSD).
+pub mod csd {
+    use super::*;
+
+    pub const SHADOW_INSET_PX: f32 = 10.0;
+    pub const CORNER_RADIUS_PX: f32 = 12.0;
+    pub const RESIZE_BORDER_PX: f32 = 8.0;
+    pub const RESIZE_CORNER_PX: f32 = 16.0;
+    pub const DRAG_BAR_HEIGHT_PX: f32 = 44.0;
+    pub const DIVIDER_HEIGHT_PX: f32 = 16.0;
+    pub const DIVIDER_WIDTH_PX: f32 = 1.0;
+
+    pub fn shadow_inset(t: &DesignTokens) -> Pixels {
+        t.scale.pixels(SHADOW_INSET_PX)
+    }
+
+    pub fn corner_radius(t: &DesignTokens) -> Pixels {
+        t.scale.pixels(CORNER_RADIUS_PX)
+    }
+
+    pub fn resize_border(t: &DesignTokens) -> Pixels {
+        t.scale.pixels(RESIZE_BORDER_PX)
+    }
+
+    pub fn resize_corner(t: &DesignTokens) -> Pixels {
+        t.scale.pixels(RESIZE_CORNER_PX)
+    }
+
+    pub fn drag_bar_height(t: &DesignTokens) -> Pixels {
+        t.scale.pixels(DRAG_BAR_HEIGHT_PX)
+    }
+
+    pub fn divider_height(t: &DesignTokens) -> Pixels {
+        t.scale.pixels(DIVIDER_HEIGHT_PX)
+    }
+
+    pub fn divider_width(t: &DesignTokens) -> Pixels {
+        t.scale.pixels(DIVIDER_WIDTH_PX)
+    }
+
+    /// Soft floating window drop shadow rendered inside `shadow_inset` when floating in CSD mode.
+    pub fn floating_window_shadow(t: &DesignTokens) -> Vec<gpui::BoxShadow> {
+        vec![
+            gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.42).into(),
+                offset: gpui::point(gpui::px(0.0), t.scale.pixels(3.0)),
+                blur_radius: t.scale.pixels(10.0),
+                spread_radius: gpui::px(0.0),
+                inset: false,
+            },
+            gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.24).into(),
+                offset: gpui::point(gpui::px(0.0), gpui::px(0.0)),
+                blur_radius: t.scale.pixels(3.0),
+                spread_radius: gpui::px(0.0),
+                inset: false,
+            },
+        ]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

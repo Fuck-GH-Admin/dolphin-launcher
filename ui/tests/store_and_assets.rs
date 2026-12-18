@@ -18,6 +18,8 @@ fn asset_source_lists_and_loads_embedded_assets() {
 
     // Should contain icons, fonts, and game icons, while excluding dev_bg/* and desktop-only app_icons/*
     assert!(all_assets.iter().any(|p| p == "icons/dolphin-logo.png"));
+    assert!(all_assets.iter().any(|p| p == "icons/window-maximize.svg"));
+    assert!(all_assets.iter().any(|p| p == "icons/window-restore.svg"));
     assert!(!all_assets.iter().any(|p| p.starts_with("app_icons/")));
     assert!(all_assets.iter().any(|p| p.contains("fonts/")));
     assert!(!all_assets.iter().any(|p| p.contains("dev_bg/")));

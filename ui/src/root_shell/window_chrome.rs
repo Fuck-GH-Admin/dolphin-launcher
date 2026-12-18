@@ -1,0 +1,494 @@
+//! Native Linux Client-Side Decorations (CSD) frame wrapper, adaptive tiling geometry,
+//! 8-way edge/corner resize, top drag strip, and minimalist window control buttons.
+
+use dolphin_components::tokens::{DesignTokens, csd};
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    AnyElement, Bounds, CursorStyle, Decorations, Edges, InteractiveElement, IntoElement,
+    MouseButton, MouseDownEvent, ParentElement, Pixels, Point, ResizeEdge, ResizeRegion,
+    StatefulInteractiveElement, Styled, Tiling, Window, WindowControls, div, svg,
+};
+
+/// Pure, testable geometry and control visibility state for native Linux CSD.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowChromeGeometry {
+    pub use_client_chrome: bool,
+    pub show_window_buttons: bool,
+    pub show_minimize: bool,
+    pub show_maximize: bool,
+    pub show_close: bool,
+    pub show_window_menu: bool,
+    pub is_maximized: bool,
+    pub tiling: Tiling,
+    pub outer_insets: Edges<bool>,
+    /// Corner rounding flags in `[top_left, top_right, bottom_right, bottom_left]` order.
+    pub rounded_corners: [bool; 4],
+    pub apply_shadow_and_border: bool,
+    pub client_inset_enabled: bool,
+}
+
+impl WindowChromeGeometry {
+    /// Computes window chrome geometry from GPUI platform decoration, maximize/fullscreen,
+    /// and compositor capability states (GNOME, KDE, Hyprland, Niri, Sway, X11).
+    pub fn compute(
+        decorations: Decorations,
+        is_maximized: bool,
+        is_fullscreen: bool,
+        controls: WindowControls,
+    ) -> Self {
+        let Decorations::Client { tiling: raw_tiling } = decorations else {
+            return Self {
+                use_client_chrome: false,
+                show_window_buttons: false,
+                show_minimize: false,
+                show_maximize: false,
+                show_close: false,
+                show_window_menu: false,
+                is_maximized,
+                tiling: Tiling::tiled(),
+                outer_insets: Edges::all(false),
+                rounded_corners: [false; 4],
+                apply_shadow_and_border: false,
+                client_inset_enabled: false,
+            };
+        };
+
+        let flush_edges = is_maximized || is_fullscreen;
+        let tiling = if flush_edges {
+            Tiling::tiled()
+        } else {
+            raw_tiling
+        };
+        let is_floating_untiled = !flush_edges && !tiling.is_tiled();
+
+        let outer_insets = if is_floating_untiled {
+            Edges::all(true)
+        } else {
+            Edges::all(false)
+        };
+
+        let rounded_corners = if flush_edges {
+            [false; 4]
+        } else {
+            [
+                !tiling.top && !tiling.left,
+                !tiling.top && !tiling.right,
+                !tiling.bottom && !tiling.right,
+                !tiling.bottom && !tiling.left,
+            ]
+        };
+
+        let show_window_buttons = !is_fullscreen;
+
+        Self {
+            use_client_chrome: true,
+            show_window_buttons,
+            show_minimize: show_window_buttons && controls.minimize,
+            show_maximize: show_window_buttons && controls.maximize,
+            show_close: show_window_buttons,
+            show_window_menu: controls.window_menu,
+            is_maximized,
+            tiling,
+            outer_insets,
+            rounded_corners,
+            apply_shadow_and_border: is_floating_untiled,
+            client_inset_enabled: is_floating_untiled,
+        }
+    }
+
+    /// Reads the live platform state from `window` and computes [`WindowChromeGeometry`].
+    pub fn from_window(window: &Window) -> Self {
+        Self::compute(
+            window.window_decorations(),
+            window.is_maximized(),
+            window.is_fullscreen(),
+            window.window_controls(),
+        )
+    }
+
+    /// Performs 8-way edge/corner hit-testing in window viewport coordinates.
+    pub fn hit_test_resize_edge(
+        &self,
+        position: Point<Pixels>,
+        viewport_bounds: Bounds<Pixels>,
+        t: &DesignTokens,
+    ) -> Option<ResizeEdge> {
+        if !self.use_client_chrome {
+            return None;
+        }
+        let border = if self.client_inset_enabled {
+            csd::shadow_inset(t) + csd::resize_border(t)
+        } else {
+            csd::resize_border(t)
+        };
+        let corner = if self.client_inset_enabled {
+            csd::shadow_inset(t) + csd::resize_corner(t)
+        } else {
+            csd::resize_corner(t)
+        };
+        ResizeRegion::new(border)
+            .corner_size(corner)
+            .without_tiled_edges(self.tiling)
+            .hit_test(position, viewport_bounds)
+    }
+}
+
+/// Maps a [`ResizeEdge`] to the corresponding desktop resize [`CursorStyle`].
+pub fn resize_edge_cursor(edge: ResizeEdge) -> CursorStyle {
+    match edge {
+        ResizeEdge::Top | ResizeEdge::Bottom => CursorStyle::ResizeUpDown,
+        ResizeEdge::Left | ResizeEdge::Right => CursorStyle::ResizeLeftRight,
+        ResizeEdge::TopLeft | ResizeEdge::BottomRight => CursorStyle::ResizeUpLeftDownRight,
+        ResizeEdge::TopRight | ResizeEdge::BottomLeft => CursorStyle::ResizeUpRightDownLeft,
+    }
+}
+
+/// Renders the transparent top drag strip (move, double-click maximize/restore, right-click window menu).
+pub fn render_top_drag_strip(geom: WindowChromeGeometry, t: &DesignTokens) -> Option<AnyElement> {
+    if !geom.use_client_chrome {
+        return None;
+    }
+
+    let allow_maximize = geom.show_maximize;
+    let allow_menu = geom.show_window_menu;
+
+    Some(
+        div()
+            .id("csd_top_drag_strip")
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(csd::drag_bar_height(t))
+            .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                if ev.click_count >= 2 {
+                    if allow_maximize {
+                        window.zoom_window();
+                    }
+                } else {
+                    window.start_window_move();
+                }
+            })
+            .on_mouse_down(
+                MouseButton::Right,
+                move |ev: &MouseDownEvent, window, cx| {
+                    if allow_menu {
+                        cx.stop_propagation();
+                        window.show_window_menu(ev.position);
+                    }
+                },
+            )
+            .into_any_element(),
+    )
+}
+
+/// Renders minimalist native window control buttons (`−`, `□`/`❐`, `×`) with an optional leading
+/// vertical hairline divider when embedded next to the top-right HUD badges.
+pub fn render_window_controls(
+    geom: WindowChromeGeometry,
+    with_leading_divider: bool,
+    on_close: impl Fn(&mut Window, &mut gpui::App) + 'static,
+    t: &DesignTokens,
+) -> Option<AnyElement> {
+    if !geom.show_window_buttons {
+        return None;
+    }
+
+    let mut group = div()
+        .id("csd_window_controls")
+        .flex()
+        .items_center()
+        .gap(t.scale.space_xxs())
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
+
+    if with_leading_divider {
+        group = group.child(
+            div()
+                .mx(t.scale.space_xs())
+                .w(csd::divider_width(t))
+                .h(csd::divider_height(t))
+                .bg(t.colors.border_subtle),
+        );
+    }
+
+    if geom.show_minimize {
+        group = group.child(
+            div()
+                .id("csd_btn_minimize")
+                .size(t.scale.control_height_sm())
+                .rounded(t.radius.sm)
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(t.colors.text_primary)
+                .hover(|s| s.bg(t.colors.bg_surface_hover))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, window, cx| {
+                    cx.stop_propagation();
+                    window.minimize_window();
+                })
+                .child(
+                    svg()
+                        .path("icons/minus.svg")
+                        .size(t.scale.icon_sm())
+                        .text_color(t.colors.text_primary),
+                ),
+        );
+    }
+
+    if geom.show_maximize {
+        let max_icon = if geom.is_maximized {
+            "icons/window-restore.svg"
+        } else {
+            "icons/window-maximize.svg"
+        };
+        group = group.child(
+            div()
+                .id("csd_btn_maximize")
+                .size(t.scale.control_height_sm())
+                .rounded(t.radius.sm)
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(t.colors.text_primary)
+                .hover(|s| s.bg(t.colors.bg_surface_hover))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, window, cx| {
+                    cx.stop_propagation();
+                    window.zoom_window();
+                })
+                .child(
+                    svg()
+                        .path(max_icon)
+                        .size(t.scale.icon_sm())
+                        .text_color(t.colors.text_primary),
+                ),
+        );
+    }
+
+    if geom.show_close {
+        group = group.child(
+            div()
+                .id("csd_btn_close")
+                .size(t.scale.control_height_sm())
+                .rounded(t.radius.sm)
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(t.colors.text_primary)
+                .hover(|s| s.bg(t.colors.danger).text_color(t.colors.text_on_accent))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    on_close(window, cx);
+                })
+                .child(
+                    svg()
+                        .path("icons/x.svg")
+                        .size(t.scale.icon_sm())
+                        .text_color(t.colors.text_primary),
+                ),
+        );
+    }
+
+    Some(group.into_any_element())
+}
+
+/// Wraps the inner launcher root element inside the native Linux CSD frame (transparent outer
+/// shadow/resize inset when floating, sharp flush `0px` frame when maximized/fullscreen/tiled).
+pub fn wrap_with_window_chrome(
+    geom: WindowChromeGeometry,
+    active_resize_edge: Option<ResizeEdge>,
+    inner_root: AnyElement,
+    t: &DesignTokens,
+    window: &mut Window,
+) -> gpui::Stateful<gpui::Div> {
+    let inset = if geom.client_inset_enabled {
+        csd::shadow_inset(t)
+    } else {
+        Pixels::ZERO
+    };
+    window.set_client_inset(inset);
+
+    let radius = csd::corner_radius(t);
+    let [r_tl, r_tr, r_br, r_bl] = geom.rounded_corners;
+
+    let inner_frame = div()
+        .id("csd_inner_window_frame")
+        .size_full()
+        .relative()
+        .overflow_hidden()
+        .bg(t.colors.bg_canvas)
+        .when(r_tl, |d| d.rounded_tl(radius))
+        .when(r_tr, |d| d.rounded_tr(radius))
+        .when(r_br, |d| d.rounded_br(radius))
+        .when(r_bl, |d| d.rounded_bl(radius))
+        .when(geom.apply_shadow_and_border, |d| {
+            d.border_1()
+                .border_color(t.colors.border_subtle)
+                .shadow(csd::floating_window_shadow(t))
+        })
+        .child(inner_root);
+
+    let mut outer = div()
+        .id("csd_outer_window_shell")
+        .size_full()
+        .bg(t.colors.transparent)
+        .when(geom.outer_insets.top, |d| d.pt(inset))
+        .when(geom.outer_insets.right, |d| d.pr(inset))
+        .when(geom.outer_insets.bottom, |d| d.pb(inset))
+        .when(geom.outer_insets.left, |d| d.pl(inset))
+        .child(inner_frame);
+
+    if let Some(edge) = active_resize_edge {
+        outer = outer.cursor(resize_edge_cursor(edge));
+    }
+
+    outer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all_controls() -> WindowControls {
+        WindowControls {
+            maximize: true,
+            minimize: true,
+            fullscreen: true,
+            window_menu: true,
+        }
+    }
+
+    #[test]
+    fn floating_csd_window_enables_rounded_corners_shadow_inset_and_controls() {
+        let geom = WindowChromeGeometry::compute(
+            Decorations::Client {
+                tiling: Tiling::default(),
+            },
+            false,
+            false,
+            all_controls(),
+        );
+        assert!(geom.use_client_chrome);
+        assert!(geom.show_window_buttons);
+        assert!(geom.show_minimize);
+        assert!(geom.show_maximize);
+        assert!(geom.show_close);
+        assert!(geom.show_window_menu);
+        assert_eq!(geom.rounded_corners, [true, true, true, true]);
+        assert!(geom.apply_shadow_and_border);
+        assert!(geom.client_inset_enabled);
+        assert_eq!(geom.outer_insets, Edges::all(true));
+    }
+
+    #[test]
+    fn maximized_and_fullscreen_flatten_corners_and_clear_inset() {
+        let max_geom = WindowChromeGeometry::compute(
+            Decorations::Client {
+                tiling: Tiling::default(),
+            },
+            true,
+            false,
+            all_controls(),
+        );
+        assert!(max_geom.use_client_chrome);
+        assert!(max_geom.show_window_buttons);
+        assert_eq!(max_geom.rounded_corners, [false, false, false, false]);
+        assert!(!max_geom.apply_shadow_and_border);
+        assert!(!max_geom.client_inset_enabled);
+        assert_eq!(max_geom.outer_insets, Edges::all(false));
+
+        let fs_geom = WindowChromeGeometry::compute(
+            Decorations::Client {
+                tiling: Tiling::default(),
+            },
+            false,
+            true,
+            all_controls(),
+        );
+        assert!(fs_geom.use_client_chrome);
+        assert!(!fs_geom.show_window_buttons);
+        assert!(!fs_geom.show_close);
+        assert_eq!(fs_geom.rounded_corners, [false, false, false, false]);
+        assert!(!fs_geom.client_inset_enabled);
+    }
+
+    #[test]
+    fn niri_and_hyprland_tiling_removes_rounding_inset_and_unsupported_buttons() {
+        let wm_controls = WindowControls {
+            maximize: false,
+            minimize: false,
+            fullscreen: true,
+            window_menu: false,
+        };
+        let tiled = WindowChromeGeometry::compute(
+            Decorations::Client {
+                tiling: Tiling::tiled(),
+            },
+            false,
+            false,
+            wm_controls,
+        );
+        assert!(tiled.use_client_chrome);
+        assert!(tiled.show_close);
+        assert!(!tiled.show_minimize);
+        assert!(!tiled.show_maximize);
+        assert!(!tiled.show_window_menu);
+        assert_eq!(tiled.rounded_corners, [false, false, false, false]);
+        assert!(!tiled.apply_shadow_and_border);
+        assert!(!tiled.client_inset_enabled);
+    }
+
+    #[test]
+    fn half_tiled_gnome_kde_snap_flattens_only_snapped_corners() {
+        let left_snap = Tiling {
+            top: true,
+            bottom: true,
+            left: true,
+            right: false,
+        };
+        let geom = WindowChromeGeometry::compute(
+            Decorations::Client { tiling: left_snap },
+            false,
+            false,
+            all_controls(),
+        );
+        assert_eq!(geom.rounded_corners, [false, false, false, false]);
+        assert!(!geom.client_inset_enabled);
+
+        let left_only = Tiling {
+            top: false,
+            bottom: false,
+            left: true,
+            right: false,
+        };
+        let geom_left = WindowChromeGeometry::compute(
+            Decorations::Client { tiling: left_only },
+            false,
+            false,
+            all_controls(),
+        );
+        assert_eq!(geom_left.rounded_corners, [false, true, true, false]);
+    }
+
+    #[test]
+    fn server_decorations_fallback_disables_all_client_chrome_and_buttons() {
+        let geom = WindowChromeGeometry::compute(
+            Decorations::Server,
+            false,
+            false,
+            all_controls(),
+        );
+        assert!(!geom.use_client_chrome);
+        assert!(!geom.show_window_buttons);
+        assert!(!geom.show_close);
+        assert_eq!(geom.rounded_corners, [false, false, false, false]);
+        assert!(!geom.client_inset_enabled);
+    }
+}

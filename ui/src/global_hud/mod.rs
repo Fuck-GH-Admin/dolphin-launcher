@@ -60,6 +60,7 @@ pub struct GlobalHud {
     is_gamepad_mode: bool,
     interactions_blocked: bool,
     hud_preview_lightbox_open: bool,
+    on_close_window: Option<std::rc::Rc<dyn Fn(&mut Window, &mut App)>>,
     _clock_task: Task<()>,
 }
 
@@ -128,8 +129,17 @@ impl GlobalHud {
             is_gamepad_mode,
             interactions_blocked: false,
             hud_preview_lightbox_open: false,
+            on_close_window: None,
             _clock_task: clock_task,
         }
+    }
+
+    /// Sets the callback invoked when the user clicks the native CSD Close (`×`) button.
+    pub fn set_on_close_window(
+        &mut self,
+        callback: std::rc::Rc<dyn Fn(&mut Window, &mut App)>,
+    ) {
+        self.on_close_window = Some(callback);
     }
 
     /// Sets the active mode layout (`bottom_inset` for drawers).
@@ -450,8 +460,23 @@ impl GlobalHud {
 }
 
 impl Render for GlobalHud {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *cx.tokens();
+        let chrome_geom = crate::root_shell::window_chrome::WindowChromeGeometry::from_window(window);
+        let close_cb = self.on_close_window.clone();
+        let window_controls_el = crate::root_shell::window_chrome::render_window_controls(
+            chrome_geom,
+            true,
+            move |window, cx| {
+                if let Some(ref cb) = close_cb {
+                    cb(window, cx);
+                } else {
+                    window.remove_window();
+                    cx.quit();
+                }
+            },
+            &t,
+        );
         let queue = self.queue.read(cx);
         let sess = self.session.read(cx);
 
@@ -550,6 +575,7 @@ impl Render for GlobalHud {
                         .arg(GITHUB_REPO_URL)
                         .spawn();
                 },
+                window_controls_el,
                 &t,
             ));
 

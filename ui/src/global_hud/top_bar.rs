@@ -89,7 +89,8 @@ pub fn render_top_scrim(left_inset: Pixels, t: &DesignTokens) -> AnyElement {
         .into_any_element()
 }
 
-/// Renders the floating top-right HUD badges (Downloads, Settings, Notifications, GitHub) and 12h AM/PM clock.
+/// Renders the floating top-right HUD badges (Downloads, Settings, Notifications, Website, GitHub),
+/// 12h AM/PM clock, and optional native CSD window control buttons.
 /// Anchored at `top_0().right_0()` so clicks anywhere outside the badge cluster pass through cleanly.
 #[allow(clippy::too_many_arguments)]
 pub fn render_top_right_badges(
@@ -102,6 +103,7 @@ pub fn render_top_right_badges(
     on_toggle_notifications: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     on_open_website: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     on_open_github: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+    window_controls: Option<AnyElement>,
     t: &DesignTokens,
 ) -> AnyElement {
     let time_str = format_clock_12h(Local::now());
@@ -164,6 +166,7 @@ pub fn render_top_right_badges(
                 .text_color(t.colors.text_primary)
                 .child(time_str),
         )
+        .children(window_controls)
         .into_any_element()
 }
 

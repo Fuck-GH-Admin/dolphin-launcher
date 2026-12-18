@@ -1,14 +1,16 @@
 //! Root shell view coordinating the multi-layer Z-stack launcher interface.
 
 pub mod video_overlay;
+pub mod window_chrome;
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Render,
-    Styled, Task, Window, div,
+    AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    ParentElement, Point, Render, ResizeEdge, Styled, Task, Window, div,
 };
 use dolphin_backend_api::LauncherBackend;
 use dolphin_components::tokens::{DesignTokens, ThemeExt};
@@ -37,6 +39,9 @@ use crate::library_view::LibraryView;
 use crate::popups::{AddLocalGameModal, DialogOverlay, DownloadGameModal, GameSettingsModal};
 use crate::setup_screen::SetupScreen;
 use video_overlay::VideoOverlayHost;
+use window_chrome::{
+    WindowChromeGeometry, render_top_drag_strip, render_window_controls, wrap_with_window_chrome,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ActiveOverlay {
@@ -102,6 +107,8 @@ pub struct RootShell {
     last_displayed_gamepad_mode: bool,
     video_transitions_enabled: bool,
     video_overlay: VideoOverlayHost,
+    active_resize_edge: Option<ResizeEdge>,
+    on_close_window: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
 }
 
 impl RootShell {
@@ -548,7 +555,61 @@ impl RootShell {
             last_displayed_gamepad_mode: displayed_gamepad_mode,
             video_transitions_enabled,
             video_overlay,
+            active_resize_edge: None,
+            on_close_window: None,
         }
+    }
+
+    /// Registers the callback invoked by the native CSD Close (`×`) button on the top bar and Setup screen.
+    pub fn set_on_close_window(
+        &mut self,
+        callback: Rc<dyn Fn(&mut Window, &mut App)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.on_close_window = Some(Rc::clone(&callback));
+        self.global_hud.update(cx, |hud, _| {
+            hud.set_on_close_window(callback);
+        });
+    }
+
+    fn wrap_chrome(
+        &self,
+        geom: WindowChromeGeometry,
+        inner: AnyElement,
+        t: &DesignTokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut outer = wrap_with_window_chrome(geom, self.active_resize_edge, inner, t, window);
+        if geom.use_client_chrome {
+            let tokens_move = *t;
+            let tokens_down = *t;
+            outer = outer
+                .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
+                    let viewport = Bounds::new(Point::default(), window.viewport_size());
+                    let next_edge =
+                        geom.hit_test_resize_edge(ev.position, viewport, &tokens_move);
+                    if this.active_resize_edge != next_edge {
+                        this.active_resize_edge = next_edge;
+                        cx.notify();
+                    }
+                }))
+                .capture_any_mouse_down(cx.listener(
+                    move |_this, ev: &MouseDownEvent, window, cx| {
+                        if ev.button != MouseButton::Left {
+                            return;
+                        }
+                        let viewport = Bounds::new(Point::default(), window.viewport_size());
+                        if let Some(edge) =
+                            geom.hit_test_resize_edge(ev.position, viewport, &tokens_down)
+                        {
+                            window.start_window_resize(edge);
+                            cx.stop_propagation();
+                        }
+                    },
+                ));
+        }
+        outer.into_any_element()
     }
 
     /// Accessor for the active background stage entity.
@@ -1091,6 +1152,7 @@ impl Render for RootShell {
         }
 
         let t = *cx.tokens();
+        let chrome_geom = WindowChromeGeometry::from_window(window);
         let ambient_paused =
             self._session.read(cx).running_state != RunningState::Idle || !window.is_window_active();
         self.background_stage.update(cx, |stage, cx| {
@@ -1098,7 +1160,21 @@ impl Render for RootShell {
         });
 
         if !self._session.read(cx).global_settings.setup_completed {
-            let setup_root = div()
+            let close_cb = self.on_close_window.clone();
+            let setup_controls = render_window_controls(
+                chrome_geom,
+                false,
+                move |window, cx| {
+                    if let Some(ref cb) = close_cb {
+                        cb(window, cx);
+                    } else {
+                        window.remove_window();
+                        cx.quit();
+                    }
+                },
+                &t,
+            );
+            let mut setup_root = div()
                 .id("dolphin_root_shell_setup")
                 .size_full()
                 .relative()
@@ -1127,7 +1203,22 @@ impl Render for RootShell {
                 .child(self.background_stage.clone())
                 .child(self.setup_screen.clone());
 
-            return setup_root.into_any_element();
+            if let Some(drag_strip) = render_top_drag_strip(chrome_geom, &t) {
+                setup_root = setup_root.child(drag_strip);
+            }
+            if let Some(controls_el) = setup_controls {
+                setup_root = setup_root.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .pr(t.scale.space_xl())
+                        .pt(t.scale.space_md())
+                        .child(controls_el),
+                );
+            }
+
+            return self.wrap_chrome(chrome_geom, setup_root.into_any_element(), &t, window, cx);
         }
 
         let (context_menu_open, active_popup, has_dialog) = {
@@ -1398,6 +1489,11 @@ impl Render for RootShell {
             // Layer 1 (Gamepad Mode): Brand Logo, Carousel, Detail View, Controller Guide Bar
             root = root.child(self.gamepad_shell.clone());
 
+            // Layer 1.5: Frameless CSD top drag strip (below GlobalHud badges & modals)
+            if let Some(drag_strip) = render_top_drag_strip(chrome_geom, &t) {
+                root = root.child(drag_strip);
+            }
+
             // Layer 2: Shared Global HUD (above GamepadShell, below blocking modals/dialogs)
             root = root.child(self.global_hud.clone());
 
@@ -1438,7 +1534,7 @@ impl Render for RootShell {
                 root = root.child(overlay);
             }
 
-            return root.into_any_element();
+            return self.wrap_chrome(chrome_geom, root.into_any_element(), &t, window, cx);
         }
 
         // Layer 1 (Classic Mode): HomeStage or LibraryView
@@ -1479,6 +1575,21 @@ impl Render for RootShell {
         // Layer 1c: Context Menu
         if context_menu_open {
             root = root.child(self.install_context_menu.clone());
+        }
+
+        // Layer 1.5: Frameless CSD top drag strip over GameStage (offset past sidebar, below GlobalHud & modals)
+        if main_view != MainView::Library
+            && let Some(drag_strip) = render_top_drag_strip(chrome_geom, &t)
+        {
+            root = root.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(t.scale.sidebar_width())
+                    .right_0()
+                    .h(dolphin_components::tokens::csd::drag_bar_height(&t))
+                    .child(drag_strip),
+            );
         }
 
         // Layer 2: Shared Global HUD (above Classic content, below blocking modals/dialogs)
@@ -1534,7 +1645,7 @@ impl Render for RootShell {
             root = root.child(overlay);
         }
 
-        root.into_any_element()
+        self.wrap_chrome(chrome_geom, root.into_any_element(), &t, window, cx)
     }
 }
 
