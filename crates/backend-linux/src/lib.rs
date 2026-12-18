@@ -63,20 +63,20 @@ impl Drop for LinuxBackend {
         };
         let detached_prefixes: std::collections::HashSet<String> = sessions
             .iter()
-            .filter(|(_, session)| !session.is_attached())
+            .filter(|(_, session)| !session.should_terminate_on_drop())
             .filter_map(|(_, session)| session.wineprefix().map(str::to_string))
             .collect();
         let mut attached_prefix_counts: std::collections::HashMap<String, usize> =
             std::collections::HashMap::new();
         for (_, session) in &sessions {
-            if session.is_attached()
+            if session.should_terminate_on_drop()
                 && let Some(prefix) = session.wineprefix()
             {
                 *attached_prefix_counts.entry(prefix.to_string()).or_insert(0) += 1;
             }
         }
         for (_, mut session) in sessions {
-            if !session.is_attached() {
+            if !session.should_terminate_on_drop() {
                 continue;
             }
             let kill_wineserver = match session.wineprefix() {
@@ -92,7 +92,7 @@ impl Drop for LinuxBackend {
                 }
                 None => true,
             };
-            session.terminate_if_attached_with_wineserver(kill_wineserver);
+            session.terminate_with_wineserver(kill_wineserver);
         }
         if let Some(rt) = self.runtime.take() {
             if tokio::runtime::Handle::try_current().is_ok() {
@@ -265,6 +265,13 @@ impl LinuxBackend {
                 token: Option<String>,
                 exited: bool,
             }
+            let terminate_on_drop = {
+                let guard = inner
+                    .schema
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                guard.global.resolved_after_launch() == dolphin_domain::AfterLaunchAction::KeepOpen
+            };
             let _guard = handle.enter();
             for (session_file, info) in recovered_sessions {
                 let cb_state = Arc::new(std::sync::Mutex::new(RecoveredCallbackState {
@@ -275,10 +282,11 @@ impl LinuxBackend {
                 let inner_for_events = Arc::clone(&inner);
                 let install_id = info.install_id.clone();
                 let event_install_id = install_id.clone();
-                let session = attach_persisted_session(
+                let session = attach_persisted_session_with_options(
                     info,
                     session_file,
                     dolphin_domain::ConnectivityStatus::Online,
+                    terminate_on_drop,
                     move |event| {
                         if let BackendEvent::SessionChanged {
                             running,

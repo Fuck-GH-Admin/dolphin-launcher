@@ -556,3 +556,242 @@ esac
         "overlays/ directory must be removed when SHARED is deleted"
     );
 }
+
+#[tokio::test]
+async fn dropping_backend_in_system_tray_mode_keeps_game_alive_and_preserves_session_file() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    use dolphin_backend_api::LauncherBackend;
+    use dolphin_backend_linux::{
+        is_session_alive, LinuxBackend, LinuxBackendConfig, LinuxDirs, PersistedSessionInfo,
+    };
+    use dolphin_domain::{
+        AfterLaunchAction, CreateInstallRequest, GameAction, GlobalSettingsPatch,
+    };
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dirs = LinuxDirs {
+        config_dir: tmp.path().join("config"),
+        data_dir: tmp.path().join("data"),
+        cache_dir: tmp.path().join("cache"),
+    };
+    dirs.ensure_base_directories().expect("ensure base dirs");
+
+    let proton_dir = dirs.runners_dir().join("Dolphin-Proton").join("current");
+    fs::create_dir_all(&proton_dir).expect("create proton dir");
+    fs::write(
+        proton_dir.join("dolphin-native.json"),
+        r#"{"schema_version":1,"runner_mode":"native","requires_steamrt":false,"name":"Dolphin Proton","version":"dolphin-proton-11.0-tray-e2e","arch":"x86_64"}"#,
+    )
+    .expect("write dolphin-native.json");
+    for rel in dolphin_game_launcher::REQUIRED_PROTON_RUNTIME_FILES {
+        let p = proton_dir.join(rel);
+        if let Some(parent) = p.parent() {
+            fs::create_dir_all(parent).expect("create runtime parent");
+        }
+        fs::write(&p, b"mock-runtime").expect("write mock runtime");
+    }
+
+    let mock_proton_script = r#"#!/bin/sh
+case "$*" in
+  *"cmd /c exit"*)
+    mkdir -p "$WINEPREFIX/drive_c"
+    printf 'WINE REGISTRY Version 2\n' > "$WINEPREFIX/system.reg"
+    printf 'WINE REGISTRY Version 2\n' > "$WINEPREFIX/user.reg"
+    printf 'WINE REGISTRY Version 2\n' > "$WINEPREFIX/userdef.reg"
+    exit 0
+    ;;
+  *)
+    trap '' TERM
+    setsid sleep 30 &
+    wait
+    ;;
+esac
+"#;
+    let proton_bin = proton_dir.join("proton");
+    fs::write(&proton_bin, mock_proton_script).expect("write mock proton");
+    let mut perms = fs::metadata(&proton_bin).expect("metadata").permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&proton_bin, perms).expect("chmod mock proton");
+
+    let game_dir = tmp.path().join("FakeTrayGame");
+    fs::create_dir_all(&game_dir).expect("create game dir");
+    fs::write(game_dir.join("StarRail.exe"), b"MZ hsr").expect("write fake exe");
+
+    let backend1 = LinuxBackend::with_config(LinuxBackendConfig::with_dirs(dirs.clone()))
+        .expect("init backend1");
+    let _ = backend1.bootstrap().await.expect("bootstrap backend1");
+    backend1
+        .update_global_settings(GlobalSettingsPatch {
+            after_launch: Some(AfterLaunchAction::SystemTray),
+            ..Default::default()
+        })
+        .await
+        .expect("set SystemTray after_launch");
+
+    let install_id = backend1
+        .add_install(CreateInstallRequest {
+            game_id: "hsr".into(),
+            install_dir: game_dir.to_string_lossy().into_owned(),
+            executable_path: "StarRail.exe".into(),
+            prefix_dir: String::new(),
+            existing_install: true,
+            skip_hash: false,
+            ..Default::default()
+        })
+        .await
+        .expect("add_install");
+
+    backend1
+        .trigger_game_action(&install_id, GameAction::Launch)
+        .await
+        .expect("launch game in SystemTray mode");
+
+    let session_file = dirs.active_session_file_for(&install_id);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if session_file.exists() {
+            let snap = backend1.bootstrap().await.expect("bootstrap while running");
+            if snap.running_installs.get(&install_id) == Some(&RunningState::Running) {
+                break;
+            }
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for SystemTray game launch to reach Running state"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+
+    let info = PersistedSessionInfo::load_from_file(&session_file)
+        .expect("persisted session info must exist after launch");
+    assert!(is_session_alive(&info), "launched game must be alive");
+
+    // 1. Closing launcher (dropping backend1) after spawn_and_track_game_to_log must NOT kill game or delete session file.
+    drop(backend1);
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert!(
+        is_session_alive(&info),
+        "dropping LinuxBackend in SystemTray mode must keep launched game alive"
+    );
+    assert!(
+        session_file.exists(),
+        "dropping LinuxBackend in SystemTray mode must preserve PersistedSessionInfo on disk"
+    );
+
+    // 2. Cold reopen (backend2) recovers via attach_persisted_session; dropping backend2 must ALSO keep game & file intact.
+    let backend2 = LinuxBackend::with_config(LinuxBackendConfig::with_dirs(dirs.clone()))
+        .expect("init backend2");
+    let snap2 = backend2.bootstrap().await.expect("bootstrap backend2");
+    assert_eq!(snap2.running_state, RunningState::Running);
+    assert_eq!(
+        snap2.running_installs.get(&install_id),
+        Some(&RunningState::Running)
+    );
+
+    drop(backend2);
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert!(
+        is_session_alive(&info),
+        "dropping recovered LinuxBackend in SystemTray mode must keep game alive"
+    );
+    assert!(
+        session_file.exists(),
+        "dropping recovered LinuxBackend in SystemTray mode must preserve PersistedSessionInfo"
+    );
+
+    // 3. Explicit End Session (GameAction::Cancel) must still terminate game and remove session file.
+    let backend3 = LinuxBackend::with_config(LinuxBackendConfig::with_dirs(dirs))
+        .expect("init backend3");
+    let snap3 = backend3.bootstrap().await.expect("bootstrap backend3");
+    assert_eq!(snap3.running_state, RunningState::Running);
+
+    backend3
+        .trigger_game_action(&install_id, GameAction::Cancel)
+        .await
+        .expect("explicit End Session must succeed");
+
+    assert!(
+        !is_session_alive(&info),
+        "explicit GameAction::Cancel must terminate running game"
+    );
+    assert!(
+        !session_file.exists(),
+        "explicit GameAction::Cancel must remove PersistedSessionInfo from disk"
+    );
+}
+
+#[tokio::test]
+async fn dropping_backend_in_keep_open_mode_terminates_attached_session() {
+    use std::time::Duration;
+
+    use dolphin_backend_api::LauncherBackend;
+    use dolphin_backend_linux::{
+        is_session_alive, LinuxBackend, LinuxBackendConfig, LinuxDirs, PersistedSessionInfo,
+    };
+    use dolphin_domain::{AfterLaunchAction, GlobalSettingsPatch};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dirs = LinuxDirs {
+        config_dir: tmp.path().join("config"),
+        data_dir: tmp.path().join("data"),
+        cache_dir: tmp.path().join("cache"),
+    };
+    dirs.ensure_base_directories().expect("ensure base dirs");
+
+    // Persist KeepOpen setting before restarting backend with a live session.
+    {
+        let setup_backend = LinuxBackend::with_config(LinuxBackendConfig::with_dirs(dirs.clone()))
+            .expect("init setup backend");
+        setup_backend
+            .update_global_settings(GlobalSettingsPatch {
+                after_launch: Some(AfterLaunchAction::KeepOpen),
+                ..Default::default()
+            })
+            .await
+            .expect("set KeepOpen");
+    }
+
+    let token = "hx-test-keep-open-drop-999".to_string();
+    let mut child = std::process::Command::new("sh")
+        .args(["-c", "trap '' TERM; setsid sleep 30 & wait"])
+        .env("DOLPHIN_SESSION_ID", &token)
+        .env("WINEPREFIX", tmp.path().join("pfx"))
+        .spawn()
+        .expect("spawn mock KeepOpen game");
+
+    tokio::time::sleep(Duration::from_millis(80)).await;
+
+    let session_file = dirs.active_session_file_for("hsr");
+    let info = PersistedSessionInfo {
+        install_id: "hsr".to_string(),
+        session_token: token,
+        pgid: Some(child.id()),
+        wineprefix: tmp.path().join("pfx"),
+        proton_path: std::path::PathBuf::new(),
+        executable: std::path::PathBuf::from("/tmp/StarRail.exe"),
+        tracked_child_exe: None,
+    };
+    info.save_to_file(&session_file);
+    assert!(is_session_alive(&info));
+
+    let backend = LinuxBackend::with_config(LinuxBackendConfig::with_dirs(dirs))
+        .expect("init KeepOpen backend");
+    let snap = backend.bootstrap().await.expect("bootstrap");
+    assert_eq!(snap.running_state, RunningState::Running);
+
+    drop(backend);
+    let _ = child.wait();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    assert!(
+        !is_session_alive(&info),
+        "dropping LinuxBackend in KeepOpen mode must still terminate attached session"
+    );
+    assert!(
+        !session_file.exists(),
+        "dropping LinuxBackend in KeepOpen mode must remove session file"
+    );
+}

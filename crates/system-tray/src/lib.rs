@@ -71,6 +71,26 @@ pub fn join_session_tokens(sessions: &[(PathBuf, PersistedSessionInfo)]) -> Opti
     Some(tokens.join(","))
 }
 
+/// Resolves the initial `skip_tray_session_token` for a newly started UI child process.
+///
+/// Prefers an explicit `env_skip_token` (passed by the tray supervisor on "Show Launcher").
+/// On cold reopen while a game is already running (`initial_running == RunningState::Running`),
+/// falls back to `initial_active_token` so the launcher window opens and remains visible instead
+/// of immediately exiting back to the system tray.
+pub fn resolve_initial_skip_token(
+    env_skip_token: Option<String>,
+    initial_running: RunningState,
+    initial_active_token: Option<String>,
+) -> Option<String> {
+    if let Some(token) = env_skip_token.filter(|s| !s.trim().is_empty()) {
+        return Some(token);
+    }
+    if initial_running == RunningState::Running {
+        return initial_active_token.filter(|s| !s.trim().is_empty());
+    }
+    None
+}
+
 fn parse_env_truthy(value: Option<&std::ffi::OsStr>) -> bool {
     value.is_some_and(|v| !v.is_empty() && v != "0")
 }
@@ -382,9 +402,30 @@ pub fn build_tray_icon_pixmap() -> Vec<ksni::Icon> {
     }]
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum TrayStandbyOutcome {
     RespawnUi { skip_token: Option<String> },
     Quit(i32),
+}
+
+fn handle_tray_command(
+    cmd: TrayCommand,
+    sessions_dir: &Path,
+    legacy_file: &Path,
+) -> TrayStandbyOutcome {
+    match cmd {
+        TrayCommand::ShowLauncher => {
+            let live = load_all_live_sessions(sessions_dir, legacy_file);
+            let skip_token = join_session_tokens(&live);
+            TrayStandbyOutcome::RespawnUi { skip_token }
+        }
+        TrayCommand::StopGame => {
+            stop_all_live_sessions(sessions_dir, legacy_file);
+            TrayStandbyOutcome::RespawnUi { skip_token: None }
+        }
+        // Quitting the launcher from System Tray exits cleanly without closing running games.
+        TrayCommand::Quit => TrayStandbyOutcome::Quit(0),
+    }
 }
 
 fn spawn_ui_child(
@@ -565,19 +606,7 @@ fn wait_in_tray_until_restore(sessions_dir: &Path, legacy_file: &Path) -> TraySt
 
     let outcome = loop {
         match rx.recv_timeout(poll_interval) {
-            Ok(TrayCommand::ShowLauncher) => {
-                let live = load_all_live_sessions(sessions_dir, legacy_file);
-                let skip_token = join_session_tokens(&live);
-                break TrayStandbyOutcome::RespawnUi { skip_token };
-            }
-            Ok(TrayCommand::StopGame) => {
-                stop_all_live_sessions(sessions_dir, legacy_file);
-                break TrayStandbyOutcome::RespawnUi { skip_token: None };
-            }
-            Ok(TrayCommand::Quit) => {
-                stop_all_live_sessions(sessions_dir, legacy_file);
-                break TrayStandbyOutcome::Quit(0);
-            }
+            Ok(cmd) => break handle_tray_command(cmd, sessions_dir, legacy_file),
             Err(RecvTimeoutError::Timeout) => {
                 if !poll_tray_sessions(sessions_dir, legacy_file, &mut tracked) {
                     break TrayStandbyOutcome::RespawnUi { skip_token: None };
@@ -1190,6 +1219,132 @@ mod tests {
         let _ = proc_b.wait();
         assert!(!file_b.exists());
         assert!(!poll_tray_sessions(&sessions_dir, &legacy_file, &mut tracked));
+
+        let _ = std::fs::remove_dir_all(&test_dir);
+    }
+
+    #[test]
+    fn resolve_initial_skip_token_opens_window_on_cold_reopen_while_running() {
+        // Explicit env token always wins.
+        assert_eq!(
+            resolve_initial_skip_token(
+                Some("env-tok".to_string()),
+                RunningState::Running,
+                Some("disk-tok".to_string()),
+            ),
+            Some("env-tok".to_string())
+        );
+
+        // Cold reopen while Running with no env token falls back to active disk token.
+        let skip_token = resolve_initial_skip_token(
+            None,
+            RunningState::Running,
+            Some("tok-1".to_string()),
+        );
+        assert_eq!(skip_token.as_deref(), Some("tok-1"));
+
+        // Cold start while Idle does not populate a skip token.
+        assert_eq!(
+            resolve_initial_skip_token(None, RunningState::Idle, Some("tok-1".to_string())),
+            None
+        );
+
+        // Controller initialized with resolved skip token keeps window open on cold reopen.
+        let mut ctrl = AfterLaunchController::new_with_skip_token(true, skip_token);
+        assert_eq!(
+            ctrl.sync_session_with_options(
+                RunningState::Running,
+                AfterLaunchAction::SystemTray,
+                Some("tok-1"),
+                false,
+            ),
+            AfterLaunchEffect::None
+        );
+        assert!(ctrl.is_window_open());
+
+        // Once that session finishes (Idle), a newly launched game auto-hides to tray as normal.
+        assert_eq!(
+            ctrl.sync_session_with_options(
+                RunningState::Idle,
+                AfterLaunchAction::SystemTray,
+                None,
+                false,
+            ),
+            AfterLaunchEffect::None
+        );
+        assert_eq!(
+            ctrl.sync_session_with_options(
+                RunningState::Running,
+                AfterLaunchAction::SystemTray,
+                Some("tok-2"),
+                false,
+            ),
+            AfterLaunchEffect::HideToTray
+        );
+        assert!(!ctrl.is_window_open());
+    }
+
+    #[test]
+    fn tray_quit_outcome_leaves_sessions_intact_while_stop_game_terminates_them() {
+        use std::process::{Command, Stdio};
+        use dolphin_game_launcher::is_session_alive;
+
+        let test_dir = std::env::temp_dir().join(format!(
+            "dolphin-tray-quit-keepalive-{}",
+            std::process::id()
+        ));
+        let sessions_dir = test_dir.join("active-sessions");
+        let legacy_file = test_dir.join("active-session.json");
+        std::fs::create_dir_all(&sessions_dir).expect("create sessions_dir");
+
+        let mut proc_game = Command::new("sh")
+            .args(["-c", "sleep 30"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn mock game");
+
+        let file_game = sessions_dir.join("game-quit.json");
+        let info = PersistedSessionInfo {
+            install_id: "game-quit".to_string(),
+            session_token: "tok-quit-keepalive".to_string(),
+            pgid: Some(proc_game.id()),
+            wineprefix: test_dir.join("pfx"),
+            proton_path: PathBuf::new(),
+            executable: PathBuf::from("/runtime/game.exe"),
+            tracked_child_exe: None,
+        };
+        info.save_to_file(&file_game);
+        assert!(is_session_alive(&info));
+
+        // TrayCommand::Quit must NOT kill the running game or remove its persisted session file.
+        let quit_outcome = handle_tray_command(TrayCommand::Quit, &sessions_dir, &legacy_file);
+        assert_eq!(quit_outcome, TrayStandbyOutcome::Quit(0));
+        assert!(
+            is_session_alive(&info),
+            "TrayCommand::Quit must leave running game alive"
+        );
+        assert!(
+            file_game.exists(),
+            "TrayCommand::Quit must leave PersistedSessionInfo intact on disk"
+        );
+
+        // TrayCommand::StopGame MUST terminate the running game and remove its session file.
+        let stop_outcome = handle_tray_command(TrayCommand::StopGame, &sessions_dir, &legacy_file);
+        assert_eq!(
+            stop_outcome,
+            TrayStandbyOutcome::RespawnUi { skip_token: None }
+        );
+        let _ = proc_game.wait();
+        assert!(
+            !is_session_alive(&info),
+            "TrayCommand::StopGame must terminate running game"
+        );
+        assert!(
+            !file_game.exists(),
+            "TrayCommand::StopGame must remove PersistedSessionInfo"
+        );
 
         let _ = std::fs::remove_dir_all(&test_dir);
     }

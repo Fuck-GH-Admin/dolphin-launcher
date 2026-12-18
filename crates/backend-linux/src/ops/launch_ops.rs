@@ -309,6 +309,7 @@ impl LinuxBackend {
                 )
             };
             let exit_after_launch = after_launch.exits_launcher();
+            let terminate_on_drop = after_launch == dolphin_domain::AfterLaunchAction::KeepOpen;
             let active_xxmi_pkg = dolphin_domain::XxmiPackageId::from_game_id(&inst.game_id)
                 .filter(|&pkg| {
                     xxmi_settings.is_active_for(&inst.game_id)
@@ -593,6 +594,7 @@ impl LinuxBackend {
                 args,
                 env_pairs,
                 exit_after_launch,
+                terminate_on_drop,
                 tracked_child_exe,
             };
 
