@@ -195,6 +195,13 @@ pub trait LauncherBackend: Send + Sync {
     ) -> BackendFuture<Result<XxmiOverview, BackendError>> {
         Box::pin(std::future::ready(Ok(XxmiOverview::default())))
     }
+    fn delete_xxmi_package(
+        &self,
+        _pkg: XxmiPackageId,
+        _mode: XxmiDeleteMode,
+    ) -> BackendFuture<Result<XxmiOverview, BackendError>> {
+        Box::pin(std::future::ready(Ok(XxmiOverview::default())))
+    }
     fn open_xxmi_mods_dir(&self, _game_id: &str) -> BackendFuture<Result<(), BackendError>> {
         Box::pin(std::future::ready(Ok(())))
     }

@@ -199,6 +199,20 @@ pub fn delete_xxmi_warning_message(mode: XxmiDeleteMode, preserved_codes: &[&str
     }
 }
 
+/// Formats the confirmation warning message when deleting a single game's XXMI package.
+pub fn delete_xxmi_package_warning_message(pkg: XxmiPackageId, mode: XxmiDeleteMode) -> String {
+    let code = pkg.short_code();
+    let name = pkg.display_name();
+    match mode {
+        XxmiDeleteMode::RuntimeOnly => format!(
+            "Delete {code} Only? This removes {name} ({code}) importer runtime files and disables XXMI for this game while keeping its Mods/, ShaderFixes/, and d3dx_user.ini data on disk. Other games and Core Libs are unaffected."
+        ),
+        XxmiDeleteMode::CleanRemove => format!(
+            "Clean Remove {code}? This permanently deletes the {name} ({code}) package directory including all Mods/, ShaderFixes/, and d3dx_user.ini data and clears its NRMM path entry without affecting other games."
+        ),
+    }
+}
+
 /// Formats the inline prompt message when reinstalling an XXMI game package that still has saved user data on disk.
 pub fn xxmi_existing_data_reinstall_message(pkg: XxmiPackageId) -> String {
     format!(
@@ -226,6 +240,7 @@ pub struct LauncherSettingsState {
     confirm_delete_game_in_prefix: Option<(String, String)>,
     confirm_delete_hud: bool,
     xxmi_delete_prompt: Option<XxmiDeletePrompt>,
+    xxmi_package_delete_prompt: Option<(XxmiPackageId, XxmiDeletePrompt)>,
     xxmi_reinstall_prompt: Option<XxmiPackageId>,
     last_synced_settings: GlobalSettings,
 }
@@ -246,6 +261,7 @@ impl LauncherSettingsState {
             confirm_delete_game_in_prefix: None,
             confirm_delete_hud: false,
             xxmi_delete_prompt: None,
+            xxmi_package_delete_prompt: None,
             xxmi_reinstall_prompt: None,
             last_synced_settings: initial_settings,
         }
@@ -568,6 +584,61 @@ impl LauncherSettingsState {
         }
     }
 
+    /// Returns the active two-step per-game XXMI package delete prompt, if any.
+    pub fn xxmi_package_delete_prompt(&self) -> Option<(XxmiPackageId, XxmiDeletePrompt)> {
+        self.xxmi_package_delete_prompt
+    }
+
+    /// Opens Step 1 (`ChooseMode`) of the per-game XXMI delete prompt (clearing any other inline prompt).
+    pub fn request_xxmi_package_delete_menu(&mut self, pkg: XxmiPackageId) {
+        self.clear_all_delete_prompts();
+        self.xxmi_package_delete_prompt = Some((pkg, XxmiDeletePrompt::ChooseMode));
+    }
+
+    /// Opens Step 2 (`Confirm(mode)`) directly for a per-game XXMI package (clearing any other inline prompt).
+    pub fn request_xxmi_package_delete_confirm(&mut self, pkg: XxmiPackageId, mode: XxmiDeleteMode) {
+        self.clear_all_delete_prompts();
+        self.xxmi_package_delete_prompt = Some((pkg, XxmiDeletePrompt::Confirm(mode)));
+    }
+
+    /// Transitions the active per-game XXMI delete prompt to Step 2 (`Confirm(mode)`).
+    pub fn choose_xxmi_package_delete_mode(&mut self, mode: XxmiDeleteMode) {
+        if let Some((pkg, _)) = self.xxmi_package_delete_prompt {
+            self.xxmi_package_delete_prompt = Some((pkg, XxmiDeletePrompt::Confirm(mode)));
+        }
+    }
+
+    /// Steps back one level in the per-game XXMI delete prompt (`Confirm(_) -> ChooseMode`, `ChooseMode -> None`).
+    pub fn step_back_xxmi_package_delete_prompt(&mut self) -> bool {
+        match self.xxmi_package_delete_prompt {
+            Some((pkg, XxmiDeletePrompt::Confirm(_))) => {
+                self.xxmi_package_delete_prompt = Some((pkg, XxmiDeletePrompt::ChooseMode));
+                true
+            }
+            Some((_, XxmiDeletePrompt::ChooseMode)) => {
+                self.xxmi_package_delete_prompt = None;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Closes the active per-game XXMI delete prompt completely.
+    pub fn cancel_xxmi_package_delete(&mut self) {
+        self.xxmi_package_delete_prompt = None;
+    }
+
+    /// Consumes and returns the confirmed `(package, mode)` when in `Confirm(mode)`.
+    pub fn take_confirmed_xxmi_package_delete(&mut self) -> Option<(XxmiPackageId, XxmiDeleteMode)> {
+        match self.xxmi_package_delete_prompt {
+            Some((pkg, XxmiDeletePrompt::Confirm(mode))) => {
+                self.xxmi_package_delete_prompt = None;
+                Some((pkg, mode))
+            }
+            _ => None,
+        }
+    }
+
     /// Returns the active XXMI reinstall existing-data prompt target package, if any.
     pub fn xxmi_reinstall_prompt(&self) -> Option<XxmiPackageId> {
         self.xxmi_reinstall_prompt
@@ -595,6 +666,7 @@ impl LauncherSettingsState {
             || self.confirm_delete_game_in_prefix.is_some()
             || self.confirm_delete_hud
             || self.xxmi_delete_prompt.is_some()
+            || self.xxmi_package_delete_prompt.is_some()
             || self.xxmi_reinstall_prompt.is_some()
     }
 
@@ -604,6 +676,7 @@ impl LauncherSettingsState {
         self.confirm_delete_game_in_prefix = None;
         self.confirm_delete_hud = false;
         self.xxmi_delete_prompt = None;
+        self.xxmi_package_delete_prompt = None;
         self.xxmi_reinstall_prompt = None;
     }
 }
@@ -967,5 +1040,74 @@ mod tests {
         assert!(reinstall_msg.contains("Mods/"));
         assert!(reinstall_msg.contains("ShaderFixes/"));
         assert!(reinstall_msg.contains("d3dx_user.ini"));
+    }
+
+    #[test]
+    fn xxmi_package_delete_prompt_flow_and_mutual_exclusion() {
+        let mut state = LauncherSettingsState::default();
+        assert_eq!(state.xxmi_package_delete_prompt(), None);
+
+        state.request_xxmi_package_delete_menu(XxmiPackageId::Gimi);
+        assert_eq!(
+            state.xxmi_package_delete_prompt(),
+            Some((XxmiPackageId::Gimi, XxmiDeletePrompt::ChooseMode))
+        );
+        assert!(state.has_any_delete_or_reinstall_prompt());
+
+        state.choose_xxmi_package_delete_mode(XxmiDeleteMode::CleanRemove);
+        assert_eq!(
+            state.xxmi_package_delete_prompt(),
+            Some((
+                XxmiPackageId::Gimi,
+                XxmiDeletePrompt::Confirm(XxmiDeleteMode::CleanRemove)
+            ))
+        );
+
+        let taken = state.take_confirmed_xxmi_package_delete();
+        assert_eq!(
+            taken,
+            Some((XxmiPackageId::Gimi, XxmiDeleteMode::CleanRemove))
+        );
+        assert_eq!(state.xxmi_package_delete_prompt(), None);
+
+        // Mutual exclusion across all other prompts
+        state.request_xxmi_package_delete_menu(XxmiPackageId::Srmi);
+        state.request_xxmi_delete_menu();
+        assert_eq!(state.xxmi_package_delete_prompt(), None);
+        assert_eq!(state.xxmi_delete_prompt(), Some(XxmiDeletePrompt::ChooseMode));
+
+        state.request_xxmi_package_delete_menu(XxmiPackageId::Srmi);
+        assert_eq!(state.xxmi_delete_prompt(), None);
+        state.request_xxmi_reinstall_prompt(XxmiPackageId::Wwmi);
+        assert_eq!(state.xxmi_package_delete_prompt(), None);
+
+        state.request_xxmi_package_delete_menu(XxmiPackageId::Srmi);
+        state.request_delete_hud();
+        assert_eq!(state.xxmi_package_delete_prompt(), None);
+
+        let pfx = PrefixEntryInfo {
+            name: "SHARED".into(),
+            path: "/prefixes/SHARED".into(),
+            size_bytes: 0,
+            is_shared: true,
+            used_by_install_ids: vec![],
+            per_game_sizes: std::collections::HashMap::new(),
+        };
+        state.request_xxmi_package_delete_menu(XxmiPackageId::Srmi);
+        state.request_delete_prefix(pfx);
+        assert_eq!(state.xxmi_package_delete_prompt(), None);
+
+        state.request_xxmi_package_delete_menu(XxmiPackageId::Srmi);
+        state.request_delete_game_in_prefix("SHARED", "hsr");
+        assert_eq!(state.xxmi_package_delete_prompt(), None);
+
+        let warn_runtime =
+            delete_xxmi_package_warning_message(XxmiPackageId::Gimi, XxmiDeleteMode::RuntimeOnly);
+        assert!(warn_runtime.contains("GIMI"));
+        assert!(warn_runtime.contains("Mods/"));
+        let warn_clean =
+            delete_xxmi_package_warning_message(XxmiPackageId::Gimi, XxmiDeleteMode::CleanRemove);
+        assert!(warn_clean.contains("GIMI"));
+        assert!(warn_clean.contains("Mods/"));
     }
 }
