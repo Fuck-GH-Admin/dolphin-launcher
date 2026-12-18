@@ -14,6 +14,7 @@ use gpui::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WindowChromeGeometry {
     pub use_client_chrome: bool,
+    pub show_drag_strip: bool,
     pub show_window_buttons: bool,
     pub show_minimize: bool,
     pub show_maximize: bool,
@@ -40,6 +41,7 @@ impl WindowChromeGeometry {
         let Decorations::Client { tiling: raw_tiling } = decorations else {
             return Self {
                 use_client_chrome: false,
+                show_drag_strip: false,
                 show_window_buttons: false,
                 show_minimize: false,
                 show_maximize: false,
@@ -70,9 +72,13 @@ impl WindowChromeGeometry {
         let rounded_corners = [false; 4];
 
         let show_window_buttons = !is_fullscreen;
+        // Hide the top drag strip & hover hint when fullscreen or tiled by a tiling WM
+        // (Niri, Hyprland, Sway), while keeping it active when floating or maximized (GNOME/KDE drag-to-unmaximize).
+        let show_drag_strip = !is_fullscreen && (!raw_tiling.is_tiled() || is_maximized);
 
         Self {
             use_client_chrome: true,
+            show_drag_strip,
             show_window_buttons,
             show_minimize: show_window_buttons && controls.minimize,
             show_maximize: show_window_buttons && controls.maximize,
@@ -143,17 +149,12 @@ pub fn render_top_drag_strip(
     on_hotspot_hover: impl Fn(&bool, &mut Window, &mut gpui::App) + 'static,
     t: &DesignTokens,
 ) -> Option<AnyElement> {
-    if !geom.use_client_chrome {
+    if !geom.show_drag_strip {
         return None;
     }
 
     let allow_maximize = geom.show_maximize;
     let allow_menu = geom.show_window_menu;
-    let hint_text = if allow_maximize {
-        "Drag to move · Double-click to maximize"
-    } else {
-        "Drag to move window"
-    };
 
     let slide_px = f32::from(csd::drag_hint_slide(t));
     let target_top = f32::from(csd::drag_pill_top(t));
@@ -162,7 +163,7 @@ pub fn render_top_drag_strip(
     let animated_hint: Option<AnyElement> = (pill_anim_gen > 0).then(|| {
         div()
             .id("csd_top_drag_hint_capsule")
-            .px(t.scale.space_md())
+            .px(t.scale.space_sm())
             .py(t.scale.space_xxs())
             .rounded(t.radius.full)
             .bg(t.colors.bg_hud_pill)
@@ -177,14 +178,14 @@ pub fn render_top_drag_strip(
                     .w(csd::drag_pill_width(t))
                     .h(csd::drag_pill_height(t))
                     .rounded(t.radius.full)
-                    .bg(t.colors.accent_primary),
+                    .bg(t.colors.text_secondary),
             )
             .child(
                 div()
                     .text_size(t.typography.xs())
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(t.colors.text_secondary)
-                    .child(hint_text),
+                    .child("Drag to move"),
             )
             .with_animation(
                 ("csd_drag_hint_slide", pill_anim_gen),
@@ -448,6 +449,7 @@ mod tests {
             all_controls(),
         );
         assert!(geom.use_client_chrome);
+        assert!(geom.show_drag_strip);
         assert!(geom.show_window_buttons);
         assert!(geom.show_minimize);
         assert!(geom.show_maximize);
@@ -470,6 +472,7 @@ mod tests {
             all_controls(),
         );
         assert!(max_geom.use_client_chrome);
+        assert!(max_geom.show_drag_strip);
         assert!(max_geom.show_window_buttons);
         assert_eq!(max_geom.rounded_corners, [false, false, false, false]);
         assert!(!max_geom.apply_border);
@@ -485,6 +488,7 @@ mod tests {
             all_controls(),
         );
         assert!(fs_geom.use_client_chrome);
+        assert!(!fs_geom.show_drag_strip);
         assert!(!fs_geom.show_window_buttons);
         assert!(!fs_geom.show_close);
         assert_eq!(fs_geom.rounded_corners, [false, false, false, false]);
@@ -508,6 +512,7 @@ mod tests {
             wm_controls,
         );
         assert!(tiled.use_client_chrome);
+        assert!(!tiled.show_drag_strip);
         assert!(tiled.show_close);
         assert!(!tiled.show_minimize);
         assert!(!tiled.show_maximize);
