@@ -769,13 +769,13 @@ mod tests {
                         hud.open_drawer(GlobalDrawer::Settings, cx);
                         assert!(hud.stale_input_focus_handles(cx).is_empty());
 
-                        // Navigate to SteamGridDbApiKey (index 5) & enter text edit
+                        // Navigate to SteamGridDbApiKey (index 6) & enter text edit
                         assert!(hud.handle_gamepad_command(
                             GamepadCommand::Navigate(Direction::Right),
                             window,
                             cx
                         ));
-                        for _ in 0..5 {
+                        for _ in 0..6 {
                             assert!(hud.handle_gamepad_command(
                                 GamepadCommand::Navigate(Direction::Down),
                                 window,

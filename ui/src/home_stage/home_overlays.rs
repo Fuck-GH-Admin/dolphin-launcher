@@ -368,13 +368,16 @@ impl HomeOverlaysView {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let t = *cx.tokens();
+        let show_brand_logo = self.session.read(cx).global_settings.show_brand_logo;
         let mut cluster = div()
             .id("home_overlays_top_brand_cluster")
             .flex()
             .flex_col()
             .items_start()
-            .gap(t.scale.space_sm())
-            .child(
+            .gap(t.scale.space_sm());
+
+        if show_brand_logo {
+            cluster = cluster.child(
                 div()
                     .id("home_overlays_brand_logo")
                     .flex()
@@ -387,6 +390,7 @@ impl HomeOverlaysView {
                             .object_fit(ObjectFit::Contain),
                     ),
             );
+        }
 
         if let Some(banner) = banner_opt {
             cluster = cluster.child(self.render_limited_banner(banner, cx));

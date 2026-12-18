@@ -77,6 +77,7 @@ pub struct SettingsSyncDiff {
     pub ui_sound_effects: Option<bool>,
     pub startup_video_enabled: Option<bool>,
     pub show_navigation_guide: Option<bool>,
+    pub show_brand_logo: Option<bool>,
     pub update_channel: Option<UpdateChannel>,
     pub auto_check_updates: Option<bool>,
 }
@@ -94,6 +95,7 @@ impl SettingsSyncDiff {
             || self.ui_sound_effects.is_some()
             || self.startup_video_enabled.is_some()
             || self.show_navigation_guide.is_some()
+            || self.show_brand_logo.is_some()
             || self.update_channel.is_some()
             || self.auto_check_updates.is_some()
     }
@@ -125,6 +127,8 @@ pub fn compute_settings_sync_diff(
             .then_some(next.startup_video_enabled),
         show_navigation_guide: (prev.show_navigation_guide != next.show_navigation_guide)
             .then_some(next.show_navigation_guide),
+        show_brand_logo: (prev.show_brand_logo != next.show_brand_logo)
+            .then_some(next.show_brand_logo),
         update_channel: (prev.update_channel != next.update_channel)
             .then_some(next.update_channel),
         auto_check_updates: (prev.auto_check_updates != next.auto_check_updates)
@@ -396,6 +400,11 @@ impl LauncherSettingsState {
         self.last_synced_settings.show_navigation_guide
     }
 
+    /// Returns whether the top-left horizontal Launcher Logo is shown in the last synced baseline.
+    pub fn show_brand_logo(&self) -> bool {
+        self.last_synced_settings.show_brand_logo
+    }
+
     /// Updates `gamepad_mode_ui` baseline and returns a patch when changed.
     pub fn set_gamepad_mode_ui(&mut self, enabled: bool) -> Option<GlobalSettingsPatch> {
         if self.last_synced_settings.gamepad_mode_ui == enabled {
@@ -440,6 +449,18 @@ impl LauncherSettingsState {
         self.last_synced_settings.show_navigation_guide = enabled;
         Some(GlobalSettingsPatch {
             show_navigation_guide: Some(enabled),
+            ..Default::default()
+        })
+    }
+
+    /// Updates `show_brand_logo` baseline and returns a patch when changed.
+    pub fn set_show_brand_logo(&mut self, enabled: bool) -> Option<GlobalSettingsPatch> {
+        if self.last_synced_settings.show_brand_logo == enabled {
+            return None;
+        }
+        self.last_synced_settings.show_brand_logo = enabled;
+        Some(GlobalSettingsPatch {
+            show_brand_logo: Some(enabled),
             ..Default::default()
         })
     }
@@ -727,6 +748,7 @@ mod tests {
                 ui_sound_effects: None,
                 startup_video_enabled: None,
                 show_navigation_guide: None,
+                show_brand_logo: None,
                 update_channel: None,
                 auto_check_updates: None,
             }

@@ -290,6 +290,9 @@ impl LinuxBackend {
                 if let Some(show_navigation_guide) = patch.show_navigation_guide {
                     guard.global.show_navigation_guide = show_navigation_guide;
                 }
+                if let Some(show_brand_logo) = patch.show_brand_logo {
+                    guard.global.show_brand_logo = show_brand_logo;
+                }
                 if let Some(update_channel) = patch.update_channel {
                     guard.global.update_channel = Some(update_channel.into());
                 }

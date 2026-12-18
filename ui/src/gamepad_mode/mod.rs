@@ -2216,15 +2216,21 @@ impl Render for GamepadShell {
 
         // Top-left brand logo overlaid above Home (fades out during Detail morph).
         // Top scrim, top-right floating badges, and the 3 drawers are rendered by `GlobalHud`.
-        let show_home_brand_logo = !self.controller.is_detail_underlying()
+        let show_home_brand_logo = self.session.read(cx).global_settings.show_brand_logo
+            && !self.controller.is_detail_underlying()
             && self.controller.morph_phase() == CardMorphPhase::Closed;
+        let render_morph_logo = self.session.read(cx).global_settings.show_brand_logo;
         root = root.child(
             div()
                 .absolute()
                 .top_0()
                 .left_0()
                 .child(render_brand_logo(
-                    show_home_brand_logo,
+                    if morph_phase == CardMorphPhase::Closed {
+                        show_home_brand_logo
+                    } else {
+                        render_morph_logo
+                    },
                     morph_phase,
                     self.morph_gen,
                     &t,

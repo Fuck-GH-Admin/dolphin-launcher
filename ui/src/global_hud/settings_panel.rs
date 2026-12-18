@@ -333,6 +333,7 @@ pub enum SettingsRow {
     UiSoundEffects,
     StartupVideo,
     NavigationGuide,
+    BrandLogo,
     AfterLaunch,
     SteamGridDbApiKey,
     SteamGridDbApiHelpLink,
@@ -408,6 +409,7 @@ pub struct SettingsPanel {
     ui_sound_effects_toggle: Entity<ToggleSwitch>,
     startup_video_toggle: Entity<ToggleSwitch>,
     navigation_guide_toggle: Entity<ToggleSwitch>,
+    brand_logo_toggle: Entity<ToggleSwitch>,
     steamgriddb_api_key_input: Entity<TextInput>,
     allow_downloads_while_playing_toggle: Entity<ToggleSwitch>,
     auto_check_updates_toggle: Entity<ToggleSwitch>,
@@ -444,6 +446,8 @@ impl SettingsPanel {
             cx.new(|_| ToggleSwitch::new(initial_settings.startup_video_enabled));
         let navigation_guide_toggle =
             cx.new(|_| ToggleSwitch::new(initial_settings.show_navigation_guide));
+        let brand_logo_toggle =
+            cx.new(|_| ToggleSwitch::new(initial_settings.show_brand_logo));
         let steamgriddb_api_key_input = cx.new(|cx| {
             let mut input =
                 TextInput::new(cx).placeholder("Optional — Steam Store works without a key");
@@ -528,6 +532,14 @@ impl SettingsPanel {
         })
         .detach();
 
+        cx.observe(&brand_logo_toggle, |this, toggle, cx| {
+            let checked = toggle.read(cx).checked;
+            if checked != this.state.last_synced_settings().show_brand_logo {
+                this.set_show_brand_logo(checked, cx);
+            }
+        })
+        .detach();
+
         cx.observe(&allow_downloads_while_playing_toggle, |this, toggle, cx| {
             let checked = toggle.read(cx).checked;
             if checked != this.state.last_synced_settings().allow_downloads_while_playing {
@@ -568,6 +580,7 @@ impl SettingsPanel {
             ui_sound_effects_toggle,
             startup_video_toggle,
             navigation_guide_toggle,
+            brand_logo_toggle,
             steamgriddb_api_key_input,
             allow_downloads_while_playing_toggle,
             auto_check_updates_toggle,
@@ -760,6 +773,7 @@ impl SettingsPanel {
                     SettingsRow::UiSoundEffects,
                     SettingsRow::StartupVideo,
                     SettingsRow::NavigationGuide,
+                    SettingsRow::BrandLogo,
                     SettingsRow::AfterLaunch,
                     SettingsRow::SteamGridDbApiKey,
                 ];
@@ -1271,6 +1285,14 @@ impl SettingsPanel {
                 });
                 self.set_show_navigation_guide(next, cx);
             }
+            SettingsRow::BrandLogo => {
+                let next = !self.brand_logo_toggle.read(cx).checked;
+                self.brand_logo_toggle.update(cx, |t, cx| {
+                    t.checked = next;
+                    cx.notify();
+                });
+                self.set_show_brand_logo(next, cx);
+            }
             SettingsRow::AfterLaunch => {
                 let options = after_launch_options();
                 let current = self.state.after_launch();
@@ -1666,6 +1688,12 @@ impl SettingsPanel {
                     cx.notify();
                 });
             }
+            if let Some(show_logo) = diff.show_brand_logo {
+                self.brand_logo_toggle.update(cx, |t, cx| {
+                    t.checked = show_logo;
+                    cx.notify();
+                });
+            }
             if let Some(auto_check) = diff.auto_check_updates {
                 self.auto_check_updates_toggle.update(cx, |t, cx| {
                     t.checked = auto_check;
@@ -1754,6 +1782,18 @@ impl SettingsPanel {
             cx.notify();
         });
         self.spawn_update_global_settings(patch, "Failed to update navigation guide setting", cx);
+        cx.notify();
+    }
+
+    fn set_show_brand_logo(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let Some(patch) = self.state.set_show_brand_logo(enabled) else {
+            return;
+        };
+        self.session.update(cx, |sess, cx| {
+            sess.global_settings.show_brand_logo = enabled;
+            cx.notify();
+        });
+        self.spawn_update_global_settings(patch, "Failed to update launcher logo setting", cx);
         cx.notify();
     }
 
@@ -3066,6 +3106,14 @@ impl SettingsPanel {
             "Navigation Guide Bar",
             "Show keyboard and controller button prompts at the bottom",
             &self.navigation_guide_toggle,
+            cx,
+        ));
+        items.push(self.render_toggle_row(
+            "gp_set_row_brand_logo",
+            SettingsRow::BrandLogo,
+            "Launcher Logo",
+            "Show the Dolphin Launcher logo in the top-left corner",
+            &self.brand_logo_toggle,
             cx,
         ));
 
@@ -5419,65 +5467,66 @@ impl SettingsPanel {
             .into_any_element(),
         ];
 
-        if show_repair {
-            items.push(
-                self.row_container(
-                    "gp_set_row_app_repair",
-                    SettingsRow::RepairLauncher,
-                    cx,
-                    t,
-                )
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(t.scale.space_md())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(t.scale.space_xxs())
-                        .child(
-                            div()
-                                .text_size(t.typography.sm())
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(t.colors.text_primary)
-                                .child("Repair Launcher"),
-                        )
-                        .child(
-                            div()
-                                .text_size(t.typography.xs())
-                                .text_color(t.colors.text_muted)
-                                .child("Re-download and verify the current launcher binary and desktop assets"),
-                        ),
-                )
-                .child(
-                    Button::new("Repair")
-                        .id("gp_set_app_repair_btn")
-                        .tone(if repair_danger {
-                            ButtonTone::Danger
-                        } else {
-                            ButtonTone::Secondary
-                        })
-                        .size(ButtonSize::Sm)
-                        .icon(
-                            svg()
-                                .path("icons/sliders.svg")
-                                .size(t.scale.icon_sm())
-                                .text_color(if repair_danger {
-                                    t.colors.text_on_accent
-                                } else {
-                                    t.colors.text_primary
-                                }),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.repair_app_update(cx);
-                        })),
-                )
-                .into_any_element(),
-            );
-        }
+        items.push(
+            self.row_container(
+                "gp_set_row_app_repair",
+                SettingsRow::RepairLauncher,
+                cx,
+                t,
+            )
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(t.scale.space_md())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(t.scale.space_xxs())
+                    .child(
+                        div()
+                            .text_size(t.typography.sm())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(t.colors.text_primary)
+                            .child("Repair Launcher"),
+                    )
+                    .child(
+                        div()
+                            .text_size(t.typography.xs())
+                            .text_color(t.colors.text_muted)
+                            .child("Re-download and verify the current launcher binary and desktop assets"),
+                    ),
+            )
+            .child(
+                Button::new("Repair")
+                    .id("gp_set_app_repair_btn")
+                    .tone(if repair_danger && show_repair {
+                        ButtonTone::Danger
+                    } else {
+                        ButtonTone::Secondary
+                    })
+                    .size(ButtonSize::Sm)
+                    .disabled(!show_repair)
+                    .icon(
+                        svg()
+                            .path("icons/sliders.svg")
+                            .size(t.scale.icon_sm())
+                            .text_color(if !show_repair {
+                                t.colors.text_muted
+                            } else if repair_danger {
+                                t.colors.text_on_accent
+                            } else {
+                                t.colors.text_primary
+                            }),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.repair_app_update(cx);
+                    })),
+            )
+            .into_any_element(),
+        );
 
         items.push(self.render_changelog_section(
             "launcher",
@@ -8246,6 +8295,7 @@ mod tests {
                                 SettingsRow::UiSoundEffects,
                                 SettingsRow::StartupVideo,
                                 SettingsRow::NavigationGuide,
+                                SettingsRow::BrandLogo,
                                 SettingsRow::AfterLaunch,
                                 SettingsRow::SteamGridDbApiKey,
                                 SettingsRow::SteamGridDbApiHelpLink,
@@ -8518,13 +8568,13 @@ mod tests {
                         assert!(!panel.is_editing_text());
                         assert_eq!(panel.text_input_focus_handles(cx).len(), 1);
 
-                        // Navigate to SteamGridDbApiKey (index 5 in General)
+                        // Navigate to SteamGridDbApiKey (index 6 in General)
                         assert!(panel.handle_gamepad_command(
                             GamepadCommand::Navigate(Direction::Right),
                             window,
                             cx
                         ));
-                        for _ in 0..5 {
+                        for _ in 0..6 {
                             assert!(panel.handle_gamepad_command(
                                 GamepadCommand::Navigate(Direction::Down),
                                 window,

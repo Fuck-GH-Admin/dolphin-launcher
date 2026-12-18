@@ -21,45 +21,49 @@ pub fn render_brand_logo(
     let base_logo_w = f32::from(t.scale.home_brand_logo_width());
     let base_logo_h = f32::from(t.scale.home_brand_logo_height());
 
-    let brand_logo_el: Option<AnyElement> = match morph_phase {
-        CardMorphPhase::Closed => show_brand_logo.then(|| {
-            img("logo/logo-horizontal.png")
-                .w(t.scale.home_brand_logo_width())
-                .h(t.scale.home_brand_logo_height())
-                .object_fit(ObjectFit::Contain)
-                .into_any_element()
-        }),
-        CardMorphPhase::Open => None,
-        CardMorphPhase::Expanding | CardMorphPhase::Collapsing => {
-            let is_collapsing = morph_phase == CardMorphPhase::Collapsing;
-            Some(
-                div()
-                    .id("gamepad-top-brand-logo-anim-wrap")
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .with_animation(
-                        ("gamepad-top-brand-logo", morph_gen),
-                        Animation::new(t.motion.card_morph()).with_easing(ease_out_quint()),
-                        move |this, delta| {
-                            let p = (if is_collapsing { 1.0 - delta } else { delta })
-                                .clamp(0.0, 1.0);
-                            let scale = 1.0 + 0.06 * p;
-                            this.child(
-                                div()
-                                    .opacity((1.0 - p).clamp(0.0, 1.0))
-                                    .child(
-                                        img("logo/logo-horizontal.png")
-                                            .w(gpui::Pixels::from(base_logo_w * scale))
-                                            .h(gpui::Pixels::from(base_logo_h * scale))
-                                            .object_fit(ObjectFit::Contain),
-                                    ),
-                            )
-                        },
-                    )
+    let brand_logo_el: Option<AnyElement> = if !show_brand_logo {
+        None
+    } else {
+        match morph_phase {
+            CardMorphPhase::Closed => Some(
+                img("logo/logo-horizontal.png")
+                    .w(t.scale.home_brand_logo_width())
+                    .h(t.scale.home_brand_logo_height())
+                    .object_fit(ObjectFit::Contain)
                     .into_any_element(),
-            )
+            ),
+            CardMorphPhase::Open => None,
+            CardMorphPhase::Expanding | CardMorphPhase::Collapsing => {
+                let is_collapsing = morph_phase == CardMorphPhase::Collapsing;
+                Some(
+                    div()
+                        .id("gamepad-top-brand-logo-anim-wrap")
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .with_animation(
+                            ("gamepad-top-brand-logo", morph_gen),
+                            Animation::new(t.motion.card_morph()).with_easing(ease_out_quint()),
+                            move |this, delta| {
+                                let p = (if is_collapsing { 1.0 - delta } else { delta })
+                                    .clamp(0.0, 1.0);
+                                let scale = 1.0 + 0.06 * p;
+                                this.child(
+                                    div()
+                                        .opacity((1.0 - p).clamp(0.0, 1.0))
+                                        .child(
+                                            img("logo/logo-horizontal.png")
+                                                .w(gpui::Pixels::from(base_logo_w * scale))
+                                                .h(gpui::Pixels::from(base_logo_h * scale))
+                                                .object_fit(ObjectFit::Contain),
+                                        ),
+                                )
+                            },
+                        )
+                        .into_any_element(),
+                )
+            }
         }
     };
 
