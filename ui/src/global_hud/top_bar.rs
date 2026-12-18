@@ -9,8 +9,8 @@ use dolphin_domain::{
 };
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, InteractiveElement, IntoElement, ParentElement, Pixels, StatefulInteractiveElement,
-    Styled, div, linear_color_stop, linear_gradient, svg,
+    AnyElement, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
+    StatefulInteractiveElement, Styled, div, linear_color_stop, linear_gradient, svg,
 };
 
 /// Official Dolphin Launcher GitHub repository URL opened by the top-bar GitHub icon button.
@@ -128,6 +128,8 @@ pub fn render_top_right_badges(
         .flex()
         .items_center()
         .gap(t.scale.space_sm())
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
         .child(render_top_icon_chip(
             "global-hud-downloads-chip",
             "icons/download.svg",
