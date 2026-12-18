@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dolphin_backend_api::LauncherBackend;
-use dolphin_components::{Button, ButtonSize, ButtonTone, DesignTokens};
+use dolphin_components::{AppLocale, Button, ButtonSize, ButtonTone, DesignTokens};
 use dolphin_domain::{ButtonType, GameAction, InstallId, RunningState};
 use dolphin_home_stage::{
     PrimaryActionOverlay, PrimaryButtonPresentation, apply_primary_action_overlay,
@@ -220,6 +220,38 @@ pub fn trigger_hide_to_tray(session: &Entity<SessionEntity>, cx: &mut App) {
     });
 }
 
+/// Maps a raw English primary button label from `dolphin_home_stage` to the localized string.
+pub fn localize_primary_label(raw: &str, locale: AppLocale) -> String {
+    if let Some(pct) = raw
+        .strip_prefix("Resume (")
+        .and_then(|s| s.strip_suffix("%)"))
+    {
+        return dolphin_i18n::tf(locale, "home.resume_pct", &[("pct", pct)]);
+    }
+    if let Some(pct) = raw
+        .strip_prefix("Pause (")
+        .and_then(|s| s.strip_suffix("%)"))
+    {
+        return dolphin_i18n::tf(locale, "home.pause_pct", &[("pct", pct)]);
+    }
+    let key = match raw {
+        "Checking Update..." => "home.checking_update",
+        "Up to Date" => "common.up_to_date",
+        "Play" => "home.play",
+        "Preparing..." => "home.preparing_ellipsis",
+        "Launching..." => "home.launching_ellipsis",
+        "End Session" => "home.end_session",
+        "Download" => "common.download",
+        "Update" => "common.update",
+        "Resume" => "common.resume",
+        "Pausing..." => "home.pausing_ellipsis",
+        "Pause" => "common.pause",
+        "Queued" => "common.queued",
+        _ => return raw.to_string(),
+    };
+    dolphin_i18n::tr(locale, key).to_string()
+}
+
 /// Visual layout variant for [`render_primary_action_button`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrimaryActionButtonVariant {
@@ -341,7 +373,7 @@ pub fn render_primary_action_button(
                 })
                 .child(
                     div()
-                        .text_base()
+                        .text_size(t.typography.body())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(cta_fg)
                         .child(label),
@@ -360,13 +392,34 @@ pub enum CheckUpdateButtonVariant {
     GamepadLabeled { focused: bool, interactive: bool },
 }
 
-/// Renders the shared Check Update button.
+/// Renders the shared Check Update button using the default English locale.
 pub fn render_check_update_button(
     id: &'static str,
     is_checking: bool,
     disabled: bool,
     variant: CheckUpdateButtonVariant,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
+    t: &DesignTokens,
+) -> AnyElement {
+    render_check_update_button_with_locale(
+        id,
+        is_checking,
+        disabled,
+        variant,
+        on_click,
+        AppLocale::EnUs,
+        t,
+    )
+}
+
+/// Renders the shared Check Update button localized for `locale`.
+pub fn render_check_update_button_with_locale(
+    id: &'static str,
+    is_checking: bool,
+    disabled: bool,
+    variant: CheckUpdateButtonVariant,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+    locale: AppLocale,
     t: &DesignTokens,
 ) -> AnyElement {
     match variant {
@@ -405,9 +458,9 @@ pub fn render_check_update_button(
             interactive,
         } => {
             let check_label = if is_checking {
-                "Checking..."
+                dolphin_i18n::tr(locale, "common.checking_ellipsis")
             } else {
-                "Check Update"
+                dolphin_i18n::tr(locale, "home.check_update")
             };
             div()
                 .id(id)
@@ -443,7 +496,7 @@ pub fn render_check_update_button(
                 )
                 .child(
                     div()
-                        .text_base()
+                        .text_size(t.typography.body())
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(t.colors.text_primary)
                         .child(check_label),
@@ -460,15 +513,27 @@ pub enum HideToTrayButtonVariant {
     Gamepad { focused: bool, interactive: bool },
 }
 
-/// Renders the shared Hide to Tray button.
+/// Renders the shared Hide to Tray button using the default English locale.
 pub fn render_hide_to_tray_button(
     id: &'static str,
     variant: HideToTrayButtonVariant,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
     t: &DesignTokens,
 ) -> AnyElement {
+    render_hide_to_tray_button_with_locale(id, variant, on_click, AppLocale::EnUs, t)
+}
+
+/// Renders the shared Hide to Tray button localized for `locale`.
+pub fn render_hide_to_tray_button_with_locale(
+    id: &'static str,
+    variant: HideToTrayButtonVariant,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+    locale: AppLocale,
+    t: &DesignTokens,
+) -> AnyElement {
+    let label = dolphin_i18n::tr(locale, "home.hide_to_tray");
     match variant {
-        HideToTrayButtonVariant::Classic => Button::secondary("Hide to Tray")
+        HideToTrayButtonVariant::Classic => Button::secondary(label)
             .id(id)
             .size(ButtonSize::Lg)
             .icon(
@@ -515,10 +580,10 @@ pub fn render_hide_to_tray_button(
             )
             .child(
                 div()
-                    .text_base()
+                    .text_size(t.typography.body())
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(t.colors.text_primary)
-                    .child("Hide to Tray"),
+                    .child(label),
             )
             .into_any_element(),
     }

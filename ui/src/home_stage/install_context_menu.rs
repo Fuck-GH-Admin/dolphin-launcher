@@ -9,7 +9,7 @@ use gpui::{
 use dolphin_backend_api::LauncherBackend;
 use dolphin_domain::{ActivePopup, GameAction, GameSettingTab, InstallId};
 use dolphin_components::tokens::DesignTokens;
-use dolphin_components::ThemeExt;
+use dolphin_components::{ActiveLocale, LocaleExt, ThemeExt};
 use dolphin_gamepad::{Direction, GamepadCommand, InputMode};
 
 use dolphin_home_stage::{clamp_context_menu_y, compute_reordered_ids};
@@ -42,6 +42,8 @@ impl InstallContextMenu {
     ) -> Self {
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<DesignTokens>(|_, cx| cx.notify())
+            .detach();
+        cx.observe_global::<ActiveLocale>(|_, cx| cx.notify())
             .detach();
 
         Self {
@@ -296,7 +298,7 @@ impl Render for InstallContextMenu {
                     .size(t.scale.icon_sm())
                     .text_color(t.colors.accent_primary),
             )
-            .child("Launch Game")
+            .child(cx.tr("home.ctx_launch_game"))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.execute_action(0, cx);
             }));
@@ -325,7 +327,7 @@ impl Render for InstallContextMenu {
                     .size(t.scale.icon_sm())
                     .text_color(t.colors.text_secondary),
             )
-            .child("Game Settings")
+            .child(cx.tr("home.ctx_game_settings"))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.execute_action(1, cx);
             }));
@@ -354,7 +356,7 @@ impl Render for InstallContextMenu {
                     .size(t.scale.icon_sm())
                     .text_color(t.colors.text_secondary),
             )
-            .child("Manage Files")
+            .child(cx.tr("home.ctx_manage_files"))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.execute_action(2, cx);
             }));
@@ -386,7 +388,7 @@ impl Render for InstallContextMenu {
                     .border_color(t.colors.border_focus)
             })
             .hover(|s| s.bg(t.colors.bg_surface_hover).text_color(t.colors.text_primary))
-            .child("Move Up")
+            .child(cx.tr("home.ctx_move_up"))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.execute_action(3, cx);
             }));
@@ -409,7 +411,7 @@ impl Render for InstallContextMenu {
                     .border_color(t.colors.border_focus)
             })
             .hover(|s| s.bg(t.colors.bg_surface_hover).text_color(t.colors.text_primary))
-            .child("Move Down")
+            .child(cx.tr("home.ctx_move_down"))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.execute_action(4, cx);
             }));
@@ -447,7 +449,7 @@ impl Render for InstallContextMenu {
                     .size(t.scale.icon_sm())
                     .text_color(t.colors.danger),
             )
-            .child("Uninstall...")
+            .child(cx.tr("home.ctx_uninstall"))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.execute_action(5, cx);
             }));

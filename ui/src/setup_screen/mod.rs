@@ -9,7 +9,8 @@ use gpui::{
 };
 use dolphin_backend_api::LauncherBackend;
 use dolphin_components::{
-    Button, ButtonSize, ButtonTone, DesignTokens, PathInput, ThemeExt, TooltipWrapper,
+    ActiveLocale, Button, ButtonSize, ButtonTone, DesignTokens, LocaleExt, PathInput, ThemeExt,
+    TooltipWrapper,
 };
 use dolphin_gamepad::{Direction, GamepadCommand, InputMode};
 use dolphin_setup_wizard::{SetupSubmitInput, validate_and_build_setup_patch};
@@ -97,18 +98,24 @@ impl SetupScreen {
             input
         });
 
-        let info_install_dir = make_setup_info_badge(
-            "Default folder where new games are downloaded and installed. Keep the default or change it to match your drive.",
-            cx,
-        );
-        let info_prefix_dir = make_setup_info_badge(
-            "Default folder for storing Wine/Proton prefixes (registry, AppData, and Windows dependencies).",
-            cx,
-        );
+        let info_install_dir =
+            make_setup_info_badge(cx.tr("setup.install_dir_tooltip"), cx);
+        let info_prefix_dir =
+            make_setup_info_badge(cx.tr("setup.prefix_dir_tooltip"), cx);
 
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<DesignTokens>(|_, cx| cx.notify())
             .detach();
+        cx.observe_global::<ActiveLocale>(|this, cx| {
+            let install_tip = cx.tr("setup.install_dir_tooltip");
+            this.info_install_dir
+                .update(cx, |tip, cx| tip.set_text(install_tip, cx));
+            let prefix_tip = cx.tr("setup.prefix_dir_tooltip");
+            this.info_prefix_dir
+                .update(cx, |tip, cx| tip.set_text(prefix_tip, cx));
+            cx.notify();
+        })
+        .detach();
 
         Self {
             backend,
@@ -305,7 +312,7 @@ impl Render for SetupScreen {
                     .text_center()
                     .text_size(t.typography.sm())
                     .text_color(t.colors.text_secondary)
-                    .child("Choose your default storage folders to get started."),
+                    .child(cx.tr("setup.subtitle")),
             )
             .child(
                 div()
@@ -334,7 +341,7 @@ impl Render for SetupScreen {
                                     .text_size(t.typography.sm())
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(t.colors.text_primary)
-                                    .child("Game Install Directory"),
+                                    .child(cx.tr("setup.install_dir_label")),
                             )
                             .child(self.info_install_dir.clone()),
                     )
@@ -373,7 +380,7 @@ impl Render for SetupScreen {
                                     .text_size(t.typography.sm())
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(t.colors.text_primary)
-                                    .child("Wine / Proton Prefix Location"),
+                                    .child(cx.tr("setup.prefix_dir_label")),
                             )
                             .child(self.info_prefix_dir.clone()),
                     )
@@ -403,7 +410,7 @@ impl Render for SetupScreen {
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_muted)
-                            .child("You can change these paths anytime in Settings."),
+                            .child(cx.tr("setup.footer_hint")),
                     )
                     .child(
                         div()
@@ -414,9 +421,9 @@ impl Render for SetupScreen {
                             )
                             .child(
                                 Button::primary(if self.submitting {
-                                    "Starting..."
+                                    cx.tr("setup.starting_ellipsis")
                                 } else {
-                                    "Continue"
+                                    cx.tr("common.continue")
                                 })
                                 .tone(ButtonTone::Primary)
                                 .size(ButtonSize::Md)

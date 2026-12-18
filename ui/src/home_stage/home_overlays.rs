@@ -15,14 +15,11 @@ pub use dolphin_app_state::{
     pick_game_icon_path,
 };
 use dolphin_backend_api::LauncherBackend;
-use dolphin_components::ThemeExt;
-use dolphin_components::button::ButtonTone;
-use dolphin_components::tokens::DesignTokens;
-use dolphin_components::{TooltipPlacement, TooltipWrapper};
+use dolphin_components::{ActiveLocale, LocaleExt, ThemeExt, TooltipPlacement, TooltipWrapper};
 use dolphin_domain::{
-    ActivePopup, AfterLaunchAction, BackendError, ButtonType, GameAction, GameEntry,
-    GameSettingTab, InstallCard, InstallDetails, InstallId, InstallSettings, QueueCommand,
-    RunningState,
+    ActivePopup, AfterLaunchAction, BackendError, ButtonType, ConnectivityStatus, GameAction,
+    GameEntry, GameSettingTab, InstallCard, InstallDetails, InstallId, InstallSettings,
+    QueueCommand, RunningState,
 };
 pub use dolphin_home_stage::overlays::{
     ActiveActionState, ConnectivityBannerInfo, PrimaryActionOverlay, PrimaryButtonPresentation,
@@ -32,13 +29,15 @@ pub use dolphin_home_stage::overlays::{
 };
 use dolphin_ui_sfx::UiSfxKind;
 
+use dolphin_components::button::ButtonTone;
+use dolphin_components::tokens::DesignTokens;
 use crate::entities::{LibraryEntity, NavigationEntity, QueueUiEntity, SessionEntity};
 use crate::render_game_icon_badge;
 use crate::shared_actions::{
     CheckUpdateButtonVariant, CheckUpdateTracker, HideToTrayButtonVariant,
-    PrimaryActionButtonVariant, is_check_update_disabled, render_check_update_button,
-    render_hide_to_tray_button, render_primary_action_button, spawn_check_update,
-    trigger_hide_to_tray,
+    PrimaryActionButtonVariant, is_check_update_disabled, localize_primary_label,
+    render_check_update_button, render_hide_to_tray_button_with_locale,
+    render_primary_action_button, spawn_check_update, trigger_hide_to_tray,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,7 +121,16 @@ impl HomeOverlaysView {
         })
         .detach();
 
+        cx.observe_global::<ActiveLocale>(|this, cx| {
+            let tip_text = cx.tr("home.check_update");
+            this.check_update_tooltip
+                .update(cx, |tip, cx| tip.set_text(tip_text, cx));
+            cx.notify();
+        })
+        .detach();
+
         let weak_view = cx.weak_entity();
+        let check_update_label = cx.tr("home.check_update");
         let check_update_tooltip = cx.new(|_| {
             TooltipWrapper::new(
                 move |_, cx| {
@@ -180,7 +188,7 @@ impl HomeOverlaysView {
                         &t,
                     )
                 },
-                "Check Update",
+                check_update_label,
             )
             .placement(TooltipPlacement::Top)
         });
@@ -354,9 +362,25 @@ impl HomeOverlaysView {
     fn render_limited_banner(
         &self,
         banner: ConnectivityBannerInfo,
+        connectivity: ConnectivityStatus,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let t = *cx.tokens();
+        let (title, message) = match connectivity {
+            ConnectivityStatus::Slow => (
+                cx.tr("home.connectivity_slow_title"),
+                cx.tr("home.connectivity_slow_msg"),
+            ),
+            ConnectivityStatus::Limited => (
+                cx.tr("home.connectivity_limited_title"),
+                cx.tr("home.connectivity_limited_msg"),
+            ),
+            ConnectivityStatus::Offline => (
+                cx.tr("home.connectivity_offline_title"),
+                cx.tr("home.connectivity_offline_msg"),
+            ),
+            ConnectivityStatus::Online => (banner.title, banner.message),
+        };
         let (bg_color, border_color, accent_color) = if banner.is_critical {
             (t.colors.danger_soft, t.colors.danger, t.colors.danger)
         } else {
@@ -392,13 +416,13 @@ impl HomeOverlaysView {
                             .text_size(t.typography.sm())
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(t.colors.text_primary)
-                            .child(banner.title),
+                            .child(title),
                     )
                     .child(
                         div()
                             .text_size(t.typography.xs())
                             .text_color(t.colors.text_secondary)
-                            .child(banner.message),
+                            .child(message),
                     ),
             )
     }
@@ -406,6 +430,7 @@ impl HomeOverlaysView {
     fn render_top_left_brand_and_banner(
         &self,
         banner_opt: Option<ConnectivityBannerInfo>,
+        connectivity: ConnectivityStatus,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let t = *cx.tokens();
@@ -434,7 +459,7 @@ impl HomeOverlaysView {
         }
 
         if let Some(banner) = banner_opt {
-            cluster = cluster.child(self.render_limited_banner(banner, cx));
+            cluster = cluster.child(self.render_limited_banner(banner, connectivity, cx));
         }
 
         cluster
@@ -465,9 +490,7 @@ impl HomeOverlaysView {
         let description = catalog_entry
             .map(|g| g.description.clone())
             .filter(|d| !d.trim().is_empty())
-            .unwrap_or_else(|| {
-                "Linux compatibility installation managed by Dolphin Launcher.".to_string()
-            });
+            .unwrap_or_else(|| cx.tr("home.default_managed_desc").to_string());
 
         let icon_path = pick_game_icon_path([
             card.icon_path.as_deref(),
@@ -488,7 +511,7 @@ impl HomeOverlaysView {
             ""
         };
         let version_label = if card.is_local_game || installed_ver.eq_ignore_ascii_case("local") {
-            Some("Local".to_string())
+            Some(cx.tr("common.local").to_string())
         } else if is_installed {
             Some(format_install_version_badge(&installed_ver))
         } else if !effective_latest_ver.is_empty() {
@@ -596,7 +619,7 @@ impl HomeOverlaysView {
                     .text_size(t.typography.xs())
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(t.colors.text_muted)
-                    .child("Not Installed"),
+                    .child(cx.tr("common.not_installed")),
             );
         } else if has_update {
             header_meta = push_sep(header_meta, has_meta_segment).child(
@@ -604,7 +627,7 @@ impl HomeOverlaysView {
                     .text_size(t.typography.xs())
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(t.colors.action_update)
-                    .child(format!("Update v{latest_ver} ready")),
+                    .child(cx.tf("home.update_ready_badge", &[("version", latest_ver.as_str())])),
             );
         }
 
@@ -699,11 +722,14 @@ impl HomeOverlaysView {
                 .unwrap_or(0.0);
 
             let right_readout = if let Some(speed) = action_state.speed_bps {
-                format!("{pct}% · {}", format_speed_bps(speed))
+                let pct_str = pct.to_string();
+                let speed_str = format_speed_bps(speed);
+                cx.tf("home.progress_speed", &[("pct", &pct_str), ("speed", &speed_str)])
             } else if action_state.button_type == ButtonType::Queued {
-                "Queued".to_string()
+                cx.tr("common.queued").to_string()
             } else {
-                format!("{pct}% · Paused")
+                let pct_str = pct.to_string();
+                cx.tf("home.progress_paused", &[("pct", &pct_str)])
             };
 
             let bytes_readout = if action_state.total_bytes > 0 {
@@ -856,9 +882,10 @@ impl HomeOverlaysView {
         let planned_action = presentation.action;
         let primary_entity = cx.entity();
 
+        let primary_label = localize_primary_label(&presentation.label, cx.locale());
         let primary_btn = render_primary_action_button(
             Some(ElementId::Name("action_bar_primary_btn".into())),
-            presentation.label,
+            primary_label,
             presentation.tone,
             Some(presentation.icon_path),
             presentation.disabled,
@@ -882,12 +909,13 @@ impl HomeOverlaysView {
             after_launch,
         ) {
             let sess_tray = self.session.clone();
-            let hide_tray_btn = render_hide_to_tray_button(
+            let hide_tray_btn = render_hide_to_tray_button_with_locale(
                 "action_bar_hide_tray_btn",
                 HideToTrayButtonVariant::Classic,
                 move |_, cx| {
                     trigger_hide_to_tray(&sess_tray, cx);
                 },
+                cx.locale(),
                 &t,
             );
             buttons_row = buttons_row.child(self.action_focus_wrap(
@@ -1138,10 +1166,10 @@ impl HomeOverlaysView {
         if let Some(card) = lib_read.active_install() {
             let action_state = resolve_active_action_state(card, None, None, self.queue.read(cx));
             let running_state = self.session.read(cx).running_state_for(&card.id);
-            return self
+            let raw = self
                 .resolve_primary_presentation(card, &action_state, running_state)
-                .label
-                .into();
+                .label;
+            return localize_primary_label(&raw, cx.locale()).into();
         }
         if let Some(cat_entry) = lib_read.active_catalog_entry() {
             let synthetic_card = InstallCard {
@@ -1161,12 +1189,12 @@ impl HomeOverlaysView {
                 resolve_active_action_state(&synthetic_card, None, None, self.queue.read(cx));
             if action_state.active_job_id.is_some() {
                 let running_state = self.session.read(cx).running_state_for(&synthetic_card.id);
-                return self
+                let raw = self
                     .resolve_primary_presentation(&synthetic_card, &action_state, running_state)
-                    .label
-                    .into();
+                    .label;
+                return localize_primary_label(&raw, cx.locale()).into();
             }
-            return "Download".into();
+            return cx.tr("common.download").into();
         }
         "".into()
     }
@@ -1218,7 +1246,7 @@ impl Render for HomeOverlaysView {
                 .items_start()
                 .justify_between()
                 .gap(t.scale.space_lg())
-                .child(self.render_top_left_brand_and_banner(banner_opt, cx));
+                .child(self.render_top_left_brand_and_banner(banner_opt, connectivity, cx));
 
             let game_info = self.render_game_info_overlay(
                 &synthetic_card,
@@ -1280,7 +1308,7 @@ impl Render for HomeOverlaysView {
                             .text_size(t.typography.body())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(t.colors.text_primary)
-                            .child("Import"),
+                            .child(cx.tr("common.import")),
                     );
 
                 let nav_dl = self.navigation.clone();
@@ -1301,7 +1329,7 @@ impl Render for HomeOverlaysView {
                         cx,
                         render_primary_action_button(
                             None,
-                            "Download",
+                            cx.tr("common.download"),
                             ButtonTone::Blue,
                             None,
                             false,
@@ -1350,7 +1378,7 @@ impl Render for HomeOverlaysView {
                 .size_full()
                 .relative()
                 .p(t.scale.space_xl())
-                .child(self.render_top_left_brand_and_banner(banner_opt, cx));
+                .child(self.render_top_left_brand_and_banner(banner_opt, connectivity, cx));
         };
 
         let details_opt = library_read.details.get(&card.id).cloned();
@@ -1388,7 +1416,7 @@ impl Render for HomeOverlaysView {
             .items_start()
             .justify_between()
             .gap(t.scale.space_lg())
-            .child(self.render_top_left_brand_and_banner(banner_opt, cx));
+            .child(self.render_top_left_brand_and_banner(banner_opt, connectivity, cx));
 
         // Bottom HUD row: GameInfoOverlay (left) & ActionBar (right)
         let game_info = self.render_game_info_overlay(

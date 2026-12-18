@@ -14,7 +14,7 @@ use dolphin_backend_api::LauncherBackend;
 use dolphin_domain::{InstallId, MainView};
 use dolphin_components::tokens::{DesignTokens, csd};
 use dolphin_components::tooltip::{TooltipPlacement, TooltipWrapper};
-use dolphin_components::ThemeExt;
+use dolphin_components::{ActiveLocale, LocaleExt, ThemeExt};
 
 use dolphin_app_state::pick_game_icon_path;
 use dolphin_home_stage::compute_reordered_ids;
@@ -74,6 +74,7 @@ impl Sidebar {
     ) -> Self {
         let nav_for_lib_btn = navigation.clone();
         let lib_for_lib_btn = library.clone();
+        let library_label = cx.tr("library.title");
         let library_btn_tooltip = cx.new(|_| {
             TooltipWrapper::new(
                 move |_, cx| {
@@ -134,7 +135,7 @@ impl Sidebar {
                         });
                     })
                 },
-                "Library",
+                library_label,
             )
             .placement(TooltipPlacement::Right)
         });
@@ -170,6 +171,14 @@ impl Sidebar {
             for tip in this.card_tooltips.values() {
                 tip.update(cx, |_, cx| cx.notify());
             }
+            cx.notify();
+        })
+        .detach();
+
+        cx.observe_global::<ActiveLocale>(|this, cx| {
+            let lib_label = cx.tr("library.title");
+            this.library_btn_tooltip
+                .update(cx, |tip, cx| tip.set_text(lib_label, cx));
             cx.notify();
         })
         .detach();

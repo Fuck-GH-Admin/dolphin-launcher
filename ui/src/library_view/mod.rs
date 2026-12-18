@@ -11,7 +11,7 @@ use gpui::{
     linear_gradient, point, svg,
 };
 use dolphin_backend_api::LauncherBackend;
-use dolphin_components::ThemeExt;
+use dolphin_components::{ActiveLocale, LocaleExt, ThemeExt};
 use dolphin_components::button::{Button, ButtonSize};
 use dolphin_components::text_input::TextInput;
 use dolphin_components::tokens::DesignTokens;
@@ -43,11 +43,11 @@ pub fn compute_library_overlay_anim(elapsed_ms: f32, opening: bool) -> (f32, f32
     }
 }
 
-const FILTER_OPTIONS: [(LibraryFilter, &str); 4] = [
-    (LibraryFilter::All, "All"),
-    (LibraryFilter::Installed, "Installed"),
-    (LibraryFilter::Local, "Local"),
-    (LibraryFilter::Catalog, "Catalog"),
+const FILTER_OPTIONS: [(LibraryFilter, &str, &str); 4] = [
+    (LibraryFilter::All, "All", "library.filter_all"),
+    (LibraryFilter::Installed, "Installed", "library.filter_installed"),
+    (LibraryFilter::Local, "Local", "library.filter_local"),
+    (LibraryFilter::Catalog, "Catalog", "library.filter_catalog"),
 ];
 
 const LAYOUT_OPTIONS: [(LibraryLayoutMode, &str, &str); 3] = [
@@ -317,7 +317,8 @@ impl LibraryView {
         on_game_selected: Option<LibraryGameSelectCallback>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search_input = cx.new(|cx| TextInput::new(cx).placeholder("Search games..."));
+        let search_placeholder = cx.tr("library.search_placeholder");
+        let search_input = cx.new(|cx| TextInput::new(cx).placeholder(search_placeholder));
 
         cx.observe(&search_input, |this, _, cx| {
             if this.focused_target.is_some() {
@@ -341,6 +342,14 @@ impl LibraryView {
         .detach();
 
         cx.observe_global::<DesignTokens>(|_, cx| {
+            cx.notify();
+        })
+        .detach();
+
+        cx.observe_global::<ActiveLocale>(|this, cx| {
+            let placeholder = cx.tr("library.search_placeholder");
+            this.search_input
+                .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
             cx.notify();
         })
         .detach();
@@ -627,7 +636,7 @@ impl LibraryView {
         let catalog = lib.catalog.iter().find(|g| g.id == item.game_id);
 
         let publisher = if item.is_local_game && catalog.is_none() {
-            "Local Game".to_string()
+            cx.tr("home.overview_local_game").to_string()
         } else {
             catalog
                 .and_then(|g| g.overview.publisher.as_deref())
@@ -638,12 +647,12 @@ impl LibraryView {
         };
 
         let description = if item.is_local_game && catalog.is_none() {
-            "Added as a Local Game in Dolphin Launcher.".to_string()
+            cx.tr("home.local_game_desc").to_string()
         } else {
             catalog
                 .map(|g| g.description.trim().to_string())
                 .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "Linux compatibility installation managed by Dolphin Launcher.".to_string())
+                .unwrap_or_else(|| cx.tr("home.default_managed_desc").to_string())
         };
 
         let size_bytes = if item.is_installed {
@@ -668,13 +677,17 @@ impl LibraryView {
         (publisher, description, size_label)
     }
 
-    fn render_status_badge(item: &LibraryGridItem, t: &DesignTokens) -> AnyElement {
+    fn render_status_badge(item: &LibraryGridItem, t: &DesignTokens, cx: &App) -> AnyElement {
         let (status_label, status_bg, status_fg) = if item.is_local_game {
-            ("Local", t.colors.accent_primary, t.colors.text_on_accent)
+            (
+                cx.tr("common.local"),
+                t.colors.accent_primary,
+                t.colors.text_on_accent,
+            )
         } else if item.is_installed {
             (
                 if item.version_label.trim().is_empty() {
-                    "Installed"
+                    cx.tr("common.installed")
                 } else {
                     item.version_label.as_str()
                 },
@@ -682,7 +695,11 @@ impl LibraryView {
                 t.colors.text_on_accent,
             )
         } else {
-            ("Catalog", t.colors.bg_surface_elevated, t.colors.text_on_accent)
+            (
+                cx.tr("library.filter_catalog"),
+                t.colors.bg_surface_elevated,
+                t.colors.text_on_accent,
+            )
         };
 
         div()
@@ -746,7 +763,7 @@ impl LibraryView {
                 .into_any_element(),
         };
 
-        let status_badge = Self::render_status_badge(&item, &t);
+        let status_badge = Self::render_status_badge(&item, &t, cx);
 
         let icon_badge = render_game_icon_badge_with_grayscale(
             item.icon_path.as_deref(),
@@ -880,7 +897,7 @@ impl LibraryView {
     ) -> AnyElement {
         let t = *cx.tokens();
         let (publisher, _, size_label) = self.resolve_item_extra(&item, cx);
-        let status_badge = Self::render_status_badge(&item, &t);
+        let status_badge = Self::render_status_badge(&item, &t, cx);
         let icon_badge = render_game_icon_badge_with_grayscale(
             item.icon_path.as_deref(),
             t.scale.control_height_sm(),
@@ -1017,7 +1034,7 @@ impl LibraryView {
     ) -> AnyElement {
         let t = *cx.tokens();
         let (publisher, description, size_label) = self.resolve_item_extra(&item, cx);
-        let status_badge = Self::render_status_badge(&item, &t);
+        let status_badge = Self::render_status_badge(&item, &t, cx);
         let icon_badge = render_game_icon_badge_with_grayscale(
             item.icon_path.as_deref(),
             t.scale.hud_game_icon_size(),
@@ -1199,13 +1216,13 @@ impl Render for LibraryView {
         let show_focus = should_show_focus_ring(cx);
 
         let mut filter_pills = div().flex().items_center().gap(t.scale.space_xs());
-        for (filter, label) in FILTER_OPTIONS {
+        for (filter, filter_id, label_key) in FILTER_OPTIONS {
             let selected = self.active_filter == filter;
             let focused =
                 show_focus && self.focused_target == Some(LibraryFocusTarget::Filter(filter));
             let bounds_map = Rc::clone(&self.focus_bounds);
             let mut pill = div()
-                .id(ElementId::Name(format!("library_filter_{label}").into()))
+                .id(ElementId::Name(format!("library_filter_{filter_id}").into()))
                 .px(t.scale.space_md())
                 .h(t.scale.control_height_sm())
                 .flex()
@@ -1216,7 +1233,7 @@ impl Render for LibraryView {
                 .text_size(t.typography.xs())
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .cursor_pointer()
-                .child(label);
+                .child(cx.tr(label_key));
 
             if selected {
                 pill = pill
@@ -1260,7 +1277,7 @@ impl Render for LibraryView {
         let add_local_focused =
             show_focus && self.focused_target == Some(LibraryFocusTarget::AddLocalGame);
         let add_local_bounds = Rc::clone(&self.focus_bounds);
-        let add_local_btn = Button::primary("+ Add Local Game")
+        let add_local_btn = Button::primary(cx.tr("library.add_local_game"))
             .id("library_add_local_game_btn")
             .size(ButtonSize::Md)
             .on_click(move |_, _, cx| {
@@ -1405,7 +1422,7 @@ impl Render for LibraryView {
                             .text_size(t.typography.title())
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(t.colors.text_primary)
-                            .child("Library"),
+                            .child(cx.tr("library.title")),
                     )
                     .child(add_local_wrap),
             )
@@ -1455,7 +1472,7 @@ impl Render for LibraryView {
                         );
                     })
                     .child(
-                        Button::secondary("Clear Search")
+                        Button::secondary(cx.tr("library.clear_search"))
                             .id("library_clear_search_btn")
                             .size(ButtonSize::Md)
                             .on_click(move |_, _, cx| {
@@ -1474,7 +1491,7 @@ impl Render for LibraryView {
                         div()
                             .text_size(t.typography.body())
                             .text_color(t.colors.text_secondary)
-                            .child(format!("No games match '{trimmed}'")),
+                            .child(cx.tf("library.empty_search", &[("query", &trimmed)])),
                     )
                     .child(clear_wrap);
             } else {
@@ -1482,7 +1499,7 @@ impl Render for LibraryView {
                     div()
                         .text_size(t.typography.body())
                         .text_color(t.colors.text_secondary)
-                        .child("No games in this category yet."),
+                        .child(cx.tr("library.empty_category")),
                 );
             }
             empty_box.into_any_element()
@@ -1520,16 +1537,16 @@ impl Render for LibraryView {
                         .text_size(t.typography.xs())
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(t.colors.text_muted)
-                        .child(div().flex_1().min_w_0().child("GAME"))
-                        .child(div().w(t.scale.pixels(180.0)).flex_shrink_0().child("PUBLISHER"))
-                        .child(div().w(t.scale.pixels(110.0)).flex_shrink_0().child("VERSION"))
+                        .child(div().flex_1().min_w_0().child(cx.tr("library.col_game")))
+                        .child(div().w(t.scale.pixels(180.0)).flex_shrink_0().child(cx.tr("library.col_publisher")))
+                        .child(div().w(t.scale.pixels(110.0)).flex_shrink_0().child(cx.tr("library.col_version")))
                         .child(
                             div()
                                 .w(t.scale.pixels(96.0))
                                 .flex_shrink_0()
                                 .flex()
                                 .justify_end()
-                                .child("SIZE"),
+                                .child(cx.tr("library.col_size")),
                         );
 
                     let mut table = div()
