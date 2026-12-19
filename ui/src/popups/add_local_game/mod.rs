@@ -89,11 +89,12 @@ impl AddLocalGameModal {
         .detach();
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
 
-        cx.observe(&exe_path_input, |this, input, cx| {
+        let exe_text_input = exe_path_input.read(cx).input.clone();
+        cx.observe(&exe_text_input, |this, input, cx| {
             if this.suppress_exe_observer {
                 return;
             }
-            let raw = input.read(cx).path(cx).to_string();
+            let raw = input.read(cx).text().to_string();
             if raw == this.form_state.exe_path {
                 return;
             }
