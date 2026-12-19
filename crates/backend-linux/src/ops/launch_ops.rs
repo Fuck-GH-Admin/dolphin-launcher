@@ -467,9 +467,7 @@ impl LinuxBackend {
                             .to_path_buf();
                         (raw_executable, working_dir, user_args, None)
                     }
-                } else if inst.game_id.eq_ignore_ascii_case("silver_palace")
-                    && is_silver_palace_main_exe(&raw_executable)
-                {
+                } else if should_use_silver_palace_bridge(&inst.game_id, &raw_executable) {
                     if let Some(bridge) = prepare_silver_palace_bridge(
                         &inner.config.dirs.silver_palace_bridge_dir(),
                         Path::new(&inst.install_path),
@@ -1343,6 +1341,10 @@ pub(crate) async fn ensure_endfield_runtime_for_launch(
     }
 }
 
+fn should_use_silver_palace_bridge(game_id: &str, executable_path: &Path) -> bool {
+    dolphin_domain::is_silver_palace(game_id) && is_silver_palace_main_exe(executable_path)
+}
+
 pub(crate) fn is_silver_palace_main_exe(executable_path: &Path) -> bool {
     executable_path
         .file_name()
@@ -1842,6 +1844,17 @@ mod tests {
         let err = prepare_endfield_launcher_bridge(&endfield_dir, &main_exe, &[])
             .expect_err("missing runtime must fail");
         assert!(matches!(err, BackendError::Validation(_)));
+    }
+
+    #[test]
+    fn silver_palace_bridge_routes_both_releases_and_only_the_game_clients() {
+        let shipping = Path::new("SilverPalace/Binaries/Win64/SilverPalaceClient-Win64-Shipping.exe");
+        for id in ["silver_palace", "silver_palace_cn"] {
+            assert!(super::should_use_silver_palace_bridge(id, shipping));
+            assert!(super::should_use_silver_palace_bridge(id, Path::new("SilverPalaceClient.exe")));
+            assert!(!super::should_use_silver_palace_bridge(id, Path::new("Launcher.exe")));
+        }
+        assert!(!super::should_use_silver_palace_bridge("local-game", shipping));
     }
 
     #[test]

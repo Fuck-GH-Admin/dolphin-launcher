@@ -2,6 +2,12 @@
 
 use crate::library::{GameEntry, GameOverviewMetadata};
 
+/// Both releases use the same client executables and launch bridge.
+pub fn is_silver_palace(game_id: &str) -> bool {
+    game_id.eq_ignore_ascii_case("silver_palace")
+        || game_id.eq_ignore_ascii_case("silver_palace_cn")
+}
+
 /// Built-in catalog seed definition with static metadata and asset paths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CatalogSeed {

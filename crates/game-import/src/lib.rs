@@ -227,7 +227,7 @@ fn pick_automatic_executable(
                 return Ok(nte_exe);
             }
         }
-        if s.game_id.eq_ignore_ascii_case("silver_palace") {
+        if dolphin_domain::is_silver_palace(&s.game_id) {
             let sp_stub = root_dir.join("SilverPalaceClient.exe");
             if sp_stub.is_file() {
                 return Ok(sp_stub);
@@ -478,6 +478,21 @@ mod tests {
         );
         let picked = pick_automatic_executable(tmp.path(), Some(&spec)).unwrap();
         assert_eq!(picked, nte_exe);
+    }
+
+    #[test]
+    fn silver_palace_cn_prefers_client_stub_over_other_executables() {
+        let tmp = tempfile::tempdir().unwrap();
+        let spec = sample_spec(
+            "silver_palace_cn",
+            ManifestProviderKind::ElementaCdn,
+            "SilverPalace/Binaries/Win64/SilverPalaceClient-Win64-Shipping.exe",
+        );
+        let stub = tmp.path().join("SilverPalaceClient.exe");
+        std::fs::write(&stub, b"MZ").unwrap();
+        std::fs::write(tmp.path().join("Launcher.exe"), b"MZ").unwrap();
+        let resolved = resolve_existing_install(tmp.path(), None, Some(&spec)).unwrap();
+        assert_eq!(resolved.executable_path, stub);
     }
 
     #[test]

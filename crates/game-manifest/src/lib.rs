@@ -740,6 +740,8 @@ pub fn builtin_game_manifests() -> Vec<GameManifestSpec> {
         overview: GameOverviewMetadata {
             publisher: Some("乐元素".to_string()),
             release_date: Some("2026-12-14".to_string()),
+            text_languages: str_vec(&["Chinese (Simplified)"]),
+            audio_languages: silver_palace.overview.audio_languages.clone(),
             links: GameOfficialLinks {
                 website: Some("https://www.silverpalace.cn/zh-cn/entrance".to_string()),
                 ..Default::default()
