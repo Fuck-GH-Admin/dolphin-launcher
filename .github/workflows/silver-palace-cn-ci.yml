@@ -1,0 +1,40 @@
+name: Silver Palace CN CI
+
+on:
+  push:
+    branches: [feat/silver-palace-cn]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux build and CN smoke tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld llvm mold \
+            libfontconfig1-dev libwayland-dev libx11-dev libxcb1-dev libxcb-xkb-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libasound2-dev libudev-dev \
+            libvulkan-dev pkg-config
+      - name: Test local imports and executable recognition
+        run: cargo test --locked -j 2 -p dolphin-local-game
+      - name: Test install handoff and library regressions
+        run: cargo test --locked -j 2 -p dolphin-backend-linux --lib ops::library_ops::tests::
+      - name: Test CN form state
+        run: cargo test --locked -j 2 -p dolphin-ui --lib cn_preset_adds_an_explicit_local_entry_not_the_global_game
+      - name: Build Dolphin Launcher
+        run: cargo build --locked -j 2 -p dolphin-launcher
