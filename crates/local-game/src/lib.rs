@@ -5,6 +5,7 @@ pub mod artwork_search;
 pub mod artwork_store;
 pub mod exe;
 pub mod library_filter;
+pub mod silver_palace_cn;
 
 pub use artwork_search::{
     ArtworkSearchEndpoints, search_artwork_images, search_artwork_images_by_provider,

@@ -2,12 +2,14 @@
 
 use dolphin_domain::{ArtworkCandidate, ArtworkSource, CreateInstallRequest};
 use dolphin_local_game::exe::{derive_title_from_exe_path, validate_local_exe_path_str};
+use dolphin_local_game::silver_palace_cn;
 
 /// Pure state container for `AddLocalGameModal`, decoupled from GPUI entities for unit testing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AddLocalGameFormState {
     pub exe_path: String,
     pub exe_error: Option<String>,
+    pub silver_palace_cn: bool,
     pub title: String,
     pub title_manually_edited: bool,
     pub icon_source: Option<ArtworkSource>,
@@ -26,11 +28,15 @@ impl AddLocalGameFormState {
             return None;
         }
 
-        match validate_local_exe_path_str(&self.exe_path) {
+        match self.resolve_executable() {
             Ok(_) => {
                 self.exe_error = None;
                 if self.title.trim().is_empty() && !self.title_manually_edited {
-                    let derived = derive_title_from_exe_path(&self.exe_path);
+                    let derived = if self.silver_palace_cn {
+                        silver_palace_cn::TITLE.to_string()
+                    } else {
+                        derive_title_from_exe_path(&self.exe_path)
+                    };
                     self.title = derived.clone();
                     return Some(derived);
                 }
@@ -40,6 +46,26 @@ impl AddLocalGameFormState {
             }
         }
         None
+    }
+
+    fn resolve_executable(&self) -> Result<std::path::PathBuf, dolphin_domain::BackendError> {
+        if self.silver_palace_cn {
+            silver_palace_cn::resolve_executable(&self.exe_path)
+        } else {
+            validate_local_exe_path_str(&self.exe_path)
+        }
+    }
+
+    pub fn toggle_silver_palace_cn(&mut self) -> String {
+        self.silver_palace_cn = !self.silver_palace_cn;
+        let raw = self.exe_path.clone();
+        self.set_title("", false);
+        self.title_manually_edited = false;
+        self.set_exe_path(&raw);
+        if self.silver_palace_cn {
+            self.set_title(silver_palace_cn::TITLE, false);
+        }
+        self.title.clone()
     }
 
     /// Updates the game title without clearing existing artwork selections.
@@ -95,24 +121,30 @@ impl AddLocalGameFormState {
 
     /// Returns `true` when the form has a valid `.exe` path ready for submission.
     pub fn can_submit(&self) -> bool {
-        !self.exe_path.is_empty()
-            && self.exe_error.is_none()
-            && validate_local_exe_path_str(&self.exe_path).is_ok()
+        !self.exe_path.is_empty() && self.exe_error.is_none() && self.resolve_executable().is_ok()
     }
 
     /// Validates inputs and builds the `CreateInstallRequest` for `LauncherBackend::add_install`.
     pub fn build_create_request(&self) -> Result<CreateInstallRequest, String> {
-        let valid_exe =
-            validate_local_exe_path_str(&self.exe_path).map_err(|err| err.to_string())?;
+        let valid_exe = self.resolve_executable().map_err(|err| err.to_string())?;
         let exe_str = valid_exe.to_string_lossy().to_string();
 
         let display_name = if self.title.trim().is_empty() {
-            derive_title_from_exe_path(&exe_str)
+            if self.silver_palace_cn {
+                silver_palace_cn::TITLE.to_string()
+            } else {
+                derive_title_from_exe_path(&exe_str)
+            }
         } else {
             self.title.trim().to_string()
         };
 
         Ok(CreateInstallRequest {
+            game_id: if self.silver_palace_cn {
+                silver_palace_cn::GAME_ID.to_owned()
+            } else {
+                String::new()
+            },
             executable_path: exe_str,
             is_local_game: true,
             display_name: Some(display_name),
@@ -147,11 +179,15 @@ mod tests {
         assert_eq!(state.title, "ELDEN RING");
         assert_eq!(
             state.icon_source,
-            Some(ArtworkSource::RemoteUrl("https://cdn.example/icon.jpg".into()))
+            Some(ArtworkSource::RemoteUrl(
+                "https://cdn.example/icon.jpg".into()
+            ))
         );
         assert_eq!(
             state.background_source,
-            Some(ArtworkSource::RemoteUrl("https://cdn.example/hero.jpg".into()))
+            Some(ArtworkSource::RemoteUrl(
+                "https://cdn.example/hero.jpg".into()
+            ))
         );
 
         // Editing title manually preserves both icon and background
@@ -160,7 +196,9 @@ mod tests {
         assert!(state.title_manually_edited);
         assert_eq!(
             state.background_source,
-            Some(ArtworkSource::RemoteUrl("https://cdn.example/hero.jpg".into()))
+            Some(ArtworkSource::RemoteUrl(
+                "https://cdn.example/hero.jpg".into()
+            ))
         );
 
         // Overriding icon with a local file preserves background
@@ -174,8 +212,29 @@ mod tests {
         );
         assert_eq!(
             state.background_source,
-            Some(ArtworkSource::RemoteUrl("https://cdn.example/hero.jpg".into()))
+            Some(ArtworkSource::RemoteUrl(
+                "https://cdn.example/hero.jpg".into()
+            ))
         );
+    }
+
+    #[test]
+    fn cn_preset_adds_an_explicit_local_entry_not_the_global_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let setup = dir.path().join("SilverPalace_1.2.8_2416.exe");
+        fs::write(&setup, b"MZ").unwrap();
+        let mut form = AddLocalGameFormState::default();
+        form.toggle_silver_palace_cn();
+        form.set_exe_path(setup.to_str().unwrap());
+        let request = form.build_create_request().unwrap();
+        assert!(request.is_local_game);
+        assert_eq!(request.game_id, "silver_palace_cn");
+        assert_eq!(
+            request.display_name.as_deref(),
+            Some(silver_palace_cn::TITLE)
+        );
+        form.toggle_silver_palace_cn();
+        assert!(form.build_create_request().unwrap().game_id.is_empty());
     }
 
     #[test]

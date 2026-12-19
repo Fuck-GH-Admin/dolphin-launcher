@@ -8,6 +8,8 @@ use dolphin_domain::{
     InstallSettingPatch, QueueJob, UninstallOptions,
 };
 
+use dolphin_local_game::silver_palace_cn;
+
 use crate::ops::download_ops::{
     normalize_optional_packages, resolve_preflight_for_spec,
     spawn_game_download_task, spawn_media_sync_task,
@@ -823,15 +825,31 @@ impl LinuxBackend {
     ) -> BackendFuture<Result<(), BackendError>> {
         let id = id.to_string();
         self.bridge(move |inner| async move {
-            {
+            let is_cn = {
                 let guard = inner
                     .schema
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                if !guard.installs.iter().any(|i| i.id == id) {
-                    return Err(BackendError::NotFound(format!("Install '{id}' not found")));
-                }
-            }
+                let install = guard
+                    .installs
+                    .iter()
+                    .find(|i| i.id == id)
+                    .ok_or_else(|| BackendError::NotFound(format!("Install '{id}' not found")))?;
+                install.is_local_game && install.game_id == silver_palace_cn::GAME_ID
+            };
+            let cn_target = if is_cn {
+                patch
+                    .executable_path
+                    .as_deref()
+                    .map(|raw| {
+                        let exe = silver_palace_cn::resolve_executable(raw)?;
+                        let dir = dolphin_local_game::resolve_local_install_dir(&exe)?;
+                        Ok::<_, BackendError>((exe, dir))
+                    })
+                    .transpose()?
+            } else {
+                None
+            };
 
             let artwork_store =
                 dolphin_local_game::LocalArtworkStore::new(inner.config.dirs.media_cache_dir());
@@ -936,7 +954,10 @@ impl LinuxBackend {
                     inst.background_image_path = bg_opt;
                 }
 
-                if let Some(p) = patch.executable_path {
+                if let Some((exe, dir)) = cn_target {
+                    inst.executable_path = exe.to_string_lossy().into_owned();
+                    inst.install_path = dir.to_string_lossy().into_owned();
+                } else if let Some(p) = patch.executable_path {
                     inst.executable_path = p;
                 }
                 if let Some(a) = patch.launch_args {
@@ -1157,7 +1178,12 @@ async fn add_local_install(
     inner: Arc<LinuxBackendInner>,
     req: CreateInstallRequest,
 ) -> Result<InstallId, BackendError> {
-    let exe_path = dolphin_local_game::validate_local_exe_path_str(&req.executable_path)?;
+    let is_cn = req.game_id == silver_palace_cn::GAME_ID;
+    let exe_path = if is_cn {
+        silver_palace_cn::resolve_executable(&req.executable_path)?
+    } else {
+        dolphin_local_game::validate_local_exe_path_str(&req.executable_path)?
+    };
     let install_dir_path = if req.install_dir.trim().is_empty() {
         dolphin_local_game::resolve_local_install_dir(&exe_path)?
     } else {
@@ -1234,7 +1260,11 @@ async fn add_local_install(
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let install = PersistedInstall {
             id: id.clone(),
-            game_id: id.clone(),
+            game_id: if is_cn {
+                silver_palace_cn::GAME_ID.to_owned()
+            } else {
+                id.clone()
+            },
             display_name: display_name.clone(),
             icon_path,
             installed_version: "Local".to_string(),
@@ -1284,6 +1314,54 @@ mod tests {
     use tempfile::tempdir;
 
     use crate::{LinuxBackend, LinuxBackendConfig, LinuxDirs};
+
+    #[tokio::test]
+    async fn silver_palace_cn_handoff_preserves_install_id_and_changes_install_directory() {
+        use dolphin_domain::InstallSettingPatch;
+
+        let tmp = tempdir().unwrap();
+        let dirs = LinuxDirs {
+            config_dir: tmp.path().join("config"),
+            data_dir: tmp.path().join("data"),
+            cache_dir: tmp.path().join("cache"),
+        };
+        let backend = LinuxBackend::with_config(LinuxBackendConfig { dirs }).unwrap();
+        let setup = tmp.path().join("SilverPalace_1.2.8_2416.exe");
+        std::fs::write(&setup, b"MZ").unwrap();
+        let id = backend
+            .add_install(CreateInstallRequest {
+                game_id: super::silver_palace_cn::GAME_ID.into(),
+                executable_path: setup.to_string_lossy().into_owned(),
+                is_local_game: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let launcher_dir = tmp.path().join("CN Launcher");
+        let version_dir = launcher_dir.join("1.2.8.2416");
+        std::fs::create_dir_all(&version_dir).unwrap();
+        let launcher = launcher_dir.join("Launcher.exe");
+        std::fs::write(&launcher, b"MZ").unwrap();
+
+        let patch = InstallSettingPatch {
+            executable_path: Some(launcher.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        assert!(
+            backend
+                .update_install_setting(&id, patch.clone())
+                .await
+                .is_err()
+        );
+        std::fs::write(version_dir.join("SilverPalaceLauncherCN.exe"), b"MZ").unwrap();
+        backend.update_install_setting(&id, patch).await.unwrap();
+
+        let details = backend.select_install(&id).await.unwrap();
+        assert_eq!(details.id, id);
+        assert_eq!(details.game_id, "silver_palace_cn");
+        assert!(details.is_local_game);
+        assert_eq!(details.install_path, launcher_dir.to_string_lossy());
+    }
 
     #[tokio::test]
     async fn import_existing_non_selected_game_emits_install_details_updated_with_optional_packages()
