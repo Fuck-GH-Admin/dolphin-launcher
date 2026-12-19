@@ -100,9 +100,9 @@ async fn test_e2e_bootstrap_initial_xdg_and_catalog() {
         .expect("init backend");
     let snapshot = backend.bootstrap().await.expect("bootstrap should succeed");
 
-    // 1. Initial 4 catalog games
+    // 1. Built-in catalog games
     let builtin = builtin_catalog_entries();
-    assert_eq!(snapshot.catalog.len(), 14);
+    assert_eq!(snapshot.catalog.len(), 15);
     for (actual, expected) in snapshot.catalog.iter().zip(builtin.iter()) {
         assert_eq!(actual.id, expected.id);
         assert_eq!(actual.title, expected.title);

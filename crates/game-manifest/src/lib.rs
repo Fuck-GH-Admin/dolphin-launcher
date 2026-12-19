@@ -1,4 +1,4 @@
-//! Pure built-in game API endpoint registry for all 14 supported Global titles.
+//! Built-in game API endpoint registry.
 //!
 //! No local `manifests/*.json` files or static version strings are stored here;
 //! live versions are always resolved directly from each official game API.
@@ -15,12 +15,12 @@ fn str_vec(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_string()).collect()
 }
 
-/// Returns the pure Rust built-in API endpoint specs for all 14 supported Global games.
+/// Returns the built-in API endpoint specs for supported games and regions.
 ///
 /// Every spec intentionally sets `latest_version: None` so update checks always
 /// query the official live API instead of falling back to stale hardcoded versions.
 pub fn builtin_game_manifests() -> Vec<GameManifestSpec> {
-    vec![
+    let mut manifests = vec![
         GameManifestSpec {
             game_id: "genshin".to_string(),
             title: "Genshin Impact".to_string(),
@@ -726,7 +726,29 @@ pub fn builtin_game_manifests() -> Vec<GameManifestSpec> {
                 },
             },
         },
-    ]
+    ];
+    let silver_palace = manifests
+        .iter()
+        .find(|spec| spec.game_id == "silver_palace")
+        .expect("built-in Silver Palace manifest");
+    manifests.push(GameManifestSpec {
+        game_id: "silver_palace_cn".to_string(),
+        title: "白银之城 (Silver Palace CN)".to_string(),
+        endpoint_url: "https://launch-server-ob.leyuansu.com".to_string(),
+        secondary_endpoint_url: None,
+        extra_id: Some("Release:cn_release:official".to_string()),
+        overview: GameOverviewMetadata {
+            publisher: Some("乐元素".to_string()),
+            release_date: Some("2026-12-14".to_string()),
+            links: GameOfficialLinks {
+                website: Some("https://www.silverpalace.cn/zh-cn/entrance".to_string()),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        ..silver_palace.clone()
+    });
+    manifests
 }
 
 /// Registry of built-in and custom game API endpoint specifications.
@@ -779,7 +801,7 @@ mod tests {
     #[test]
     fn test_builtin_manifests_include_overview_metadata_and_no_static_versions() {
         let manifests = builtin_game_manifests();
-        assert_eq!(manifests.len(), 14);
+        assert_eq!(manifests.len(), 15);
         for spec in &manifests {
             assert!(
                 spec.latest_version.is_none(),

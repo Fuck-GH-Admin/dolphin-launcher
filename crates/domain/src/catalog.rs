@@ -145,6 +145,15 @@ pub const BUILTIN_CATALOG_SEEDS: &[CatalogSeed] = &[
         download_size_bytes: 0,
         installed_size_bytes: 0,
     },
+    CatalogSeed {
+        id: "silver_palace_cn",
+        title: "白银之城 (Silver Palace CN)",
+        description: "Mainland China release of Silver Palace.",
+        icon: "game_icons/silver_palace.png",
+        latest_version: "",
+        download_size_bytes: 0,
+        installed_size_bytes: 0,
+    },
 ];
 
 /// Generates baseline [`GameEntry`] models from [`BUILTIN_CATALOG_SEEDS`] with `installed: false`.
