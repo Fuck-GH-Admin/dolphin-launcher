@@ -2,6 +2,12 @@
 
 use crate::library::{GameEntry, GameOverviewMetadata};
 
+/// Both releases use the same client executables and launch bridge.
+pub fn is_silver_palace(game_id: &str) -> bool {
+    game_id.eq_ignore_ascii_case("silver_palace")
+        || game_id.eq_ignore_ascii_case("silver_palace_cn")
+}
+
 /// Built-in catalog seed definition with static metadata and asset paths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CatalogSeed {
@@ -142,6 +148,15 @@ pub const BUILTIN_CATALOG_SEEDS: &[CatalogSeed] = &[
         description: "Tactical 3D turn-based strategy RPG where you command a squad of T-Dolls across contaminated zones in a post-apocalyptic world.",
         icon: "game_icons/gfl2.png",
         latest_version: "3.0.5400",
+        download_size_bytes: 0,
+        installed_size_bytes: 0,
+    },
+    CatalogSeed {
+        id: "silver_palace_cn",
+        title: "白银之城 (Silver Palace CN)",
+        description: "Mainland China release of Silver Palace.",
+        icon: "game_icons/silver_palace.png",
+        latest_version: "",
         download_size_bytes: 0,
         installed_size_bytes: 0,
     },

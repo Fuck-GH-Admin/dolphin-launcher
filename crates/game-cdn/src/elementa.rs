@@ -946,8 +946,12 @@ pub fn detect_elementa_local_version(install_dir: &Path) -> Option<String> {
 
 pub fn write_elementa_local_version(install_dir: &Path, version: &str) -> Result<(), BackendError> {
     let path = install_dir.join(ELEMENTA_VERSION_REL_PATH);
-    let content = format!("{}\n", version.trim());
-    dolphin_storage::atomic_write_bytes(&path, content.as_bytes()).map_err(|e| {
+    // Version.txt can itself be a verified CDN file. Preserve its exact bytes.
+    let version = version.trim();
+    if detect_elementa_local_version(install_dir).as_deref() == Some(version) {
+        return Ok(());
+    }
+    dolphin_storage::atomic_write_bytes(&path, version.as_bytes()).map_err(|e| {
         BackendError::Io(format!(
             "Failed to write Elementa version file '{}': {e}",
             path.display()

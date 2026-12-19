@@ -364,11 +364,25 @@ fn detect_and_write_elementa_local_version_handles_bom_and_crlf() {
         Some("1.0.1.0")
     );
 
+    write_elementa_local_version(tmp.path(), "1.0.1.0").expect("retain downloaded marker");
+    assert_eq!(std::fs::read(&ver_path).unwrap(), "\u{feff}1.0.1.0\r\n".as_bytes());
+
     write_elementa_local_version(tmp.path(), "1.0.2.0").expect("write version");
+    assert_eq!(std::fs::read(&ver_path).unwrap(), b"1.0.2.0");
     assert_eq!(
         detect_elementa_local_version(tmp.path()).as_deref(),
         Some("1.0.2.0")
     );
+}
+
+#[test]
+fn elementa_install_preserves_cn_manifest_version_bytes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("SilverPalace/Saved/Version/Version.txt");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, b"1.0.0.0").unwrap();
+    write_elementa_local_version(tmp.path(), "1.0.0.0").unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), b"1.0.0.0");
 }
 
 #[tokio::test]
