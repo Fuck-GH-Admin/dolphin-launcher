@@ -235,3 +235,37 @@ async fn yostar_resolver_resolves_version_preflight_release_and_media() {
         Some("https://launcher-pkg-ss-en.yo-star.com/prod/StellaSora_EN/launcher_background_img/dynamic.png")
     );
 }
+
+#[tokio::test]
+#[ignore = "requires live network access to Yostar CDN"]
+async fn live_yostar_cdn_api_smoke_test() {
+    let http = dolphin_storage::default_http_client();
+    let specs = dolphin_game_manifest::builtin_game_manifests();
+
+    for game_id in ["arknights", "stella_sora"] {
+        let spec = specs.iter().find(|s| s.game_id == game_id).unwrap();
+        let ver = dolphin_game_cdn::yostar::resolve_yostar_latest_version(&http, spec)
+            .await
+            .unwrap_or_else(|e| panic!("{game_id} latest_version failed: {e}"));
+        assert!(!ver.trim().is_empty(), "{game_id} returned empty version");
+
+        let pre = dolphin_game_cdn::yostar::resolve_yostar_preflight(&http, spec)
+            .await
+            .unwrap_or_else(|e| panic!("{game_id} preflight failed: {e}"));
+        assert_eq!(pre.latest_version, ver, "{game_id} version mismatch");
+        assert!(
+            pre.download_size_bytes > 0,
+            "{game_id} returned zero download_size_bytes"
+        );
+
+        let media = dolphin_game_cdn::yostar::fetch_yostar_media(&http, spec)
+            .await
+            .unwrap_or_else(|e| panic!("{game_id} media failed: {e}"));
+        if let Some(url) = media.image_url.as_deref() {
+            assert!(
+                url.starts_with("https://"),
+                "{game_id} media image_url must be https: {url}"
+            );
+        }
+    }
+}

@@ -270,3 +270,31 @@ async fn sunborn_handles_malformed_nexon_plug_and_empty_head_pic_fallback() {
         Some("https://cdn.example/fallback-hero.png")
     );
 }
+
+#[tokio::test]
+#[ignore = "requires live network access to Sunborn CDN"]
+async fn live_sunborn_cdn_api_smoke_test() {
+    let http = dolphin_storage::default_http_client();
+    let specs = dolphin_game_manifest::builtin_game_manifests();
+    let spec = specs.iter().find(|s| s.game_id == "gfl2").unwrap();
+
+    let ver = dolphin_game_cdn::sunborn::resolve_sunborn_latest_version(&http, spec)
+        .await
+        .expect("gfl2 latest_version failed");
+    assert!(!ver.trim().is_empty());
+
+    let pre = dolphin_game_cdn::sunborn::resolve_sunborn_preflight(&http, spec)
+        .await
+        .expect("gfl2 preflight failed");
+    assert_eq!(pre.latest_version, ver);
+
+    let media = dolphin_game_cdn::sunborn::fetch_sunborn_media(&http, spec)
+        .await
+        .expect("gfl2 media failed");
+    if let Some(url) = media.image_url.as_deref() {
+        assert!(
+            url.starts_with("https://"),
+            "gfl2 media image_url must be https: {url}"
+        );
+    }
+}

@@ -274,3 +274,34 @@ async fn rejects_branch_redirect_cycle_exceeding_3_hops() {
     let err = resolve_preflight(&http, &spec).await.unwrap_err();
     assert!(matches!(err, BackendError::Validation(_)));
 }
+
+#[tokio::test]
+#[ignore = "requires live network access to Perfect World CDN"]
+async fn live_perfectworld_cdn_api_smoke_test() {
+    let http = default_http_client();
+    let specs = dolphin_game_manifest::builtin_game_manifests();
+    let spec = specs.iter().find(|s| s.game_id == "nte").unwrap();
+
+    let ver = dolphin_game_cdn::perfectworld::resolve_perfectworld_latest_version(&http, spec)
+        .await
+        .expect("nte latest_version failed");
+    assert!(!ver.trim().is_empty());
+
+    let pre = dolphin_game_cdn::perfectworld::resolve_perfectworld_preflight(&http, spec)
+        .await
+        .expect("nte preflight failed");
+    assert_eq!(pre.latest_version, ver);
+    assert!(pre.download_size_bytes > 0);
+
+    let media = dolphin_game_cdn::perfectworld::fetch_perfectworld_media(&http, spec)
+        .await
+        .expect("nte media failed");
+    assert!(
+        media
+            .image_url
+            .as_deref()
+            .is_some_and(|u| u.starts_with("https://")),
+        "nte missing https media image_url: {:?}",
+        media.image_url
+    );
+}

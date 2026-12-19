@@ -823,3 +823,39 @@ async fn test_sophon_latest_version_uses_single_branches_request_with_no_cache_h
 
     srv.abort();
 }
+
+#[tokio::test]
+#[ignore = "requires live network access to HoYoverse Sophon CDN"]
+async fn live_sophon_cdn_api_smoke_test() {
+    let http = default_http_client();
+    let specs = builtin_game_manifests();
+
+    for game_id in ["genshin", "hsr", "zzz", "hi3", "petit_planet"] {
+        let spec = specs.iter().find(|s| s.game_id == game_id).unwrap();
+        let ver = dolphin_game_cdn::sophon::resolve_sophon_latest_version(&http, spec)
+            .await
+            .unwrap_or_else(|e| panic!("{game_id} latest_version failed: {e}"));
+        assert!(!ver.trim().is_empty(), "{game_id} returned empty version");
+
+        let pre = resolve_sophon_preflight(&http, spec)
+            .await
+            .unwrap_or_else(|e| panic!("{game_id} preflight failed: {e}"));
+        assert_eq!(pre.latest_version, ver, "{game_id} version mismatch");
+        assert!(
+            pre.download_size_bytes > 0,
+            "{game_id} returned zero download_size_bytes"
+        );
+
+        let media = fetch_hoyo_media(&http, spec)
+            .await
+            .unwrap_or_else(|e| panic!("{game_id} media failed: {e}"));
+        assert!(
+            media
+                .image_url
+                .as_deref()
+                .is_some_and(|u| u.starts_with("https://")),
+            "{game_id} missing https media image_url: {:?}",
+            media.image_url
+        );
+    }
+}

@@ -207,3 +207,34 @@ async fn test_gryphline_rejects_empty_packs_and_pack_only() {
         .unwrap_err();
     assert!(matches!(pack_err, BackendError::Validation(_)));
 }
+
+#[tokio::test]
+#[ignore = "requires live network access to Gryphline CDN"]
+async fn live_gryphline_cdn_api_smoke_test() {
+    let http = dolphin_storage::default_http_client();
+    let specs = dolphin_game_manifest::builtin_game_manifests();
+    let spec = specs.iter().find(|s| s.game_id == "endfield").unwrap();
+
+    let ver = dolphin_game_cdn::gryphline::resolve_gryphline_latest_version(&http, spec)
+        .await
+        .expect("endfield latest_version failed");
+    assert!(!ver.trim().is_empty());
+
+    let pre = dolphin_game_cdn::gryphline::resolve_gryphline_preflight(&http, spec)
+        .await
+        .expect("endfield preflight failed");
+    assert_eq!(pre.latest_version, ver);
+    assert!(pre.download_size_bytes > 0);
+
+    let media = dolphin_game_cdn::gryphline::fetch_gryphline_media(&http, spec)
+        .await
+        .expect("endfield media failed");
+    assert!(
+        media
+            .image_url
+            .as_deref()
+            .is_some_and(|u| u.starts_with("https://")),
+        "endfield missing https media image_url: {:?}",
+        media.image_url
+    );
+}

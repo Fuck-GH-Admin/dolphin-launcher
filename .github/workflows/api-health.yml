@@ -1,0 +1,28 @@
+name: API Health Check
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-api-smoke-tests:
+    name: Verify Live Game APIs (8 providers / 14 games)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run live API smoke tests
+        run: cargo test -p dolphin-game-cdn -- --ignored --test-threads=1 --nocapture
