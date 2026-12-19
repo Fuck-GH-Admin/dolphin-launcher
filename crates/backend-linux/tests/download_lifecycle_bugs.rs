@@ -111,12 +111,12 @@ async fn setup_mock_wuwa_and_pgr_env(
     let (base_url, server) = start_mock_server(gate_path, gate_cdn, move |base_url| {
         let mut routes = HashMap::new();
         let index_json = serde_json::json!({
-            "default": {
-                "version": "3.9.0",
-                "resourcesBasePath": "res",
-                "cdnList": [{ "P": 100, "url": format!("{base_url}/cdn/") }],
-                "config": {
+            "cdnList": [{ "P": 100, "url": format!("{base_url}/cdn/") }],
+            "resourcePacks": {
+                "common": {
+                    "version": "3.9.0",
                     "indexFile": "indexFile.json",
+                    "baseUrl": "res/",
                     "size": exe_len
                 }
             }

@@ -9,8 +9,6 @@ use dolphin_domain::{
     GameManifestSpec, GameOfficialLinks, GameOverviewMetadata, ManifestProviderKind,
 };
 
-const KURO_WUWA_DYNAMIC_INDEX_URL: &str = "https://prod-alicdn-gamestarter.kurogame.com/launcher/game/G153/50004_obOHXFrFanqsaIEOmuKroCcbZkQRBC7c/index.json";
-
 fn str_vec(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_string()).collect()
 }
@@ -196,9 +194,9 @@ pub fn builtin_game_manifests() -> Vec<GameManifestSpec> {
             provider: ManifestProviderKind::KuroCdn,
             global_app_id: "G153".to_string(),
             launcher_id: None,
-            endpoint_url: "https://hw-pcdownload-aws.aki-game.net/launcher/game/G153/50004/3.8.0/e79ed48f23f548028517adf8749ba73d/zip"
+            endpoint_url: "https://prod-alicdn-gamestarter.kurogame.com/launcher/game/50004_P7xcUZnEr1AXIGON25E6KjpOgTlVrg6e/G153/official/index.json"
                 .to_string(),
-            secondary_endpoint_url: Some(KURO_WUWA_DYNAMIC_INDEX_URL.to_string()),
+            secondary_endpoint_url: None,
             media_endpoint_url: Some(
                 "https://prod-alicdn-gamestarter.kurogame.com/launcher/game/50004_P7xcUZnEr1AXIGON25E6KjpOgTlVrg6e/G153/official/index.json"
                     .to_string(),
@@ -210,9 +208,7 @@ pub fn builtin_game_manifests() -> Vec<GameManifestSpec> {
             exclude_prefixes: Vec::new(),
             version_marker_file: None,
             latest_version: None,
-            pack_index_urls: str_vec(&[
-                "https://hw-pcdownload-aws.aki-game.net/launcher/game/G153/50004/3.8.0/e79ed48f23f548028517adf8749ba73d/common/indexFile.json",
-            ]),
+            pack_index_urls: Vec::new(),
             media_image_url: None,
             overview: GameOverviewMetadata {
                 publisher: Some("Kuro Games".to_string()),
@@ -300,7 +296,7 @@ pub fn builtin_game_manifests() -> Vec<GameManifestSpec> {
             provider: ManifestProviderKind::KuroCdn,
             global_app_id: "G143".to_string(),
             launcher_id: None,
-            endpoint_url: "https://prod-alicdn-gamestarter.kurogame.com/launcher/game/G143/50015_LWdk9D2Ep9mpJmqBZZkcPBU2YNraEWBQ/index.json"
+            endpoint_url: "https://prod-alicdn-gamestarter.kurogame.com/launcher/game/50004_P7xcUZnEr1AXIGON25E6KjpOgTlVrg6e/G143/en/index.json"
                 .to_string(),
             secondary_endpoint_url: None,
             media_endpoint_url: Some(

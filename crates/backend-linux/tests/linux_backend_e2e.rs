@@ -716,11 +716,14 @@ async fn test_e2e_direct_download_installs_game_applies_preset_and_caches_media(
             (
                 "application/json".into(),
                 serde_json::to_vec(&serde_json::json!({
-                    "default": {
-                        "version": "3.7.1",
-                        "resourcesBasePath": "res",
-                        "cdnList": [{ "P": 100, "url": format!("{base_url}/cdn/") }],
-                        "config": { "indexFile": "indexFile.json", "size": exe_bytes.len() }
+                    "cdnList": [{ "P": 100, "url": format!("{base_url}/cdn/") }],
+                    "resourcePacks": {
+                        "common": {
+                            "version": "3.8.0",
+                            "indexFile": "indexFile.json",
+                            "baseUrl": "res/",
+                            "size": exe_bytes.len()
+                        }
                     }
                 }))
                 .unwrap(),
@@ -745,17 +748,17 @@ async fn test_e2e_direct_download_installs_game_applies_preset_and_caches_media(
             ("application/octet-stream".into(), exe_bytes.to_vec()),
         );
         routes.insert(
-            "/launcher/launcher/50004_k/G153/index.json".into(),
+            "/launcher/game/50004_k/G153/official/index.json".into(),
             (
                 "application/json".into(),
                 serde_json::to_vec(&serde_json::json!({
-                    "functionCode": { "background": "bg1" }
+                    "config": { "functionCode": { "background": "bg1" } }
                 }))
                 .unwrap(),
             ),
         );
         routes.insert(
-            "/launcher/50004_k/G153/background/bg1/en.json".into(),
+            "/launcher/game/50004_k/G153/official/background/bg1/en.json".into(),
             (
                 "application/json".into(),
                 serde_json::to_vec(&serde_json::json!({
@@ -779,7 +782,7 @@ async fn test_e2e_direct_download_installs_game_applies_preset_and_caches_media(
         .unwrap();
     spec.endpoint_url = format!("{}/wuwa/index.json", server.base_url);
     spec.media_endpoint_url = Some(format!(
-        "{}/launcher/launcher/50004_k/G153/index.json",
+        "{}/launcher/game/50004_k/G153/official/index.json",
         server.base_url
     ));
     spec.latest_version = None;
@@ -797,7 +800,7 @@ async fn test_e2e_direct_download_installs_game_applies_preset_and_caches_media(
         .await
         .expect("preflight");
     assert!(preflight.supports_direct_download);
-    assert_eq!(preflight.latest_version, "3.7.1");
+    assert_eq!(preflight.latest_version, "3.8.0");
     assert_eq!(preflight.download_size_bytes, exe_bytes.len() as u64);
 
     let install_id = backend
@@ -818,7 +821,7 @@ async fn test_e2e_direct_download_installs_game_applies_preset_and_caches_media(
         if snap
             .installs
             .iter()
-            .any(|c| c.id == install_id && c.installed_version == "3.7.1")
+            .any(|c| c.id == install_id && c.installed_version == "3.8.0")
         {
             completed = true;
             break;
@@ -1011,13 +1014,12 @@ async fn test_e2e_reorder_and_update_setting_preserve_latest_version_on_cards() 
             (
                 "application/json".to_string(),
                 serde_json::to_vec(&serde_json::json!({
-                    "version": "3.8.0",
-                    "default": {
-                        "version": "3.8.0",
-                        "config": {
+                    "cdnList": [],
+                    "resourcePacks": {
+                        "common": {
                             "version": "3.8.0",
                             "indexFile": "resources.json",
-                            "baseUrl": "res"
+                            "baseUrl": "res/"
                         }
                     }
                 }))
@@ -1404,11 +1406,14 @@ async fn test_e2e_cold_start_resume_starts_restored_paused_download_and_complete
             (
                 "application/json".into(),
                 serde_json::to_vec(&serde_json::json!({
-                    "default": {
-                        "version": "3.8.0",
-                        "resourcesBasePath": "res",
-                        "cdnList": [{ "P": 100, "url": format!("{base_url}/cdn/") }],
-                        "config": { "indexFile": "indexFile.json", "size": exe_bytes.len() }
+                    "cdnList": [{ "P": 100, "url": format!("{base_url}/cdn/") }],
+                    "resourcePacks": {
+                        "common": {
+                            "version": "3.8.0",
+                            "indexFile": "indexFile.json",
+                            "baseUrl": "res/",
+                            "size": exe_bytes.len()
+                        }
                     }
                 }))
                 .unwrap(),
@@ -1547,8 +1552,44 @@ async fn setup_mock_wuwa_multipack_env(
     let hd_md5 = hex::encode(Md5::digest(hd_bytes));
     let uhd_md5 = hex::encode(Md5::digest(uhd_bytes));
 
-    let server = start_mock_server(move |_base_url| {
+    let server = start_mock_server(move |base_url| {
         let mut routes = HashMap::new();
+        routes.insert(
+            "/wuwa/v2/index.json".into(),
+            (
+                "application/json".into(),
+                serde_json::to_vec(&serde_json::json!({
+                    "cdnList": [{ "P": 100, "url": format!("{base_url}/") }],
+                    "resourcePacks": {
+                        "common": {
+                            "version": version,
+                            "indexFile": "packs/common/indexFile.json",
+                            "baseUrl": "res/",
+                            "size": exe_bytes.len()
+                        },
+                        "sd": {
+                            "version": version,
+                            "indexFile": "packs/sd/indexFile.json",
+                            "baseUrl": "res/",
+                            "size": sd_bytes.len()
+                        },
+                        "hd": {
+                            "version": version,
+                            "indexFile": "packs/hd/indexFile.json",
+                            "baseUrl": "res/",
+                            "size": hd_bytes.len()
+                        },
+                        "uhd": {
+                            "version": version,
+                            "indexFile": "packs/uhd/indexFile.json",
+                            "baseUrl": "res/",
+                            "size": uhd_bytes.len()
+                        }
+                    }
+                }))
+                .unwrap(),
+            ),
+        );
         routes.insert(
             "/packs/common/indexFile.json".into(),
             (
@@ -1630,9 +1671,9 @@ async fn setup_mock_wuwa_multipack_env(
         .get("wuwa")
         .cloned()
         .unwrap();
-    spec.latest_version = Some(version.to_string());
-    spec.endpoint_url = format!("{}/res", server.base_url);
-    spec.pack_index_urls = vec![format!("{}/packs/common/indexFile.json", server.base_url)];
+    spec.latest_version = None;
+    spec.endpoint_url = format!("{}/wuwa/v2/index.json", server.base_url);
+    spec.pack_index_urls.clear();
     let registry = dolphin_backend_linux::game_manifest::GameManifestRegistry::from_specs(vec![spec]);
 
     (server, config, registry)
@@ -2204,13 +2245,12 @@ async fn test_e2e_launch_holds_and_switches_to_update_when_live_cdn_has_newer_ve
             (
                 "application/json".to_string(),
                 serde_json::to_vec(&serde_json::json!({
-                    "version": "3.8.0",
-                    "default": {
-                        "version": "3.8.0",
-                        "config": {
+                    "cdnList": [],
+                    "resourcePacks": {
+                        "common": {
                             "version": "3.8.0",
                             "indexFile": "resources.json",
-                            "baseUrl": "res"
+                            "baseUrl": "res/"
                         }
                     }
                 }))
@@ -2373,13 +2413,12 @@ async fn test_e2e_check_update_action_fetches_live_cdn_without_local_cache() {
             (
                 "application/json".to_string(),
                 serde_json::to_vec(&serde_json::json!({
-                    "version": "3.9.0",
-                    "default": {
-                        "version": "3.9.0",
-                        "config": {
+                    "cdnList": [],
+                    "resourcePacks": {
+                        "common": {
                             "version": "3.9.0",
                             "indexFile": "resources.json",
-                            "baseUrl": "res"
+                            "baseUrl": "res/"
                         }
                     }
                 }))
@@ -2503,9 +2542,10 @@ async fn test_e2e_startup_prunes_stale_media_within_24h_ttl_without_cdn_requests
     fs::write(game_media_dir.join("old_thumb.jpg"), b"OLD_THUMB").unwrap();
 
     fs::create_dir_all(&config.dirs.cache_dir).unwrap();
+    let media_endpoint = format!("{base_url}/media/index.json");
     let mut sync_cache = dolphin_backend_linux::fast_startup::StartupSyncCache::load(&config.dirs.cache_dir);
     let now_s = dolphin_backend_linux::fast_startup::StartupSyncCache::now_epoch_secs();
-    sync_cache.mark_media_synced("wuwa", now_s);
+    sync_cache.mark_media_synced_with_endpoint("wuwa", &media_endpoint, now_s);
     sync_cache.save().unwrap();
 
     let mut spec = dolphin_backend_linux::game_manifest::GameManifestRegistry::from_builtin()
@@ -2513,7 +2553,7 @@ async fn test_e2e_startup_prunes_stale_media_within_24h_ttl_without_cdn_requests
         .cloned()
         .unwrap();
     spec.endpoint_url = format!("{base_url}/wuwa/index.json");
-    spec.media_endpoint_url = Some(format!("{base_url}/media/index.json"));
+    spec.media_endpoint_url = Some(media_endpoint);
     spec.media_image_url = None;
 
     let backend = LinuxBackend::with_config_and_registry(

@@ -1,12 +1,13 @@
-//! Kuro Games Global CDN (`G153` Wuthering Waves) resolver for `index.json`, `indexFile.json`,
-//! CDN fallback ordering, path traversal guards, and starter background media.
+//! Kuro Games unified launcher v2 CDN resolver for `resourcePacks`, `cdnList` failover,
+//! path traversal guards, patch dates, and background media.
 
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
 
-use flate2::read::GzDecoder;
 use dolphin_domain::{BackendError, GameManifestSpec, MediaAssetInfo, OptionalPackageInfo};
 use dolphin_storage::validate_safe_relative_path;
+use flate2::read::GzDecoder;
 use serde::Deserialize;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,17 +35,22 @@ pub struct KuroResolvedRelease {
 
 #[derive(Debug, Deserialize)]
 struct KuroIndexResponse {
-    default: KuroDefaultBlock,
-}
-
-#[derive(Debug, Deserialize)]
-struct KuroDefaultBlock {
-    version: String,
-    #[serde(default, rename = "resourcesBasePath")]
-    resources_base_path: String,
     #[serde(default, rename = "cdnList")]
     cdn_list: Vec<KuroCdnEntry>,
-    config: KuroConfigBlock,
+    #[serde(default, rename = "resourcePacks")]
+    resource_packs: HashMap<String, KuroResourcePackEntry>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct KuroResourcePackEntry {
+    #[serde(default)]
+    version: String,
+    #[serde(default, rename = "indexFile")]
+    index_file: String,
+    #[serde(default, rename = "baseUrl")]
+    base_url: String,
+    #[serde(default)]
+    size: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -52,14 +58,6 @@ struct KuroCdnEntry {
     #[serde(default, rename = "P")]
     priority: i64,
     url: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct KuroConfigBlock {
-    #[serde(rename = "indexFile")]
-    index_file: String,
-    #[serde(default)]
-    size: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -77,8 +75,6 @@ struct KuroRawResourceItem {
 
 #[derive(Debug, Deserialize)]
 struct KuroLauncherIndex {
-    #[serde(default, rename = "functionCode")]
-    function_code: Option<KuroFunctionCode>,
     #[serde(default)]
     config: Option<KuroLauncherConfig>,
 }
@@ -105,6 +101,39 @@ struct KuroBackgroundJson {
     first_frame_image: Option<String>,
 }
 
+const KURO_QUALITY_PACKS: [(&str, &str); 3] = [
+    ("sd", "SD Quality Pack"),
+    ("hd", "HD Quality Pack"),
+    ("uhd", "UHD Quality Pack"),
+];
+
+fn primary_resource_pack(
+    resource_packs: &HashMap<String, KuroResourcePackEntry>,
+) -> Option<&KuroResourcePackEntry> {
+    resource_packs
+        .get("common")
+        .or_else(|| resource_packs.get("default"))
+}
+
+fn unified_optional_packages(
+    resource_packs: &HashMap<String, KuroResourcePackEntry>,
+) -> Vec<OptionalPackageInfo> {
+    let mut optional = Vec::new();
+    for (id, label) in KURO_QUALITY_PACKS {
+        if let Some(pack) = resource_packs.get(id)
+            && pack.size > 0
+        {
+            optional.push(OptionalPackageInfo {
+                id: id.to_string(),
+                label: label.to_string(),
+                download_size_bytes: pack.size,
+                required_disk_bytes: pack.size,
+            });
+        }
+    }
+    optional
+}
+
 async fn fetch_json_maybe_gzip<T: serde::de::DeserializeOwned>(
     http: &reqwest::Client,
     url: &str,
@@ -115,7 +144,10 @@ async fn fetch_json_maybe_gzip<T: serde::de::DeserializeOwned>(
     for attempt in 1..=3u64 {
         let resp = match http
             .get(url)
-            .header(reqwest::header::CACHE_CONTROL, crate::http::CACHE_CONTROL_NO_CACHE)
+            .header(
+                reqwest::header::CACHE_CONTROL,
+                crate::http::CACHE_CONTROL_NO_CACHE,
+            )
             .header(reqwest::header::PRAGMA, crate::http::PRAGMA_NO_CACHE)
             .send()
             .await
@@ -185,9 +217,33 @@ async fn fetch_json_maybe_gzip<T: serde::de::DeserializeOwned>(
 async fn fetch_kuro_index(
     http: &reqwest::Client,
     spec: &GameManifestSpec,
-) -> Result<KuroDefaultBlock, BackendError> {
-    let index: KuroIndexResponse = fetch_json_maybe_gzip(http, &spec.endpoint_url).await?;
-    Ok(index.default)
+) -> Result<KuroIndexResponse, BackendError> {
+    let url = spec.endpoint_url.trim();
+    if url.is_empty() {
+        return Err(BackendError::Validation(format!(
+            "Kuro manifest for '{}' has an empty endpoint_url",
+            spec.game_id
+        )));
+    }
+    let index: KuroIndexResponse = fetch_json_maybe_gzip(http, url).await?;
+    if index.resource_packs.is_empty() {
+        return Err(BackendError::Validation(format!(
+            "Kuro v2 index ({url}) does not define 'resourcePacks'"
+        )));
+    }
+    Ok(index)
+}
+
+fn require_primary_pack<'a>(
+    spec: &GameManifestSpec,
+    index: &'a KuroIndexResponse,
+) -> Result<&'a KuroResourcePackEntry, BackendError> {
+    primary_resource_pack(&index.resource_packs).ok_or_else(|| {
+        BackendError::NotFound(format!(
+            "Kuro v2 index for '{}' defines neither 'common' nor 'default' pack",
+            spec.game_id
+        ))
+    })
 }
 
 fn sorted_cdn_urls(list: &[KuroCdnEntry]) -> Vec<String> {
@@ -200,72 +256,26 @@ fn sorted_cdn_urls(list: &[KuroCdnEntry]) -> Vec<String> {
         .collect()
 }
 
-fn split_origin_and_base_path(url: &str) -> (String, String) {
-    let trimmed = url.trim().trim_end_matches('/');
-    if let Some(scheme_end) = trimmed.find("://") {
-        let after_scheme = &trimmed[scheme_end + 3..];
-        if let Some(slash) = after_scheme.find('/') {
-            let origin = trimmed[..scheme_end + 3 + slash].to_string();
-            let path = after_scheme[slash + 1..].trim_matches('/').to_string();
-            return (origin, path);
-        }
-        return (trimmed.to_string(), String::new());
-    }
-    (trimmed.to_string(), String::new())
-}
-
-fn build_multipack_cdns(origin: &str) -> Vec<String> {
-    let mut cdns = vec![origin.trim_end_matches('/').to_string()];
-    if origin.contains("aki-game.net") {
-        for mirror in [
-            "https://hw-pcdownload-aws.aki-game.net",
-            "https://hw-pcdownload-qcloud.aki-game.net",
-            "https://hw-pcdownload-akamai.aki-game.net",
-        ] {
-            if !cdns.iter().any(|c| c == mirror) {
-                cdns.push(mirror.to_string());
-            }
-        }
-    }
-    cdns
-}
-
-fn derive_quality_pack_urls(pack_index_urls: &[String]) -> Vec<(&'static str, &'static str, String)> {
-    let Some(common_url) = pack_index_urls
-        .iter()
-        .find(|u| u.ends_with("/common/indexFile.json"))
-    else {
-        return Vec::new();
-    };
-    let prefix = common_url.trim_end_matches("/common/indexFile.json");
-    vec![
-        ("sd", "SD Quality Pack", format!("{prefix}/sd/indexFile.json")),
-        ("hd", "HD Quality Pack", format!("{prefix}/hd/indexFile.json")),
-        (
-            "uhd",
-            "UHD Quality Pack",
-            format!("{prefix}/uhd/indexFile.json"),
-        ),
-    ]
-}
-
-async fn sum_kuro_pack_bytes(
+async fn fetch_kuro_resource_payload_from_cdns(
     http: &reqwest::Client,
-    url: &str,
-    exclude_prefixes: &[String],
-) -> Result<u64, BackendError> {
-    let payload: KuroResourcePayload = fetch_json_maybe_gzip(http, url).await?;
-    let mut total = 0u64;
-    for item in payload.resource {
-        if exclude_prefixes
-            .iter()
-            .any(|p| !p.is_empty() && item.dest.starts_with(p))
-        {
-            continue;
-        }
-        total = total.saturating_add(item.size);
+    cdns: &[String],
+    index_file: &str,
+) -> Result<KuroResourcePayload, BackendError> {
+    let index_rel = index_file.trim_start_matches('/');
+    if index_rel.is_empty() {
+        return Err(BackendError::Validation(
+            "Kuro pack entry has an empty indexFile".to_string(),
+        ));
     }
-    Ok(total)
+    let mut last_err = None;
+    for cdn in cdns {
+        let url = format!("{cdn}/{index_rel}");
+        match fetch_json_maybe_gzip::<KuroResourcePayload>(http, &url).await {
+            Ok(p) => return Ok(p),
+            Err(err) => last_err = Some(err),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| BackendError::Network("All Kuro CDNs failed".to_string())))
 }
 
 fn append_kuro_resources(
@@ -273,7 +283,7 @@ fn append_kuro_resources(
     exclude_prefixes: &[String],
     files: &mut Vec<KuroFilePlan>,
     total_size: &mut u64,
-    seen: &mut std::collections::HashMap<String, usize>,
+    seen: &mut HashMap<String, usize>,
 ) -> Result<(), BackendError> {
     for item in items {
         let normalized_dest = item.dest.trim_start_matches('/').to_string();
@@ -308,426 +318,192 @@ fn append_kuro_resources(
     Ok(())
 }
 
-fn extract_version_from_kuro_pack_url(url: &str) -> Option<String> {
-    url.split('/').find_map(|seg| {
-        let trimmed = seg.trim();
-        let parts: Vec<&str> = trimmed.split('.').collect();
-        if parts.len() >= 3 && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())) {
-            Some(trimmed.to_string())
-        } else {
-            None
+fn append_kuro_direct_entries(
+    items: Vec<KuroRawResourceItem>,
+    resources_base_path: &str,
+    exclude_prefixes: &[String],
+    entries: &mut Vec<crate::DirectFileEntry>,
+    total_size: &mut u64,
+    seen: &mut HashMap<String, usize>,
+) -> Result<(), BackendError> {
+    let base = resources_base_path.trim_matches('/');
+    for item in items {
+        let normalized_dest = item.dest.trim_start_matches('/').to_string();
+        let _ = validate_safe_relative_path(&normalized_dest)?;
+        if exclude_prefixes
+            .iter()
+            .any(|p| !p.is_empty() && normalized_dest.starts_with(p))
+        {
+            continue;
         }
-    })
+        let url_rel_path = if base.is_empty() {
+            normalized_dest.clone()
+        } else {
+            format!("{base}/{normalized_dest}")
+        };
+        let entry = crate::DirectFileEntry {
+            dest: normalized_dest.clone(),
+            url_rel_path,
+            source_offset: None,
+            md5: item.md5,
+            size: item.size,
+        };
+        if let Some(&idx) = seen.get(&normalized_dest) {
+            let prev_size = entries[idx].size;
+            *total_size = total_size
+                .saturating_sub(prev_size)
+                .saturating_add(entry.size);
+            entries[idx] = entry;
+        } else {
+            let idx = entries.len();
+            seen.insert(normalized_dest, idx);
+            *total_size = total_size.saturating_add(entry.size);
+            entries.push(entry);
+        }
+    }
+    Ok(())
 }
 
-/// Lightweight live version check for Kuro CDN that avoids downloading full multi-pack
-/// `indexFile.json` payloads when only the version string is needed.
+/// Resolves the live version string from the Kuro unified launcher v2 `index.json`.
 pub async fn resolve_kuro_latest_version(
     http: &reqwest::Client,
     spec: &GameManifestSpec,
 ) -> Result<String, BackendError> {
-    if !spec.pack_index_urls.is_empty() {
-        if let Some(dynamic_url) = spec
-            .secondary_endpoint_url
-            .as_deref()
-            .map(str::trim)
-            .filter(|u| !u.is_empty())
-        {
-            let index: KuroIndexResponse = fetch_json_maybe_gzip(http, dynamic_url).await?;
-            let live_ver = index.default.version.trim();
-            if !live_ver.is_empty() {
-                let pack_ver = spec
-                    .latest_version
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|v| !v.is_empty())
-                    .map(str::to_string)
-                    .or_else(|| extract_version_from_kuro_pack_url(&spec.pack_index_urls[0]))
-                    .or_else(|| extract_version_from_kuro_pack_url(&spec.endpoint_url));
-                if let Some(pv) = pack_ver
-                    && dolphin_domain::is_update_available(live_ver, &pv)
-                {
-                    return Ok(pv);
-                }
-                return Ok(live_ver.to_string());
-            }
-        }
-        let probe_url = &spec.pack_index_urls[0];
-        let mut last_err: Option<BackendError> = None;
-        let mut reachable = false;
-
-        for attempt in 1..=3u64 {
-            let head_res = http
-                .head(probe_url)
-                .header(reqwest::header::CACHE_CONTROL, crate::http::CACHE_CONTROL_NO_CACHE)
-                .header(reqwest::header::PRAGMA, crate::http::PRAGMA_NO_CACHE)
-                .send()
-                .await;
-            let resp = match head_res {
-                Ok(r)
-                    if r.status() == reqwest::StatusCode::METHOD_NOT_ALLOWED
-                        || r.status() == reqwest::StatusCode::NOT_IMPLEMENTED =>
-                {
-                    match http
-                        .get(probe_url)
-                        .header(reqwest::header::RANGE, "bytes=0-0")
-                        .send()
-                        .await
-                    {
-                        Ok(r2) => r2,
-                        Err(e) => {
-                            last_err = Some(BackendError::Network(format!(
-                                "Kuro HTTP request failed ({probe_url}): {e}"
-                            )));
-                            if attempt < 3 {
-                                tokio::time::sleep(std::time::Duration::from_millis(250 * attempt))
-                                    .await;
-                            }
-                            continue;
-                        }
-                    }
-                }
-                Ok(r) => r,
-                Err(e) => {
-                    last_err = Some(BackendError::Network(format!(
-                        "Kuro HTTP request failed ({probe_url}): {e}"
-                    )));
-                    if attempt < 3 {
-                        tokio::time::sleep(std::time::Duration::from_millis(250 * attempt)).await;
-                    }
-                    continue;
-                }
-            };
-
-            let status = resp.status();
-            if status.is_success() {
-                reachable = true;
-                break;
-            }
-
-            let err = BackendError::Network(format!(
-                "Kuro CDN returned HTTP {status} for {probe_url}"
-            ));
-            if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-                last_err = Some(err);
-                if attempt < 3 {
-                    tokio::time::sleep(std::time::Duration::from_millis(250 * attempt)).await;
-                }
-                continue;
-            }
-            return Err(err);
-        }
-
-        if !reachable {
-            return Err(last_err.unwrap_or_else(|| {
-                BackendError::Network(format!(
-                    "Kuro HTTP request failed ({probe_url}): unknown error"
-                ))
-            }));
-        }
-
-        return Ok(spec
-            .latest_version
-            .clone()
-            .filter(|v| !v.trim().is_empty())
-            .unwrap_or_else(|| "3.8.0".to_string()));
+    let index = fetch_kuro_index(http, spec).await?;
+    let primary = require_primary_pack(spec, &index)?;
+    let ver = primary.version.trim();
+    if ver.is_empty() {
+        return Err(BackendError::Validation(format!(
+            "Kuro v2 primary pack for '{}' returned an empty version",
+            spec.game_id
+        )));
     }
-
-    if !spec.endpoint_url.trim().is_empty() {
-        let def = fetch_kuro_index(http, spec).await?;
-        if !def.version.trim().is_empty() {
-            return Ok(def.version);
-        }
-    }
-    spec.latest_version
-        .clone()
-        .filter(|v| !v.trim().is_empty())
-        .ok_or_else(|| {
-            BackendError::Validation(format!(
-                "Kuro manifest for '{}' does not define pack_index_urls, endpoint_url, or latest_version",
-                spec.game_id
-            ))
-        })
+    Ok(ver.to_string())
 }
 
-fn multipack_declared_version(spec: &GameManifestSpec) -> Option<String> {
-    spec.latest_version
-        .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(str::to_string)
-        .or_else(|| {
-            spec.pack_index_urls
-                .first()
-                .and_then(|u| extract_version_from_kuro_pack_url(u))
-        })
-        .or_else(|| extract_version_from_kuro_pack_url(&spec.endpoint_url))
-}
-
-async fn fetch_dynamic_index_if_newer(
-    http: &reqwest::Client,
-    spec: &GameManifestSpec,
-) -> Option<KuroDefaultBlock> {
-    let dynamic_url = spec
-        .secondary_endpoint_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|u| !u.is_empty())?;
-    let index: KuroIndexResponse = fetch_json_maybe_gzip(http, dynamic_url).await.ok()?;
-    let live_ver = index.default.version.trim();
-    if live_ver.is_empty() {
-        return None;
-    }
-    let pack_ver = multipack_declared_version(spec);
-    if pack_ver
-        .as_deref()
-        .is_none_or(|pv| dolphin_domain::is_update_available(pv, live_ver))
-    {
-        Some(index.default)
-    } else {
-        None
-    }
-}
-
-/// Resolves latest version, core `common` size, and optional `SD`/`HD`/`UHD` quality packs.
+/// Resolves latest version, core pack size, and optional `SD`/`HD`/`UHD` quality packs from v2 `resourcePacks`.
 pub async fn resolve_kuro_preflight(
     http: &reqwest::Client,
     spec: &GameManifestSpec,
 ) -> Result<KuroPreflightMetadata, BackendError> {
-    if !spec.pack_index_urls.is_empty() {
-        if let Some(def) = fetch_dynamic_index_if_newer(http, spec).await {
-            return Ok(KuroPreflightMetadata {
-                latest_version: def.version,
-                total_size_bytes: def.config.size,
-                optional_packages: Vec::new(),
-            });
-        }
-
-        let mut total_size = 0u64;
-        for pack_url in &spec.pack_index_urls {
-            total_size = total_size.saturating_add(
-                sum_kuro_pack_bytes(http, pack_url, &spec.exclude_prefixes).await?,
-            );
-        }
-
-        let mut optional_packages = Vec::new();
-        let quality_candidates = derive_quality_pack_urls(&spec.pack_index_urls);
-        if quality_candidates.len() == 3 {
-            let (id0, lbl0, u0) = &quality_candidates[0];
-            let (id1, lbl1, u1) = &quality_candidates[1];
-            let (id2, lbl2, u2) = &quality_candidates[2];
-            let (sz0, sz1, sz2) = tokio::join!(
-                sum_kuro_pack_bytes(http, u0, &spec.exclude_prefixes),
-                sum_kuro_pack_bytes(http, u1, &spec.exclude_prefixes),
-                sum_kuro_pack_bytes(http, u2, &spec.exclude_prefixes),
-            );
-            let mut any_ok = false;
-            let mut first_err: Option<BackendError> = None;
-            for (id, label, sz_res) in [
-                (*id0, *lbl0, sz0),
-                (*id1, *lbl1, sz1),
-                (*id2, *lbl2, sz2),
-            ] {
-                match sz_res {
-                    Ok(sz) => {
-                        any_ok = true;
-                        if sz > 0 {
-                            optional_packages.push(OptionalPackageInfo {
-                                id: id.to_string(),
-                                label: label.to_string(),
-                                download_size_bytes: sz,
-                                required_disk_bytes: sz,
-                            });
-                        }
-                    }
-                    Err(e) => {
-                        if first_err.is_none() {
-                            first_err = Some(e);
-                        }
-                    }
-                }
-            }
-            if !any_ok
-                && let Some(err) = first_err
-            {
-                return Err(err);
-            }
-        }
-
-        let version = multipack_declared_version(spec).unwrap_or_default();
-        return Ok(KuroPreflightMetadata {
-            latest_version: version,
-            total_size_bytes: total_size,
-            optional_packages,
-        });
+    let index = fetch_kuro_index(http, spec).await?;
+    let primary = require_primary_pack(spec, &index)?;
+    let ver = primary.version.trim();
+    if ver.is_empty() {
+        return Err(BackendError::Validation(format!(
+            "Kuro v2 primary pack for '{}' returned an empty version",
+            spec.game_id
+        )));
     }
-
-    let def = fetch_kuro_index(http, spec).await?;
     Ok(KuroPreflightMetadata {
-        latest_version: def.version,
-        total_size_bytes: def.config.size,
-        optional_packages: Vec::new(),
+        latest_version: ver.to_string(),
+        total_size_bytes: primary.size,
+        optional_packages: unified_optional_packages(&index.resource_packs),
     })
 }
 
-fn into_direct_file_entries(
-    resources_base_path: &str,
-    files: Vec<KuroFilePlan>,
-) -> Vec<crate::DirectFileEntry> {
-    let base = resources_base_path.trim_matches('/');
-    files
-        .into_iter()
-        .map(|f| {
-            let dest_rel = f.dest.trim_start_matches('/');
-            let url_rel_path = if base.is_empty() {
-                dest_rel.to_string()
-            } else {
-                format!("{base}/{dest_rel}")
-            };
-            crate::DirectFileEntry {
-                dest: f.dest,
-                url_rel_path,
-                source_offset: None,
-                md5: f.md5,
-                size: f.size,
-            }
-        })
-        .collect()
-}
-
-/// Resolves the full file list from Kuro multi-pack `pack_index_urls` (+ selected quality packs) or `index.json`.
+/// Resolves the full file list from Kuro unified launcher v2 `resourcePacks` (+ selected quality packs).
 pub async fn resolve_kuro_release(
     http: &reqwest::Client,
     spec: &GameManifestSpec,
     selected_components: &[String],
 ) -> Result<crate::DirectFileRelease, BackendError> {
-    let mut dynamic_override: Option<KuroDefaultBlock> = None;
-    if !spec.pack_index_urls.is_empty() {
-        if let Some(def) = fetch_dynamic_index_if_newer(http, spec).await {
-            dynamic_override = Some(def);
-        } else {
-            let (origin, base_path) = split_origin_and_base_path(&spec.endpoint_url);
-            let cdns = build_multipack_cdns(&origin);
-            let mut urls_to_fetch = spec.pack_index_urls.clone();
-            for (id, _, url) in derive_quality_pack_urls(&spec.pack_index_urls) {
-                if selected_components
-                    .iter()
-                    .any(|c| c.eq_ignore_ascii_case(id))
-                    && !urls_to_fetch.contains(&url)
-                {
-                    urls_to_fetch.push(url);
-                }
-            }
-
-            let mut files = Vec::new();
-            let mut total_size = 0u64;
-            let mut seen = std::collections::HashMap::new();
-
-            for pack_url in &urls_to_fetch {
-                let payload: KuroResourcePayload = fetch_json_maybe_gzip(http, pack_url).await?;
-                append_kuro_resources(
-                    payload.resource,
-                    &spec.exclude_prefixes,
-                    &mut files,
-                    &mut total_size,
-                    &mut seen,
-                )?;
-            }
-
-            let version = multipack_declared_version(spec).unwrap_or_default();
-
-            return Ok(crate::DirectFileRelease {
-                version,
-                cdn_base_urls: cdns,
-                total_size_bytes: total_size,
-                headers: Vec::new(),
-                files: into_direct_file_entries(&base_path, files),
-            });
-        }
-    }
-
-    let def = match dynamic_override {
-        Some(d) => d,
-        None => fetch_kuro_index(http, spec).await?,
-    };
-    let cdns = sorted_cdn_urls(&def.cdn_list);
+    let index = fetch_kuro_index(http, spec).await?;
+    let cdns = sorted_cdn_urls(&index.cdn_list);
     if cdns.is_empty() {
         return Err(BackendError::NotFound(
             "Kuro index.json returned no CDN URLs".to_string(),
         ));
     }
+    let primary = require_primary_pack(spec, &index)?;
+    let version = primary.version.trim();
+    if version.is_empty() {
+        return Err(BackendError::Validation(format!(
+            "Kuro v2 primary pack for '{}' returned an empty version",
+            spec.game_id
+        )));
+    }
 
-    let index_rel = def.config.index_file.trim_start_matches('/');
-    let mut last_err = None;
-    let mut payload: Option<KuroResourcePayload> = None;
-
-    for cdn in &cdns {
-        let url = format!("{cdn}/{index_rel}");
-        match fetch_json_maybe_gzip::<KuroResourcePayload>(http, &url).await {
-            Ok(p) => {
-                payload = Some(p);
-                break;
-            }
-            Err(err) => last_err = Some(err),
+    let mut packs_to_fetch = vec![primary];
+    for (id, _) in KURO_QUALITY_PACKS {
+        if selected_components
+            .iter()
+            .any(|c| c.eq_ignore_ascii_case(id))
+            && let Some(pack) = index.resource_packs.get(id)
+        {
+            packs_to_fetch.push(pack);
         }
     }
 
-    let payload = payload.ok_or_else(|| {
-        last_err.unwrap_or_else(|| BackendError::Network("All Kuro CDNs failed".to_string()))
-    })?;
-
-    let mut files = Vec::with_capacity(payload.resource.len());
+    let mut entries = Vec::new();
     let mut total_size = 0u64;
-    let mut seen = std::collections::HashMap::with_capacity(payload.resource.len());
-    append_kuro_resources(
-        payload.resource,
-        &spec.exclude_prefixes,
-        &mut files,
-        &mut total_size,
-        &mut seen,
-    )?;
+    let mut seen = HashMap::new();
+    for pack in packs_to_fetch {
+        let payload = fetch_kuro_resource_payload_from_cdns(http, &cdns, &pack.index_file).await?;
+        append_kuro_direct_entries(
+            payload.resource,
+            &pack.base_url,
+            &spec.exclude_prefixes,
+            &mut entries,
+            &mut total_size,
+            &mut seen,
+        )?;
+    }
 
-    let base_path = def.resources_base_path.trim_matches('/').to_string();
     Ok(crate::DirectFileRelease {
-        version: def.version,
+        version: version.to_string(),
         cdn_base_urls: cdns,
         total_size_bytes: total_size,
         headers: Vec::new(),
-        files: into_direct_file_entries(&base_path, files),
+        files: entries,
     })
 }
 
-/// Resolves ONLY the single quality pack `indexFile.json` matching `pack_id` (case-insensitive).
+/// Resolves ONLY the single quality pack `indexFile.json` matching `pack_id` (case-insensitive)
+/// from Kuro unified launcher v2 `resourcePacks`.
 pub async fn resolve_kuro_pack_only(
     http: &reqwest::Client,
     spec: &GameManifestSpec,
     pack_id: &str,
 ) -> Result<KuroResolvedRelease, BackendError> {
-    if spec.pack_index_urls.is_empty() {
+    let index = fetch_kuro_index(http, spec).await?;
+    let has_quality_packs = KURO_QUALITY_PACKS
+        .iter()
+        .any(|(id, _)| index.resource_packs.contains_key(*id));
+    if !has_quality_packs {
         return Err(BackendError::Validation(format!(
-            "Optional packs are not supported for single-index Kuro game '{}'",
+            "Optional packs are not supported for single-pack Kuro game '{}'",
             spec.game_id
         )));
     }
 
     let wanted = pack_id.trim();
-    let (_, _, pack_url) = derive_quality_pack_urls(&spec.pack_index_urls)
+    let (canonical_id, _) = KURO_QUALITY_PACKS
         .into_iter()
-        .find(|(id, _, _)| id.eq_ignore_ascii_case(wanted))
+        .find(|(id, _)| id.eq_ignore_ascii_case(wanted))
         .ok_or_else(|| {
             BackendError::NotFound(format!(
                 "Optional pack '{pack_id}' not found for '{}'",
                 spec.game_id
             ))
         })?;
+    let pack = index.resource_packs.get(canonical_id).ok_or_else(|| {
+        BackendError::NotFound(format!(
+            "Optional pack '{pack_id}' not found for '{}'",
+            spec.game_id
+        ))
+    })?;
+    let cdns = sorted_cdn_urls(&index.cdn_list);
+    if cdns.is_empty() {
+        return Err(BackendError::NotFound(
+            "Kuro index.json returned no CDN URLs".to_string(),
+        ));
+    }
 
-    let (origin, base_path) = split_origin_and_base_path(&spec.endpoint_url);
-    let cdns = build_multipack_cdns(&origin);
-
-    let payload: KuroResourcePayload = fetch_json_maybe_gzip(http, &pack_url).await?;
+    let payload = fetch_kuro_resource_payload_from_cdns(http, &cdns, &pack.index_file).await?;
     let mut files = Vec::new();
     let mut total_size = 0u64;
-    let mut seen = std::collections::HashMap::new();
+    let mut seen = HashMap::new();
     append_kuro_resources(
         payload.resource,
         &spec.exclude_prefixes,
@@ -736,16 +512,25 @@ pub async fn resolve_kuro_pack_only(
         &mut seen,
     )?;
 
-    let version = spec
-        .latest_version
-        .clone()
-        .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| "3.8.0".to_string());
+    let version = {
+        let v = pack.version.trim();
+        if !v.is_empty() {
+            v.to_string()
+        } else {
+            require_primary_pack(spec, &index)?.version.trim().to_string()
+        }
+    };
+    if version.is_empty() {
+        return Err(BackendError::Validation(format!(
+            "Kuro v2 pack '{canonical_id}' for '{}' returned an empty version",
+            spec.game_id
+        )));
+    }
 
     Ok(KuroResolvedRelease {
         version,
         cdn_base_urls: cdns,
-        resources_base_path: base_path,
+        resources_base_path: pack.base_url.trim_matches('/').to_string(),
         total_size_bytes: total_size,
         files,
     })
@@ -796,26 +581,16 @@ pub fn parse_rfc2822_last_modified(header: &str) -> Option<String> {
 }
 
 /// Fetches the latest official patch date (`YYYY-MM-DD`) for a Kuro Games title by issuing a
-/// lightweight `HEAD` request to its launcher index URL and reading `Last-Modified`.
+/// lightweight `HEAD` request to its v2 launcher index URL and reading `Last-Modified`.
 pub async fn fetch_kuro_latest_patch_date(
     http: &reqwest::Client,
     spec: &GameManifestSpec,
 ) -> Option<String> {
-    let target_url = if spec.global_app_id == "G153" {
-        format!(
-            "https://prod-alicdn-gamestarter.kurogame.com/launcher/game/{}/50004_obOHXFrFanqsaIEOmuKroCcbZkQRBC7c/index.json",
-            spec.global_app_id
-        )
-    } else {
-        spec.pack_index_urls
-            .first()
-            .cloned()
-            .unwrap_or_else(|| spec.endpoint_url.clone())
-    };
-    if target_url.trim().is_empty() {
+    let target_url = spec.endpoint_url.trim();
+    if target_url.is_empty() {
         return None;
     }
-    let resp = http.head(&target_url).send().await.ok()?;
+    let resp = http.head(target_url).send().await.ok()?;
     if !resp.status().is_success() {
         return None;
     }
@@ -828,7 +603,7 @@ pub async fn fetch_kuro_latest_patch_date(
 }
 
 /// Fetches latest background image (`firstFrameImage` or `backgroundFile` when `backgroundFileType == 1`)
-/// from Kuro starter JSON or direct manifest `media_image_url`.
+/// from Kuro unified launcher v2 JSON or manifest `media_image_url`.
 pub async fn fetch_kuro_media(
     http: &reqwest::Client,
     spec: &GameManifestSpec,
@@ -856,11 +631,6 @@ pub async fn fetch_kuro_media(
         .and_then(|c| c.function_code)
         .and_then(|fc| fc.background)
         .filter(|h| !h.trim().is_empty())
-        .or_else(|| {
-            idx.function_code
-                .and_then(|fc| fc.background)
-                .filter(|h| !h.trim().is_empty())
-        })
     else {
         return Ok(MediaAssetInfo {
             image_url: spec.media_image_url.clone(),
@@ -868,31 +638,11 @@ pub async fn fetch_kuro_media(
         });
     };
 
-    let bg_url = if launcher_idx_url.contains("/launcher/game/") {
-        let dir_prefix = launcher_idx_url
-            .strip_suffix("/index.json")
-            .unwrap_or(launcher_idx_url)
-            .trim_end_matches('/');
-        format!("{dir_prefix}/background/{bg_hash}/en.json")
-    } else {
-        let base_prefix = launcher_idx_url
-            .split("/launcher/")
-            .next()
-            .unwrap_or("https://prod-alicdn-gamestarter.kurogame.com");
-        let Some(app_token) = spec
-            .extra_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        else {
-            return Ok(MediaAssetInfo {
-                image_url: spec.media_image_url.clone(),
-                icon_url: None,
-            });
-        };
-        let gid = &spec.global_app_id;
-        format!("{base_prefix}/launcher/{app_token}/{gid}/background/{bg_hash}/en.json")
-    };
+    let dir_prefix = launcher_idx_url
+        .trim_end_matches('/')
+        .strip_suffix("/index.json")
+        .unwrap_or_else(|| launcher_idx_url.trim_end_matches('/'));
+    let bg_url = format!("{dir_prefix}/background/{bg_hash}/en.json");
 
     let bg: KuroBackgroundJson = fetch_json_maybe_gzip(http, &bg_url).await?;
     let image_url = bg
@@ -913,7 +663,7 @@ pub async fn fetch_kuro_media(
     })
 }
 
-/// Detects local Wuthering Waves version from `.dolphin-manifest.json` or `launcherDownloadConfig.json`.
+/// Detects local Kuro game version from `.dolphin-manifest.json` or `launcherDownloadConfig.json`.
 pub fn detect_kuro_local_version(install_dir: &Path) -> Option<String> {
     #[derive(Deserialize)]
     struct LocalManifest {
@@ -969,7 +719,13 @@ mod tests {
         );
         assert_eq!(parse_rfc2822_last_modified(""), None);
         assert_eq!(parse_rfc2822_last_modified("invalid"), None);
-        assert_eq!(parse_rfc2822_last_modified("Fri, 32 Oct 2026 00:00:00 GMT"), None);
-        assert_eq!(parse_rfc2822_last_modified("Fri, 16 Xyz 2026 00:00:00 GMT"), None);
+        assert_eq!(
+            parse_rfc2822_last_modified("Fri, 32 Oct 2026 00:00:00 GMT"),
+            None
+        );
+        assert_eq!(
+            parse_rfc2822_last_modified("Fri, 16 Xyz 2026 00:00:00 GMT"),
+            None
+        );
     }
 }

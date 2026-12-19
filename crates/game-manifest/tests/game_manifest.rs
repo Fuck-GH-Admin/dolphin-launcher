@@ -39,14 +39,21 @@ fn test_builtin_manifests_cover_14_global_games_without_static_versions() {
         "Client/Binaries/Win64/Client-Win64-Shipping.exe"
     );
     assert!(
-        wuwa.secondary_endpoint_url
-            .as_deref()
-            .is_some_and(|u| u.ends_with("/index.json")),
-        "wuwa must have dynamic Kuro index.json secondary endpoint for live version checks"
+        wuwa.endpoint_url
+            .contains("/launcher/game/50004_P7xcUZnEr1AXIGON25E6KjpOgTlVrg6e/G153/official/index.json"),
+        "wuwa must use unified launcher v2 index.json endpoint directly"
     );
     assert!(
-        !wuwa.pack_index_urls.is_empty(),
-        "wuwa must preserve pack_index_urls for SD/HD/UHD quality packs"
+        !wuwa.endpoint_url.contains("3.8.0"),
+        "wuwa endpoint_url must not hardcode a static game version"
+    );
+    assert!(
+        wuwa.secondary_endpoint_url.is_none(),
+        "wuwa must not need a separate secondary index endpoint once endpoint_url is v2"
+    );
+    assert!(
+        wuwa.pack_index_urls.is_empty(),
+        "wuwa must resolve SD/HD/UHD quality packs dynamically from v2 resourcePacks"
     );
 
     let hi3 = reg.get("hi3").expect("hi3 manifest");
@@ -58,6 +65,11 @@ fn test_builtin_manifests_cover_14_global_games_without_static_versions() {
     assert_eq!(pgr.provider, ManifestProviderKind::KuroCdn);
     assert_eq!(pgr.global_app_id, "G143");
     assert_eq!(pgr.executable_rel_path, "PGR.exe");
+    assert!(
+        pgr.endpoint_url
+            .contains("/launcher/game/50004_P7xcUZnEr1AXIGON25E6KjpOgTlVrg6e/G143/en/index.json"),
+        "pgr must use unified launcher v2 index.json endpoint for live version checks"
+    );
 
     let endfield = reg.get("endfield").expect("endfield manifest missing");
     assert_eq!(endfield.provider, ManifestProviderKind::GryphlineCdn);

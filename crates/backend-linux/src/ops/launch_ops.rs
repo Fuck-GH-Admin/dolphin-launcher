@@ -544,7 +544,14 @@ impl LinuxBackend {
                     &overlay_shared,
                     &overlay_install_id,
                 )?;
-                let _ = dolphin_wine_prefix::ensure_game_drive_symlink(&pfx, &overlay_game_dir);
+                if let Err(err) =
+                    dolphin_wine_prefix::ensure_game_drive_symlink(&pfx, &overlay_game_dir)
+                {
+                    eprintln!(
+                        "[launch_ops] failed to map dosdevices/g: for {}: {err}",
+                        overlay_game_dir.display()
+                    );
+                }
                 let _ = dolphin_wine_prefix::ensure_unity_arial_font(&pfx);
                 if hide_systray {
                     let _ = dolphin_wine_prefix::ensure_wine_systray_hidden(&pfx);

@@ -104,12 +104,12 @@ async fn setup_mock_wuwa_env(
     let server = start_gated_mock_server("/wuwa/index.json", gate, fail_first_gated, move |base_url| {
         let mut routes = HashMap::new();
         let index_json = serde_json::json!({
-            "default": {
-                "version": version,
-                "resourcesBasePath": "res",
-                "cdnList": [{ "P": 100, "url": format!("{base_url}/cdn/") }],
-                "config": {
+            "cdnList": [{ "P": 100, "url": format!("{base_url}/cdn/") }],
+            "resourcePacks": {
+                "common": {
+                    "version": version,
                     "indexFile": "indexFile.json",
+                    "baseUrl": "res/",
                     "size": exe_len
                 }
             }
