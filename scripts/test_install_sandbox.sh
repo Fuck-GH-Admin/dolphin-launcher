@@ -87,6 +87,7 @@ TAR_LIST=$(tar -tzf "$TARBALL_OLD")
 for expected in \
     "dolphin-launcher/bin/dolphin-launcher" \
     "dolphin-launcher/share/applications/dolphin-launcher.desktop.in" \
+    "dolphin-launcher/LICENSE" \
     "dolphin-launcher/VERSION.txt" \
     "dolphin-launcher/share/icons/hicolor/16x16/apps/dolphin-launcher.png" \
     "dolphin-launcher/share/icons/hicolor/24x24/apps/dolphin-launcher.png" \
@@ -283,6 +284,7 @@ DOLPHIN_RELEASES_API_URL="http://127.0.0.1:$PORT/releases.json" \
     sh "$INSTALL_SCRIPT" --channel beta
 
 [ -x "$INSTALLED_BIN" ] || fail "Installed binary is not executable: $INSTALLED_BIN"
+cmp "$REPO_ROOT/LICENSE" "$(dirname "$INSTALLED_BIN")/LICENSE" || fail "Installed license differs from source"
 BIN_OUT=$("$INSTALLED_BIN")
 printf '%s\n' "$BIN_OUT" | grep -F -- "20261201" >/dev/null 2>&1 || fail "python3 path did not select newest 20261201 beta release (got: $BIN_OUT)"
 assert_contains "$META_FILE" '"channel": "beta"'

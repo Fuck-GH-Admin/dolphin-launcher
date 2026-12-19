@@ -1680,7 +1680,7 @@ impl GameSettingsModal {
             cx.tr("home.local_game_desc").to_string()
         } else {
             catalog
-                .map(|g| g.description.clone())
+                .map(|g| crate::game_description(g, cx.locale()).to_owned())
                 .unwrap_or_default()
         };
 

@@ -19,6 +19,18 @@ impl RenderOnce for LocalizedText {
 }
 
 #[derive(gpui::IntoElement)]
+struct LocalizedLanguage(String);
+
+impl RenderOnce for LocalizedLanguage {
+    fn render(self, _window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        match cx.tr(&format!("language.{}", self.0)) {
+            "" => self.0,
+            label => label.to_owned(),
+        }
+    }
+}
+
+#[derive(gpui::IntoElement)]
 struct LocalizedAboutTitle {
     title: String,
 }
@@ -549,7 +561,7 @@ fn render_language_card(
                         } else {
                             t.colors.text_secondary
                         })
-                        .child(lang.clone())
+                        .child(LocalizedLanguage(lang.clone()))
                 })),
         )
         .into_any_element()

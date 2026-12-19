@@ -139,6 +139,7 @@ trap 'rm -rf "$STAGING"' EXIT INT TERM
 BUNDLE_ROOT="$STAGING/dolphin-launcher"
 mkdir -p "$BUNDLE_ROOT/bin" "$BUNDLE_ROOT/share/applications" "$OUT_DIR"
 
+cp "$REPO_ROOT/LICENSE" "$BUNDLE_ROOT/LICENSE"
 cp "$BINARY" "$BUNDLE_ROOT/bin/dolphin-launcher"
 chmod 0755 "$BUNDLE_ROOT/bin/dolphin-launcher"
 
