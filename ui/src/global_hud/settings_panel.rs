@@ -56,6 +56,8 @@ pub const GAME_REQUEST_ISSUE_URL: &str =
     "https://github.com/budicuy/dolphin-launcher/issues/new?template=game_request.yml";
 /// Official Dolphin Launcher website URL.
 pub const ABOUT_WEBSITE_URL: &str = "https://dolphinlauncher.vercel.app/";
+/// Repository for this community fork.
+pub const ABOUT_FORK_URL: &str = "https://github.com/Fuck-GH-Admin/dolphin-launcher";
 /// Official Dolphin Launcher GitHub repository URL.
 pub const ABOUT_GITHUB_URL: &str = "https://github.com/budicuy/dolphin-launcher";
 /// Official Dolphin Proton GitHub repository URL.
@@ -452,6 +454,7 @@ pub enum SettingsRow {
     AboutCopySystemInfo,
     AboutOpenLogs,
     AboutWebsite,
+    AboutFork,
     AboutGithubRepo,
     AboutDolphinProton,
     AboutDolphinHud,
@@ -1116,6 +1119,7 @@ impl SettingsPanel {
                 SettingsRow::AboutCopySystemInfo,
                 SettingsRow::AboutOpenLogs,
                 SettingsRow::AboutWebsite,
+                SettingsRow::AboutFork,
                 SettingsRow::AboutGithubRepo,
                 SettingsRow::AboutDolphinProton,
                 SettingsRow::AboutDolphinHud,
@@ -1787,6 +1791,7 @@ impl SettingsPanel {
             SettingsRow::AboutCopySystemInfo => self.copy_system_info(cx),
             SettingsRow::AboutOpenLogs => open_launcher_logs_dir(),
             SettingsRow::AboutWebsite => open_external_url(ABOUT_WEBSITE_URL),
+            SettingsRow::AboutFork => open_external_url(ABOUT_FORK_URL),
             SettingsRow::AboutGithubRepo => open_external_url(ABOUT_GITHUB_URL),
             SettingsRow::AboutDolphinProton => open_external_url(ABOUT_PROTON_REPO_URL),
             SettingsRow::AboutDolphinHud => {
@@ -7332,6 +7337,18 @@ impl SettingsPanel {
                 cx,
             ),
             self.render_about_link_row(
+                "gp_set_row_about_fork",
+                "gp_set_btn_about_fork",
+                SettingsRow::AboutFork,
+                cx.tr("settings.about_fork_repo"),
+                "github.com/Fuck-GH-Admin/dolphin-launcher",
+                cx.tr("settings.about_open_github"),
+                "icons/github.svg",
+                ABOUT_FORK_URL,
+                t,
+                cx,
+            ),
+            self.render_about_link_row(
                 "gp_set_row_about_github",
                 "gp_set_btn_about_github",
                 SettingsRow::AboutGithubRepo,
@@ -10426,6 +10443,17 @@ mod tests {
                         assert_eq!(session.read(cx).global_settings.locale, "id_ID");
                         assert_eq!(panel.active_zone(), SettingsFocusZone::Content);
 
+                        // Select Simplified Chinese from the same dropdown.
+                        assert!(panel.handle_gamepad_command(GamepadCommand::Confirm, window, cx));
+                        assert!(panel.handle_gamepad_command(
+                            GamepadCommand::Navigate(Direction::Down),
+                            window,
+                            cx
+                        ));
+                        assert_eq!(panel.language_dropdown().read(cx).highlighted_index, 2);
+                        assert!(panel.handle_gamepad_command(GamepadCommand::Confirm, window, cx));
+                        assert_eq!(session.read(cx).global_settings.locale, "zh_CN");
+
                         // Re-open, then dismiss_back_capture closes dropdown without jumping to Rail
                         assert!(panel.handle_gamepad_command(GamepadCommand::Confirm, window, cx));
                         assert!(panel.language_dropdown().read(cx).is_open());
@@ -10471,6 +10499,7 @@ mod tests {
                         .any(|p| p.locale.as_deref() == Some("id_ID")),
                     "expected locale: Some(\"id_ID\") patch, got {patches:?}"
                 );
+                assert!(patches.iter().any(|p| p.locale.as_deref() == Some("zh_CN")));
                 cx.update(|cx| cx.quit());
             })
             .detach();

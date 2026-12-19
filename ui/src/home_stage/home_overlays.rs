@@ -488,7 +488,7 @@ impl HomeOverlaysView {
         let has_update = dolphin_domain::is_update_available(&installed_ver, &latest_ver);
 
         let description = catalog_entry
-            .map(|g| g.description.clone())
+            .map(|g| crate::game_description(g, cx.locale()).to_owned())
             .filter(|d| !d.trim().is_empty())
             .unwrap_or_else(|| cx.tr("home.default_managed_desc").to_string());
 

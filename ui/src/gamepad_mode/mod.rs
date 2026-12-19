@@ -2060,7 +2060,9 @@ impl Render for GamepadShell {
                     let game = lib.catalog.iter().find(|g| g.id == install.game_id);
                     Some(CarouselCardItem {
                         title: install.display_name.clone(),
-                        description: game.map(|g| g.description.clone()).unwrap_or_default(),
+                        description: game
+                            .map(|g| crate::game_description(g, cx.locale()).to_owned())
+                            .unwrap_or_default(),
                         icon_path: install.icon_path.clone(),
                         poster_image: self.poster_cache.get(key),
                         is_installed: install.is_local_game || install.installed_version != "0.0.0",
@@ -2070,7 +2072,7 @@ impl Render for GamepadShell {
                     let game = lib.catalog.iter().find(|g| &g.id == game_id)?;
                     Some(CarouselCardItem {
                         title: game.title.clone(),
-                        description: game.description.clone(),
+                        description: crate::game_description(game, cx.locale()).to_owned(),
                         icon_path: game.icon_url.clone(),
                         poster_image: self.poster_cache.get(key),
                         is_installed: false,
@@ -2257,7 +2259,8 @@ impl Render for GamepadShell {
                         let desc = if install.is_local_game && game.is_none() {
                             cx.tr("home.local_game_desc")
                         } else {
-                            game.map(|g| g.description.as_str()).unwrap_or("")
+                            game.map(|g| crate::game_description(g, cx.locale()))
+                                .unwrap_or("")
                         };
                         let is_checking_this = self.check_update.is_checking_install(&install.id);
                         let check_update_disabled = is_check_update_disabled(
@@ -2413,7 +2416,7 @@ impl Render for GamepadShell {
                                 viewport_w,
                                 viewport_h,
                                 title: &game.title,
-                                description: &game.description,
+                                description: crate::game_description(game, cx.locale()),
                                 icon_path: game.icon_url.as_deref(),
                                 hero_image,
                                 poster_image,

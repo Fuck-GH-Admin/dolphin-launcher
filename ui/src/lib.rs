@@ -15,6 +15,21 @@ pub mod shared_actions;
 pub use dolphin_backend_api as backend;
 pub use dolphin_components as ui_kit;
 
+/// Localize built-in descriptions at render time so changing languages also
+/// updates open views. Keep manifest text for custom games and English.
+pub(crate) fn game_description(
+    game: &dolphin_domain::GameEntry,
+    locale: dolphin_i18n::AppLocale,
+) -> &str {
+    if locale == dolphin_i18n::AppLocale::EnUs {
+        return &game.description;
+    }
+    match dolphin_i18n::tr(locale, &format!("catalog.{}.description", game.id)) {
+        "" => &game.description,
+        translated => translated,
+    }
+}
+
 /// Shared UI sound effects engine stored in GPUI global context by `RootShell`.
 #[derive(Clone)]
 pub struct UiSfxGlobal(pub std::sync::Arc<dolphin_ui_sfx::UiSfxEngine>);
@@ -140,6 +155,19 @@ pub fn render_game_icon_badge_with_grayscale(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn built_in_descriptions_follow_the_locale_and_unknown_games_keep_their_text() {
+        use dolphin_i18n::AppLocale;
+
+        for mut game in dolphin_domain::builtin_catalog_entries() {
+            assert_eq!(game_description(&game, AppLocale::EnUs), game.description);
+            let zh = game_description(&game, AppLocale::ZhCn);
+            assert!(zh.chars().any(|ch| ('一'..='鿿').contains(&ch)), "{}", game.id);
+            game.id = "custom".into();
+            assert_eq!(game_description(&game, AppLocale::ZhCn), game.description);
+        }
+    }
 
     #[test]
     fn render_game_icon_badge_with_grayscale_constructs_for_installed_and_uninstalled() {

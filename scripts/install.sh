@@ -598,6 +598,11 @@ fi
 
 mkdir -p "$BIN_DIR" "$SYMLINK_DIR" "$APPLICATIONS_DIR"
 
+# Older archives may lack a license file.
+if [ -f "$BUNDLE_EXTRACTED/LICENSE" ]; then
+    cp "$BUNDLE_EXTRACTED/LICENSE" "$BIN_DIR/LICENSE"
+fi
+
 cp "$STAGED_BIN" "$INSTALLED_BIN.new"
 chmod 0755 "$INSTALLED_BIN.new"
 mv -f "$INSTALLED_BIN.new" "$INSTALLED_BIN"
