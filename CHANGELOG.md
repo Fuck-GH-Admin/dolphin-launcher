@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-19
+
+### Added
+- **Live CDN API health checks:** Added `#[ignore]` live API smoke tests covering all 14 games / 8 providers in `crates/game-cdn` and a daily GitHub Actions workflow (`.github/workflows/api-health.yml`).
+
+### Fixed
+- **Kuro Games update detection (`Punishing: Gray Raven` & `Wuthering Waves`):** Migrated both games exclusively to Kuro unified launcher v2 dynamic endpoints, removing legacy v1 fallback and hardcoded `3.8.0` URLs so update checks always use live release metadata.
+- **Game drive symlink diagnostics:** Log a warning to `stderr` instead of silently ignoring errors when `ensure_game_drive_symlink` fails to map `dosdevices/g:` on Linux launch.
+
 ## [0.15.0] - 2026-12-19
 
 ### Added
