@@ -89,11 +89,12 @@ impl AddLocalGameModal {
         .detach();
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
 
-        cx.observe(&exe_path_input, |this, input, cx| {
+        let exe_text_input = exe_path_input.read(cx).input.clone();
+        cx.observe(&exe_text_input, |this, input, cx| {
             if this.suppress_exe_observer {
                 return;
             }
-            let raw = input.read(cx).path(cx).to_string();
+            let raw = input.read(cx).text().to_string();
             if raw == this.form_state.exe_path {
                 return;
             }
@@ -731,6 +732,62 @@ impl Render for AddLocalGameModal {
             .flex_col()
             .gap(t.scale.space_md())
             .w_full();
+
+        body = body.child(
+            Button::secondary(cx.tr("add_local.silver_palace_cn"))
+                .id("add_local_silver_palace_cn")
+                .size(ButtonSize::Sm)
+                .tone(if self.form_state.silver_palace_cn {
+                    ButtonTone::Primary
+                } else {
+                    ButtonTone::Secondary
+                })
+                .disabled(self.is_submitting)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let title = this.form_state.toggle_silver_palace_cn();
+                    this.suppress_title_observer = true;
+                    this.title_input.update(cx, |ti, cx| ti.set_text(title, cx));
+                    this.suppress_title_observer = false;
+                    this.submit_error = None;
+                    this.search_generation = this.search_generation.wrapping_add(1);
+                    this.show_recommendations = false;
+                    this.is_searching_recommendations = false;
+                    this.recommendations.clear();
+                    cx.notify();
+                })),
+        );
+        if self.form_state.silver_palace_cn {
+            body = body
+                .child(
+                    div()
+                        .text_size(t.typography.xs())
+                        .text_color(t.colors.text_secondary)
+                        .child(cx.tr("add_local.silver_palace_cn_help")),
+                )
+                .child(
+                    Button::secondary(cx.tr("add_local.silver_palace_cn_official_site"))
+                        .id("add_local_silver_palace_cn_official_site")
+                        .size(ButtonSize::Sm)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let backend = Arc::clone(&this.backend);
+                            cx.spawn(async move |weak_self, cx| {
+                                let result = backend
+                                    .open_external(dolphin_domain::ExternalTarget::Url(
+                                        dolphin_local_game::silver_palace_cn::OFFICIAL_SITE
+                                            .to_owned(),
+                                    ))
+                                    .await;
+                                if let Err(err) = result {
+                                    let _ = weak_self.update(cx, |this, cx| {
+                                        this.submit_error = Some(err.to_string());
+                                        cx.notify();
+                                    });
+                                }
+                            })
+                            .detach();
+                        })),
+                );
+        }
 
         // 1. Executable (.exe)
         let mut exe_section = div()

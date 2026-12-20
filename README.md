@@ -79,6 +79,19 @@ Dolphin Launcher includes 14 built-in games with native download, update, repair
 
 You can also add other Windows games manually via **Add Local Game** (experimental: some games may not run because Dolphin Proton trims many components outside the supported titles).
 
+### 白银之城国服 / Silver Palace CN (experimental)
+
+This entry runs the **official CN launcher** through Dolphin's existing Proton runner.
+The official launcher downloads, updates, and repairs the game; Dolphin does not use its Global CDN for this entry.
+The CN and Global entries have separate Proton overlays.
+
+1. Download the **CN** PC setup from the [publisher's website](https://www.silverpalace.cn/zh-cn/entrance). Keep its original filename (for example, `SilverPalace_1.2.8_2416.exe`).
+2. In Dolphin, open **Library → Add Local Game**, select **白银之城 (Silver Palace CN)**, and pick the original setup. Add the entry, then press **Play** to run setup. Choose a dedicated folder on a disk with at least 115 GB free.
+3. When setup is complete, close the installer and launcher. In the **same** Dolphin entry, open **Game Settings → Manage** and change **Executable** to the **top-level `Launcher.exe`** in the folder you installed to. Do not select the versioned `SilverPalaceLauncherCN.exe` or create a new entry for this step: keeping the same entry keeps the Proton overlay and install state. If you started with an installed launcher rather than the setup, select the top-level executable in step 2.
+4. Press **Play** again. Complete download, updates, sign-in, and **Start Game** in the official launcher.
+
+This path is experimental; a successful installer start is not evidence that downloading, sign-in, or actual gameplay works on your Linux machine.
+
 ## Bug Reports & Game Requests
 
 For translation or mainland China support changes, [submit a pull request here](https://github.com/Fuck-GH-Admin/dolphin-launcher/pulls). Use the upstream links below for issues reproducible in the original version or requests for new games.
