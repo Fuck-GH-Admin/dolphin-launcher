@@ -470,6 +470,7 @@ impl LinuxBackend {
                 } else if should_use_silver_palace_bridge(&inst.game_id, &raw_executable) {
                     if let Some(bridge) = prepare_silver_palace_bridge(
                         &inner.config.dirs.silver_palace_bridge_dir(),
+                        inst.game_id.eq_ignore_ascii_case("silver_palace_cn"),
                         Path::new(&inst.install_path),
                         &raw_executable,
                         &user_args,
@@ -1364,6 +1365,7 @@ pub(crate) struct SilverPalaceBridgeLaunchTarget {
 
 pub(crate) fn prepare_silver_palace_bridge(
     bridge_dir: &Path,
+    is_cn: bool,
     install_root: &Path,
     executable_path: &Path,
     user_args: &[String],
@@ -1412,6 +1414,7 @@ pub(crate) fn prepare_silver_palace_bridge(
             mac_address,
             wine_game_root,
             wine_shipping_exe,
+            is_cn,
             user_args: user_args.to_vec(),
         },
     )?;
@@ -1870,7 +1873,7 @@ mod tests {
         fs::write(&shipping_exe, b"MZ-shipping").expect("write shipping");
 
         let user_args = vec!["-dx12".to_string(), "-windowed".to_string()];
-        let target = prepare_silver_palace_bridge(&bridge_dir, &install_root, &stub_exe, &user_args)
+        let target = prepare_silver_palace_bridge(&bridge_dir, false, &install_root, &stub_exe, &user_args)
             .expect("bridge prepare should succeed")
             .expect("SilverPalaceClient.exe should return Some(target)");
 
@@ -1904,7 +1907,7 @@ mod tests {
         // Custom user executable override must return Ok(None)
         let custom_exe = install_root.join("CustomMod.exe");
         let custom_res =
-            prepare_silver_palace_bridge(&bridge_dir, &install_root, &custom_exe, &[])
+            prepare_silver_palace_bridge(&bridge_dir, false, &install_root, &custom_exe, &[])
                 .expect("custom exe should not error");
         assert!(custom_res.is_none());
     }
