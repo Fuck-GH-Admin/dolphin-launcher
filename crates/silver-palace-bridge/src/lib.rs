@@ -25,6 +25,7 @@ const TRANSPORT_AES_KEY: &[u8; 24] = b"vs0U9Jo1Iz3TpEfnTORHm7Eh";
 const TRANSPORT_AES_IV: &[u8; 16] = b"1aORFg5tC2AT5MBM";
 const TICKET_KEY_TOKEN: &str = "dnMwVTlKbzFJejNUcEVmblRPUkhtN0Vo";
 const LAUNCH_ENV_GLOBAL: &str = "official_global_release";
+const LAUNCH_ENV_CN: &str = "official_cn_release";
 
 /// Embedded `#![no_std]` Win32 PE binary built at compile time by `build.rs`.
 pub const BRIDGE_EXE_BYTES: &[u8] =
@@ -228,6 +229,7 @@ pub struct SilverPalaceLaunchParams {
     pub mac_address: String,
     pub wine_game_root: String,
     pub wine_shipping_exe: String,
+    pub is_cn: bool,
     pub user_args: Vec<String>,
 }
 
@@ -257,6 +259,7 @@ pub fn build_bridge_args(params: &SilverPalaceLaunchParams) -> Result<Vec<String
         params.wine_game_root.trim_end_matches(['\\', '/'])
     );
 
+    let launch_env = if params.is_cn { LAUNCH_ENV_CN } else { LAUNCH_ENV_GLOBAL };
     let payload_json = serde_json::json!({
         "DeviceUDID": params.device_udid,
         "InstallDir": install_dir,
@@ -266,7 +269,8 @@ pub fn build_bridge_args(params: &SilverPalaceLaunchParams) -> Result<Vec<String
         "Timestamp": timestamp,
         "TrackId": "",
         "account": "",
-        "env": LAUNCH_ENV_GLOBAL,
+        "env": launch_env,
+        "heEpicEnv": launch_env,
     });
     let payload_str = serde_json::to_string(&payload_json)
         .map_err(|e| BackendError::Runtime(format!("Failed serializing bridge payload: {e}")))?;
@@ -403,6 +407,7 @@ mod tests {
             wine_shipping_exe:
                 r"z:\mnt\HDD_Data\games\Silver Palace\SilverPalace\Binaries\Win64\SilverPalaceClient-Win64-Shipping.exe"
                     .to_string(),
+            is_cn: false,
             user_args: vec!["-dx12".to_string(), "-windowed".to_string()],
         };
 
@@ -439,6 +444,7 @@ mod tests {
         assert_eq!(val["TrackId"], "");
         assert_eq!(val["account"], "");
         assert_eq!(val["env"], "official_global_release");
+        assert_eq!(val["heEpicEnv"], "official_global_release");
         assert!(val["Timestamp"].as_i64().unwrap_or(0) > 1_700_000_000);
 
         let ticket = val["Ticket"].as_str().expect("Ticket string");
